@@ -3899,13 +3899,13 @@ const db = {
     // 1. Capital Base (Inversión consolidada de rutas activas o ruta individual)
     let capitalBase = 0;
     if (route) {
-      capitalBase = Number(route.capital || route.monto_inicial || 0);
+      capitalBase = Number(route.capital !== undefined && route.capital !== null ? route.capital : (route.monto_inicial || 0));
     } else if (targetRouteId === 'ALL') {
-      capitalBase = (allRoutes || []).reduce((sum, r) => sum + Number(r.capital || r.monto_inicial || 0), 0);
+      capitalBase = (allRoutes || []).reduce((sum, r) => sum + Number(r.capital !== undefined && r.capital !== null ? r.capital : (r.monto_inicial || 0)), 0);
     }
 
-    // Si capitalBase en rutas es 0, consultar inyecciones de capital o liquidez real de caja (Mi Negocio)
-    if (capitalBase <= 0) {
+    // Si no hay ruta específica ni capital definido en la ruta, consultar inyecciones de capital o liquidez real de caja (Mi Negocio)
+    if (!route && capitalBase <= 0 && targetRouteId) {
       try {
         const realBase = Number(await this.getRealBaseCapital(targetRouteId)) || 0;
         if (realBase > 0) {

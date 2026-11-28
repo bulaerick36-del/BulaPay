@@ -5568,11 +5568,11 @@ const agentModule = {
       const uN = String(user.username || '').toLowerCase();
       const nN = String(user.name || '').toLowerCase();
       if (uN.includes('carlos') || nN.includes('carlo') || nN.includes('carlos')) {
-        myRoute = { id: 'route_1790996024915', name: 'Sandiego', supervisor_id: 'erick26', capital: 850000 };
+        myRoute = { id: 'route_1790996024915', name: 'Sandiego', supervisor_id: 'erick26', capital: 42000 };
       } else if (uN.includes('cesar') || nN.includes('cesar')) {
-        myRoute = { id: 'route_1791162272449', name: 'varas blanca y la paz', supervisor_id: 'erick26', capital: 800000 };
+        myRoute = { id: 'route_1791162272449', name: 'varas blanca y la paz', supervisor_id: 'erick26', capital: 24000 };
       } else if (uN.includes('jesus') || nN.includes('jesus')) {
-        myRoute = { id: 'route_1791163029766', name: 'cuatecita Albania y hato nuevo', supervisor_id: 'erick26', capital: 800000 };
+        myRoute = { id: 'route_1791163029766', name: 'cuatecita Albania y hato nuevo', supervisor_id: 'erick26', capital: 208000 };
       }
     }
 
