@@ -2153,9 +2153,19 @@ const agentModule = {
 
       let activeCartonDb = null;
       if (cartonId) {
-        activeCartonDb = await window.BulaPayDB.getCartonById(cartonId);
+        if (window.BulaPayDB && typeof window.BulaPayDB.getCartonById === 'function') {
+          activeCartonDb = await window.BulaPayDB.getCartonById(cartonId);
+        } else {
+          try {
+            const supabase = await (window.BulaPayDB?.initSupabase ? window.BulaPayDB.initSupabase() : (typeof initSupabase === 'function' ? initSupabase() : null));
+            if (supabase) {
+              const { data } = await supabase.from('cartones').select('*').eq('id', cartonId).maybeSingle();
+              if (data) activeCartonDb = data;
+            }
+          } catch (_) {}
+        }
       }
-      if (!activeCartonDb) {
+      if (!activeCartonDb && this.currentClient?.cedula && window.BulaPayDB?.getActiveCartonByClient) {
         activeCartonDb = await window.BulaPayDB.getActiveCartonByClient(this.currentClient.cedula);
         if (activeCartonDb && activeCartonDb.id && isValidUuid(activeCartonDb.id)) {
           cartonId = activeCartonDb.id;

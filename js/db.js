@@ -3384,6 +3384,28 @@ const db = {
     }
   },
 
+  async getCartonById(cartonId) {
+    if (!cartonId) return null;
+    try {
+      const supabase = await initSupabase();
+      const cId = String(cartonId).trim();
+      const { data, error } = await supabase
+        .from('cartones')
+        .select('*')
+        .eq('id', cId)
+        .maybeSingle();
+
+      if (error) {
+        console.warn(`Error al obtener cartón por ID "${cartonId}":`, error.message);
+        return null;
+      }
+      return data || null;
+    } catch (err) {
+      console.warn(`Excepción en getCartonById para ID "${cartonId}":`, err);
+      return null;
+    }
+  },
+
   determineCartonLiquidationStatus(carton, actualDate = new Date(), options = {}) {
     if (options.isMora || options.isLoss || carton?.estado === 'liquidado_perdida' || carton?.status === 'liquidado_perdida') {
       return 'liquidado_perdida';
