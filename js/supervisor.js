@@ -3438,49 +3438,123 @@ const supervisorModule = {
   },
 
   renderLiquidatedCardHtml(c, index, allCartones, allPayments, username) {
-    const fechaLiqObj = c.fechaLiquidacion ? new Date(c.fechaLiquidacion) : new Date();
-    const horaLiqStr = !isNaN(fechaLiqObj.getTime())
-      ? fechaLiqObj.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })
-      : 'Hora no registrada';
-    const fechaLiqStr = !isNaN(fechaLiqObj.getTime())
-      ? fechaLiqObj.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' })
-      : 'Hoy';
+    // 1. Hora y Fecha Real de Liquidación (Zona horaria local de Colombia: America/Bogota)
+    const rawLiqTimestamp = c.fecha_cierre || c.fecha_liquidacion || c.fechaLiquidacion || c.closed_at || c.updated_at || null;
+    let fechaLiqObj = null;
+    if (rawLiqTimestamp) {
+      if (rawLiqTimestamp instanceof Date) {
+        fechaLiqObj = rawLiqTimestamp;
+      } else {
+        const sLiq = String(rawLiqTimestamp).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(sLiq)) {
+          const [y, m, d] = sLiq.split('-').map(Number);
+          fechaLiqObj = new Date(y, m - 1, d, 12, 0, 0);
+        } else {
+          fechaLiqObj = new Date(sLiq);
+        }
+      }
+    }
+    if (!fechaLiqObj || isNaN(fechaLiqObj.getTime())) {
+      fechaLiqObj = new Date();
+    }
+
+    const horaLiqStr = fechaLiqObj.toLocaleTimeString('es-CO', {
+      timeZone: 'America/Bogota',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    });
+    const fechaLiqStr = fechaLiqObj.toLocaleDateString('es-CO', {
+      timeZone: 'America/Bogota',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric'
+    });
     const timeExactStr = `${horaLiqStr} (${fechaLiqStr})`;
 
     const isRenewal = c.category === 'blue';
     const isMora = c.category === 'red';
     const isExitoso = c.category === 'green';
 
-    // Determinar Fecha de Vencimiento de forma confiable para todos los casos
-    let fechaVencObj = null;
+    // 2. Determinar Fecha Real de Vencimiento del Cartón (anti-desfase UTC)
+    const formatSafeCartonDate = (dateVal) => {
+      if (!dateVal) return null;
+      if (dateVal instanceof Date) {
+        if (isNaN(dateVal.getTime())) return null;
+        return dateVal.toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric' });
+      }
+      const s = String(dateVal).trim();
+      const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (isoMatch && !s.includes('T')) {
+        const year = isoMatch[1];
+        const month = String(isoMatch[2]).padStart(2, '0');
+        const day = String(isoMatch[3]).padStart(2, '0');
+        return `${day}/${month}/${year}`;
+      }
+      const d = new Date(s);
+      if (!isNaN(d.getTime())) {
+        return d.toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric' });
+      }
+      return s;
+    };
+
+    let fechaVencStr = 'No registrada';
+    let fechaLimiteSubtext = 'Fecha límite / plazo';
+
+    let vInfo = null;
     if (window.BulaPayDB && typeof window.BulaPayDB.calculateCartonVencimiento === 'function') {
       try {
-        const vInfo = window.BulaPayDB.calculateCartonVencimiento(c);
-        if (vInfo && vInfo.fechaFinPlazo) fechaVencObj = vInfo.fechaFinPlazo;
+        vInfo = window.BulaPayDB.calculateCartonVencimiento(c);
       } catch (_) {}
     }
-    if (!fechaVencObj) {
-      if (c.fecha_vencimiento || c.fechaVencimiento) {
-        fechaVencObj = new Date(c.fecha_vencimiento || c.fechaVencimiento);
-      } else if (c.fecha_apertura || c.fecha_inicio || c.created_at) {
-        try {
-          const sDate = new Date(c.fecha_apertura || c.fecha_inicio || c.created_at);
-          if (!isNaN(sDate.getTime())) {
-            let dCount = 0;
-            let cur = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate());
-            const totInst = Number(c.installments_count || c.installmentsCount || c.cuotas || c.total_cuotas || 30);
-            while (dCount < totInst) {
-              cur.setDate(cur.getDate() + 1);
-              if (cur.getDay() !== 0) dCount++;
-            }
-            fechaVencObj = cur;
-          }
-        } catch (_) {}
+
+    // Prioridad 1: Fecha de vencimiento explícita y guardada en el cartón
+    if (c.fecha_vencimiento || c.fechaVencimiento) {
+      fechaVencStr = formatSafeCartonDate(c.fecha_vencimiento || c.fechaVencimiento) || 'No registrada';
+      if (vInfo && (vInfo.fechaLimiteGabelaStr || vInfo.fechaLimiteGabela)) {
+        fechaLimiteSubtext = `Límite con gabela: ${formatSafeCartonDate(vInfo.fechaLimiteGabelaStr || vInfo.fechaLimiteGabela)}`;
       }
+    } else if (vInfo) {
+      // Regla de duración (30 cuotas) y días de gracia (gabela de 5 días)
+      if (vInfo.fechaLimiteGabelaStr || vInfo.fechaLimiteGabela) {
+        fechaVencStr = formatSafeCartonDate(vInfo.fechaLimiteGabelaStr || vInfo.fechaLimiteGabela);
+        if (vInfo.fechaFinPlazoStr || vInfo.fechaFinPlazo) {
+          fechaLimiteSubtext = `Plazo 30 cuotas: ${formatSafeCartonDate(vInfo.fechaFinPlazoStr || vInfo.fechaFinPlazo)} (+5d gracia)`;
+        }
+      } else if (vInfo.fechaFinPlazoStr || vInfo.fechaFinPlazo) {
+        fechaVencStr = formatSafeCartonDate(vInfo.fechaFinPlazoStr || vInfo.fechaFinPlazo);
+      }
+    } else if (c.fecha_apertura || c.fecha_inicio || c.created_at) {
+      try {
+        const rawStart = c.fecha_apertura || c.fecha_inicio || c.created_at;
+        let sDate = null;
+        if (window.BulaPayDB && typeof window.BulaPayDB.parseLocalCartonDate === 'function') {
+          sDate = window.BulaPayDB.parseLocalCartonDate(rawStart);
+        } else {
+          const s = String(rawStart).trim();
+          const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+          if (m) {
+            sDate = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), 12, 0, 0);
+          } else {
+            sDate = new Date(s);
+          }
+        }
+        if (sDate && !isNaN(sDate.getTime())) {
+          let dCount = 0;
+          let cur = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate(), 12, 0, 0);
+          const totInst = Number(c.installments_count || c.installmentsCount || c.cuotas || c.total_cuotas || 30);
+          while (dCount < totInst) {
+            cur.setDate(cur.getDate() + 1);
+            if (cur.getDay() !== 0) dCount++;
+          }
+          const plazoCuotasDate = new Date(cur.getTime());
+          cur.setDate(cur.getDate() + 5); // +5 días de gracia / gabela
+          fechaVencStr = formatSafeCartonDate(cur);
+          fechaLimiteSubtext = `Plazo: ${formatSafeCartonDate(plazoCuotasDate)} (+5d gracia)`;
+        }
+      } catch (_) {}
     }
-    const fechaVencStr = (fechaVencObj && !isNaN(fechaVencObj.getTime()))
-      ? fechaVencObj.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' })
-      : (c.fecha_vencimiento || c.fechaVencimiento || 'No registrada');
 
     let financialDetailsHtml = '';
     let newCartonNumberBadge = '';
@@ -3757,7 +3831,7 @@ const supervisorModule = {
             <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; padding: 0.5rem 0.65rem;">
               <span style="color: #fcd34d; display: block; font-size: 0.68rem; font-weight: 600;">⏳ Vencimiento del Cartón</span>
               <strong style="color: #fbbf24; font-size: 0.9rem; display: block;">${fechaVencStr}</strong>
-              <span style="color: #94a3b8; font-size: 0.72rem;">Fecha límite / plazo</span>
+              <span style="color: #94a3b8; font-size: 0.72rem;">${fechaLimiteSubtext}</span>
             </div>
             <div style="background: ${cuotasAbonadasCount > 0 ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.04)'}; border: 1px solid ${cuotasAbonadasCount > 0 ? 'rgba(16, 185, 129, 0.25)' : 'rgba(255, 255, 255, 0.1)'}; border-radius: 8px; padding: 0.5rem 0.65rem;">
               <span style="color: #94a3b8; display: block; font-size: 0.68rem; font-weight: 600;">💳 Cuotas Alcanzadas a Pagar</span>

@@ -2320,19 +2320,25 @@ const db = {
         const clientName = clientObj.name || clientObj.nombre || c.client_name || c.cliente_nombre || (cedStr ? `Cliente C.C. ${cedStr}` : 'Cliente Sin Nombre');
 
         const cartonStartStr = c.fecha_apertura || c.fecha_inicio || c.created_at;
-        let cartonDueDateStr = c.fecha_vencimiento || null;
+        let cartonDueDateStr = c.fecha_vencimiento || c.fechaVencimiento || null;
         if (!cartonDueDateStr && cartonStartStr) {
           try {
-            const sDate = self.parseLocalCartonDate ? self.parseLocalCartonDate(cartonStartStr) : new Date(cartonStartStr);
-            if (!isNaN(sDate.getTime())) {
-              const totInst = Number(c.installments_count || c.installmentsCount || 30);
-              let dCount = 0;
-              let cur = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate());
-              while (dCount < totInst) {
-                cur.setDate(cur.getDate() + 1);
-                if (cur.getDay() !== 0) dCount++;
+            const vInfo = self.calculateCartonVencimiento ? self.calculateCartonVencimiento(c) : null;
+            if (vInfo && (vInfo.fechaLimiteGabelaStr || vInfo.fechaFinPlazoStr)) {
+              cartonDueDateStr = vInfo.fechaLimiteGabelaStr || vInfo.fechaFinPlazoStr;
+            } else {
+              const sDate = self.parseLocalCartonDate ? self.parseLocalCartonDate(cartonStartStr) : new Date(cartonStartStr);
+              if (!isNaN(sDate.getTime())) {
+                const totInst = Number(c.installments_count || c.installmentsCount || 30);
+                let dCount = 0;
+                let cur = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate(), 12, 0, 0);
+                while (dCount < totInst) {
+                  cur.setDate(cur.getDate() + 1);
+                  if (cur.getDay() !== 0) dCount++;
+                }
+                cur.setDate(cur.getDate() + 5); // +5 días de gracia / gabela
+                cartonDueDateStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
               }
-              cartonDueDateStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
             }
           } catch (_) {}
         }
@@ -2358,7 +2364,9 @@ const db = {
           categoryBorder,
           categoryIcon,
           explanation,
-          fechaLiquidacion: rawCloseDate || c.updated_at || new Date().toISOString()
+          fecha_cierre: rawCloseDate || c.fecha_cierre || c.fecha_liquidacion || null,
+          fecha_liquidacion: rawCloseDate || c.fecha_cierre || c.fecha_liquidacion || null,
+          fechaLiquidacion: rawCloseDate || c.fecha_cierre || c.fecha_liquidacion || c.updated_at || new Date().toISOString()
         });
       });
 
@@ -2635,22 +2643,28 @@ const db = {
         const cedStr = String(c.cliente_id || c.client_id || c.cedula || '').trim();
         const clientObj = clientMap.get(cedStr) || {};
         const clientName = clientObj.name || clientObj.nombre || c.client_name || c.cliente_nombre || (cedStr ? 'Cliente C.C. ' + cedStr : 'Cliente Sin Nombre');
-        const rawCloseDate = c.fecha_cierre || c.closed_at || c.fecha_liquidacion || c.updated_at || c.created_at || new Date().toISOString();
+        const rawCloseDate = c.fecha_cierre || c.fecha_liquidacion || c.closed_at || c.updated_at || c.created_at || new Date().toISOString();
 
         const cartonStartStr = c.fecha_apertura || c.fecha_inicio || c.created_at;
-        let cartonDueDateStr = c.fecha_vencimiento || null;
+        let cartonDueDateStr = c.fecha_vencimiento || c.fechaVencimiento || null;
         if (!cartonDueDateStr && cartonStartStr) {
           try {
-            const sDate = self.parseLocalCartonDate ? self.parseLocalCartonDate(cartonStartStr) : new Date(cartonStartStr);
-            if (!isNaN(sDate.getTime())) {
-              const totInst = Number(c.installments_count || c.installmentsCount || 30);
-              let dCount = 0;
-              let cur = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate());
-              while (dCount < totInst) {
-                cur.setDate(cur.getDate() + 1);
-                if (cur.getDay() !== 0) dCount++;
+            const vInfo = self.calculateCartonVencimiento ? self.calculateCartonVencimiento(c) : null;
+            if (vInfo && (vInfo.fechaLimiteGabelaStr || vInfo.fechaFinPlazoStr)) {
+              cartonDueDateStr = vInfo.fechaLimiteGabelaStr || vInfo.fechaFinPlazoStr;
+            } else {
+              const sDate = self.parseLocalCartonDate ? self.parseLocalCartonDate(cartonStartStr) : new Date(cartonStartStr);
+              if (!isNaN(sDate.getTime())) {
+                const totInst = Number(c.installments_count || c.installmentsCount || 30);
+                let dCount = 0;
+                let cur = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate(), 12, 0, 0);
+                while (dCount < totInst) {
+                  cur.setDate(cur.getDate() + 1);
+                  if (cur.getDay() !== 0) dCount++;
+                }
+                cur.setDate(cur.getDate() + 5); // +5 días de gracia / gabela
+                cartonDueDateStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
               }
-              cartonDueDateStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
             }
           } catch (_) {}
         }
@@ -2673,6 +2687,8 @@ const db = {
           categoryBorder,
           categoryIcon,
           explanation,
+          fecha_cierre: rawCloseDate || c.fecha_cierre || c.fecha_liquidacion || null,
+          fecha_liquidacion: rawCloseDate || c.fecha_cierre || c.fecha_liquidacion || null,
           fechaLiquidacion: rawCloseDate,
           isAtendido: Boolean(
             c.supervisor_atendido ||
@@ -6848,16 +6864,27 @@ return {
     if (dateVal instanceof Date) {
       return isNaN(dateVal.getTime())
         ? new Date()
-        : new Date(dateVal.getFullYear(), dateVal.getMonth(), dateVal.getDate());
+        : new Date(dateVal.getFullYear(), dateVal.getMonth(), dateVal.getDate(), 12, 0, 0);
     }
     const str = String(dateVal).trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
       const [y, m, d] = str.split('-').map(Number);
-      return new Date(y, m - 1, d);
+      return new Date(y, m - 1, d, 12, 0, 0);
     }
     const parsed = new Date(str);
     if (!isNaN(parsed.getTime())) {
-      return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      try {
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'America/Bogota',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit'
+        });
+        const [y, m, d] = formatter.format(parsed).split('-').map(Number);
+        return new Date(y, m - 1, d, 12, 0, 0);
+      } catch (_) {
+        return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0);
+      }
     }
     return new Date();
   },
@@ -7889,6 +7916,7 @@ return {
         saldo_pendiente: moraOutstanding,
         updated_at: new Date().toISOString(),
         fecha_cierre: new Date().toISOString(),
+        fecha_liquidacion: new Date().toISOString(),
         liquidation_reason: isMora ? 'Liquidado por Mora' : (isRenovacion ? 'Renovación' : 'Pago Exitoso'),
         supervisor_atendido: false
       };

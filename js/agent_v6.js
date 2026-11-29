@@ -693,7 +693,8 @@ const agentModule = {
                   status: 'liquidado_perdida',
                   supervisor_atendido: false,
                   updated_at: new Date().toISOString(),
-                  fecha_cierre: new Date().toISOString()
+                  fecha_cierre: new Date().toISOString(),
+                  fecha_liquidacion: new Date().toISOString()
                 }).eq('cliente_id', cedulaStr);
                 await supabase.from('clients').update({
                   outstanding: saldoRestante,
@@ -2536,30 +2537,40 @@ const agentModule = {
   parseLocalDate(dateStr) {
     if (!dateStr) return null;
     if (dateStr instanceof Date) {
-      return isNaN(dateStr.getTime()) ? null : new Date(dateStr.getFullYear(), dateStr.getMonth(), dateStr.getDate());
+      return isNaN(dateStr.getTime()) ? null : new Date(dateStr.getFullYear(), dateStr.getMonth(), dateStr.getDate(), 12, 0, 0);
     }
     const raw = String(dateStr).trim();
     if (!raw) return null;
-    // Formato estándar/ISO YYYY-MM-DD (independiente de si sigue 'T', espacio, hora o zona horaria)
-    const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    // Formato estándar YYYY-MM-DD sin hora
+    const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
     if (isoMatch) {
       const year = parseInt(isoMatch[1], 10);
       const month = parseInt(isoMatch[2], 10) - 1;
       const day = parseInt(isoMatch[3], 10);
-      const d = new Date(year, month, day);
-      return isNaN(d.getTime()) ? null : d;
+      return new Date(year, month, day, 12, 0, 0);
     }
     // Formato latino DD/MM/YYYY
-    const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
     if (dmyMatch) {
       const day = parseInt(dmyMatch[1], 10);
       const month = parseInt(dmyMatch[2], 10) - 1;
       const year = parseInt(dmyMatch[3], 10);
-      const d = new Date(year, month, day);
-      return isNaN(d.getTime()) ? null : d;
+      return new Date(year, month, day, 12, 0, 0);
     }
     const fallback = new Date(raw);
-    return isNaN(fallback.getTime()) ? null : new Date(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
+    if (isNaN(fallback.getTime())) return null;
+    try {
+      const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Bogota',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      });
+      const [y, m, d] = formatter.format(fallback).split('-').map(Number);
+      return new Date(y, m - 1, d, 12, 0, 0);
+    } catch (_) {
+      return new Date(fallback.getFullYear(), fallback.getMonth(), fallback.getDate(), 12, 0, 0);
+    }
   },
 
   calculateCartonDueDate(startDateObj, totalInstallments = 30) {
@@ -3099,6 +3110,7 @@ const agentModule = {
         total_debt: totalDebt,
         updated_at: new Date().toISOString(),
         fecha_cierre: new Date().toISOString(),
+        fecha_liquidacion: new Date().toISOString(),
         liquidation_reason: 'Liquidado por Mora'
       };
       if (routeId) cartonUpdatePayload.route_id = routeId;
