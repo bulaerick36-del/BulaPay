@@ -897,7 +897,13 @@ const agentModule = {
     }
 
     if (this.btnProcessMassPayment) {
-      this.btnProcessMassPayment.addEventListener('click', () => this.processMassPayment());
+      this.btnProcessMassPayment.onclick = async (e) => {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        await this.processMassPayment();
+      };
     }
 
     // Registrar Cliente Nuevo (Reconexión explícita del botón oficial)
@@ -2102,9 +2108,30 @@ const agentModule = {
   },
 
   async processMassPayment() {
-    if (!this.selectedInstallments || this.selectedInstallments.length === 0) return;
+    if (this._isProcessingMassPayment) {
+      console.warn('⚠️ Pago Masivo ya en curso. Ignorando invocación duplicada.');
+      return;
+    }
+    this._isProcessingMassPayment = true;
+
+    if (!this.selectedInstallments || this.selectedInstallments.length === 0) {
+      this._isProcessingMassPayment = false;
+      return;
+    }
     
-    if (this.selectedInstallments.length < 2) {
+    // Deduplicar cuotas seleccionadas por número de cuota
+    const seenInstallments = new Set();
+    const uniqueInstallments = [];
+    for (const item of this.selectedInstallments) {
+      const num = Number(item.number);
+      if (!seenInstallments.has(num)) {
+        seenInstallments.add(num);
+        uniqueInstallments.push(item);
+      }
+    }
+
+    if (uniqueInstallments.length < 2) {
+      this._isProcessingMassPayment = false;
       alert('Operación denegada: El Pago Masivo requiere seleccionar 2 o más cuotas. Para pagos individuales, espere a mañana.');
       return;
     }
@@ -2113,20 +2140,22 @@ const agentModule = {
     const todayStr = this.getLocalDateString();
     
     try {
-      this.btnProcessMassPayment.disabled = true;
-      this.btnProcessMassPayment.innerText = 'Procesando...';
+      if (this.btnProcessMassPayment) {
+        this.btnProcessMassPayment.disabled = true;
+        this.btnProcessMassPayment.innerText = 'Procesando...';
+      }
       
-      const currentDebt = Math.round(Number(
-        ((this.currentClient.outstanding !== undefined && this.currentClient.outstanding !== null && Number(this.currentClient.outstanding) > 0) ? Number(this.currentClient.outstanding) :
-        (Number(this.currentClient.totalDebt || this.currentClient.monto_total || 0)))
-      ));
       const isValidUuid = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str).trim());
       let cartonId = (this.currentClient.carton_id && isValidUuid(this.currentClient.carton_id)) ? this.currentClient.carton_id :
                      ((this.currentClient.cartonId && isValidUuid(this.currentClient.cartonId)) ? this.currentClient.cartonId :
                      (isValidUuid(this.currentClient.id) ? this.currentClient.id : null));
 
-      if (!cartonId) {
-        const activeCartonDb = await window.BulaPayDB.getActiveCartonByClient(this.currentClient.cedula);
+      let activeCartonDb = null;
+      if (cartonId) {
+        activeCartonDb = await window.BulaPayDB.getCartonById(cartonId);
+      }
+      if (!activeCartonDb) {
+        activeCartonDb = await window.BulaPayDB.getActiveCartonByClient(this.currentClient.cedula);
         if (activeCartonDb && activeCartonDb.id && isValidUuid(activeCartonDb.id)) {
           cartonId = activeCartonDb.id;
           this.currentClient.carton_id = cartonId;
@@ -2136,40 +2165,60 @@ const agentModule = {
 
       if (!cartonId) {
         alert('⚠️ Error crítico: No se encontró el UUID del cartón activo para este cliente. Por favor recargue el cliente.');
-        if (this.btnProcessMassPayment) this.btnProcessMassPayment.disabled = false;
         return;
       }
 
+      // Determinar la deuda real inicial del cartón activo antes de aplicar el abono masivo
+      let currentDebt = 0;
+      if (activeCartonDb) {
+        if (activeCartonDb.outstanding !== undefined && activeCartonDb.outstanding !== null && Number(activeCartonDb.outstanding) > 0) {
+          currentDebt = Math.round(Number(activeCartonDb.outstanding));
+        } else if (activeCartonDb.total_debt !== undefined && activeCartonDb.total_debt !== null && Number(activeCartonDb.total_debt) > 0) {
+          currentDebt = Math.round(Number(activeCartonDb.total_debt));
+        }
+      }
+      if (currentDebt <= 0) {
+        if (this.currentClient.outstanding !== undefined && this.currentClient.outstanding !== null && Number(this.currentClient.outstanding) > 0) {
+          currentDebt = Math.round(Number(this.currentClient.outstanding));
+        } else if (this.currentClient.totalDebt !== undefined && Number(this.currentClient.totalDebt) > 0) {
+          currentDebt = Math.round(Number(this.currentClient.totalDebt));
+        }
+      }
+
+      // Calcular el monto total a pagar por las cuotas seleccionadas exactamente una sola vez
       let totalAmount = 0;
+      for (const cuota of uniqueInstallments) {
+        totalAmount += Math.round(Number(cuota.amount || 0));
+      }
+
+      // El nuevo saldo después de aplicar el pago masivo real
+      const newBalance = Math.max(0, currentDebt - totalAmount);
+      // Solo liquidar si la deuda inicial era mayor a cero Y el pago real cancela la totalidad de la deuda
+      const isFinalPayment = (currentDebt > 0 && newBalance <= 0);
+
       let lastPayment = null;
-      
-      // Procesar en lote (una por una para mantener el ledger intacto)
-      for (const cuota of this.selectedInstallments) {
+      // Procesar en lote (una sola vez por cuota única seleccionada)
+      for (const cuota of uniqueInstallments) {
         const cuotaAmt = Math.round(Number(cuota.amount || 0));
-        totalAmount += cuotaAmt;
-        const tempRem = Math.max(0, currentDebt - totalAmount);
         const newPayment = {
           clientCedula: this.currentClient.cedula,
           carton_id: cartonId,
           credit_id: cartonId,
           installmentNumber: cuota.number,
           amount: cuotaAmt,
-          date: todayStr, // La instrucción dice: usar fecha de HOY
+          date: todayStr,
           agentName: currentUser.name,
           status: 'Pagado Masivo',
           is_mass_payment: true,
-          liquidado: (currentDebt > 0 && tempRem <= 0)
+          liquidado: isFinalPayment
         };
         lastPayment = await window.BulaPayDB.addPayment(newPayment);
       }
 
-      const newBalance = Math.max(0, currentDebt - Math.round(totalAmount));
-      const isFinalPayment = (currentDebt > 0 && newBalance <= 0);
-
       // 2. Date Shifting (Corrimiento de Fechas) Estricto
       await window.BulaPayDB.shiftPendingDates(this.currentClient.cedula);
 
-      // Si el saldo llega a 0 o menos, forzar cambio explícito de estado a 'liquidado' en Supabase
+      // Si y SOLO SI el saldo real llega a 0, liquidar crédito
       if (isFinalPayment) {
         await window.BulaPayDB.liquidateCredit({
           cedula: this.currentClient.cedula,
@@ -2178,6 +2227,21 @@ const agentModule = {
           cartonId: cartonId,
           numeroCarton: this.currentClient.numero_carton || null
         });
+      } else {
+        // El cartón permanece activo con su saldo pendiente real
+        await window.BulaPayDB.updateClient(this.currentClient.cedula, {
+          outstanding: newBalance,
+          status: 'Activo'
+        });
+        if (cartonId) {
+          const supabase = await window.BulaPayDB.initSupabase();
+          if (supabase) {
+            await supabase.from('cartones').update({
+              outstanding: newBalance,
+              estado: 'activo'
+            }).eq('id', cartonId);
+          }
+        }
       }
 
       // Reportar geolocalización una sola vez
@@ -2187,8 +2251,8 @@ const agentModule = {
       if (lastPayment) {
         const fakePaymentForReceipt = {
           ...lastPayment,
-          amount: totalAmount, // Gran total
-          installmentNumber: `Masivo (${this.selectedInstallments.length} cuotas)` 
+          amount: totalAmount, // Gran total exacto (ej. 72.000)
+          installmentNumber: `Masivo (${uniqueInstallments.length} cuotas)` 
         };
         window.showBulaPayReceipt(fakePaymentForReceipt, this.currentClient);
       }
@@ -2213,12 +2277,12 @@ const agentModule = {
           isFullyPaid: true
         };
       } else {
-        const remaining = Math.max(0, currentDebt - Math.round(totalAmount));
         updatedClient = {
           ...(updatedClient || this.currentClient),
-          outstanding: remaining,
+          outstanding: newBalance,
           status: 'Activo',
-          estado: 'activo'
+          estado: 'activo',
+          isFullyPaid: false
         };
       }
       this.currentClient = updatedClient;
@@ -2234,11 +2298,16 @@ const agentModule = {
         if (this.paymentCardClientOutstanding) {
           this.paymentCardClientOutstanding.textContent = `$${Number(updatedClient.outstanding).toLocaleString('es-CO')}`;
         }
+
+        // Si el modal de cartón está visible, refrescar sus celdas
+        if (this.paymentCardModal && this.paymentCardModal.style.display !== 'none') {
+          await this.openPaymentCard();
+        }
         
         // Actualizar botón de seguimiento
         await this.updateRouteTracking();
 
-        // Actualizar métricas financieras en tiempo real (v168)
+        // Actualizar métricas financieras en tiempo real
         await this.renderFinancialDashboard();
         
         // Mostrar modal obligatorio SMS para notificar el pago masivo
@@ -2249,8 +2318,10 @@ const agentModule = {
       console.error("Error al procesar pago masivo:", err);
       alert('❌ Error al procesar el pago masivo. ' + err.message);
     } finally {
+      this._isProcessingMassPayment = false;
       if (this.btnProcessMassPayment) {
         this.btnProcessMassPayment.disabled = false;
+        this.btnProcessMassPayment.innerText = 'Procesar Pago Masivo';
       }
     }
   },
