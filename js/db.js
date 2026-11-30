@@ -4365,30 +4365,27 @@ const db = {
     const capitalAsignadoInicialFinal = Math.round(capitalBase > 0 ? capitalBase : Number(route?.capital || 0));
 
     // El Capital Asignado Remanente (Bolsillo Actual):
-    // PRIORIDAD 1: Si hay logs del día con capitalRemanenteNuevo > 0 → remanente explícito y exacto
+    // PRIORIDAD 1: Si hay logs del día con capitalRemanenteNuevo >= 0 → remanente explícito y exacto
     //              (registros nuevos post-migración donde registrarUsoCapitalAsignado lo guardó)
-    // PRIORIDAD 2: Logs del día con capitalRemanenteNuevo = 0 (registros viejos antes de la
-    //              migración: el 0 es el DEFAULT de la columna, no el remanente real)
+    // PRIORIDAD 2: Logs del día sin remanente o anteriores
     //              → siempre calcular: capitalBase - sum(capitalAsignadoUtilizado)
-    //              Ej: $308.000 - $100.000 = $208.000 ✅
-    // PRIORIDAD 3: Sin logs → capitalBase tal como está en BD
+    // PRIORIDAD 3: Sin logs → descontar igualmente el capital asignado utilizado del capital base
     let capitalAsignadoRemanenteFinal = 0;
     if (todayAuditLogs.length > 0) {
       const lastLog = todayAuditLogs[todayAuditLogs.length - 1];
       const remLog = (lastLog && lastLog.capitalRemanenteNuevo !== undefined && lastLog.capitalRemanenteNuevo !== null)
         ? Number(lastLog.capitalRemanenteNuevo)
         : -1;
-      if (remLog > 0) {
+      if (remLog >= 0) {
         // Remanente explícito del log (registro nuevo post-migración) → fuente de verdad
         capitalAsignadoRemanenteFinal = Math.round(remLog);
       } else {
-        // Log existe pero capitalRemanenteNuevo ≤ 0 (registro viejo con DEFAULT 0, o ya prestó todo)
-        // → calcular siempre desde capitalBase - capitalUtilizado
+        // Log existe pero sin capitalRemanenteNuevo válido → calcular siempre desde capitalBase - capitalUtilizado
         capitalAsignadoRemanenteFinal = Math.max(0, Math.round(capitalAsignadoInicialFinal - capitalAsignadoUtilizadoFinal));
       }
     } else if (capitalAsignadoInicialFinal > 0) {
-      // Sin logs de auditoría: el capital base en BD refleja el remanente real
-      capitalAsignadoRemanenteFinal = Math.max(0, capitalAsignadoInicialFinal);
+      // Sin logs de auditoría: descontar siempre el capital asignado utilizado hoy del capital base
+      capitalAsignadoRemanenteFinal = Math.max(0, Math.round(capitalAsignadoInicialFinal - capitalAsignadoUtilizadoFinal));
     } else {
       capitalAsignadoRemanenteFinal = 0;
     }

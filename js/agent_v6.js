@@ -4812,13 +4812,9 @@ const agentModule = {
       if (montoValidar <= 0) {
         console.log(`[BulaPay] Préstamo / Renovación sin requerimiento de desembolso físico en caja: $0`);
       }
-      // Caso 1 (Fondos Suficientes con Recaudo del Día):
-      else if (recaudoDisponibleHoy >= montoValidar) {
-        console.log(`[BulaPay] Préstamo cubierto 100% con Recaudo del Día: $${montoValidar.toLocaleString('es-CO')}`);
-      }
-      // Caso 2 (Fondos Disponibles en Caja / Capital Inyectado en 'Mi Negocio' / Capital Asignado):
-      // Permite el registro de forma transparente siempre y cuando el capital en caja sea mayor a 0 o mayor/igual al desembolso físico
-      else if (saldoCajaReal >= montoValidar || saldoCajaReal > 0) {
+      // PRIORIDAD 1: Fondo Base del Supervisor (Capital Asignado disponible en caja/bolsillo)
+      // Si el agente tiene capital asignado, este se descuenta en primer lugar para prestar o renovar.
+      else if (saldoCajaReal > 0) {
         usoCapitalAutorizado = true;
         capitalAsignadoAUsar = Math.min(saldoCajaReal, montoValidar);
         nuevoRemanente = Math.max(0, saldoBaseCalc - capitalAsignadoAUsar);
@@ -4861,6 +4857,10 @@ const agentModule = {
         }
 
         console.log(`[BulaPay] Desembolso autorizado desde caja: $${capitalAsignadoAUsar.toLocaleString('es-CO')}, remanente: $${nuevoRemanente.toLocaleString('es-CO')}`);
+      }
+      // PRIORIDAD 2: Recaudo del Día (si el capital asignado en caja está en $0 o para cubrir excedente)
+      else if (recaudoDisponibleHoy >= montoValidar) {
+        console.log(`[BulaPay] Préstamo cubierto 100% con Recaudo del Día: $${montoValidar.toLocaleString('es-CO')}`);
       }
       // Caso 3 (Fondos Insuficientes Reales: saldo en caja es 0 y recaudo es 0):
       else {
