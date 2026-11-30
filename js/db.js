@@ -6037,23 +6037,35 @@ return {
   async updateClient(cedula, payload) {
     const supabase = await initSupabase();
     const supId = this.getSupervisorId();
-    if (supId && !payload.supervisor_id) {
-      payload.supervisor_id = supId;
+    const cleanPayload = { ...(payload || {}) };
+    if (supId && !cleanPayload.supervisor_id) {
+      cleanPayload.supervisor_id = supId;
     }
-    if (payload) {
-      delete payload.carton_id;
-      delete payload.estado;
-    }
+    // Eliminar campos que pertenecen a cartones o que no existen en la tabla clients
+    delete cleanPayload.carton_id;
+    delete cleanPayload.cartonId;
+    delete cleanPayload.estado;
+    delete cleanPayload.status;
+    delete cleanPayload.numero_carton;
+    delete cleanPayload.numeroCarton;
+    delete cleanPayload.credit_id;
+    delete cleanPayload.creditId;
+    delete cleanPayload.isFullyPaid;
+    delete cleanPayload.amount;
+
     const { data, error } = await supabase
       .from('clients')
-      .update(payload)
+      .update(cleanPayload)
       .eq('cedula', String(cedula))
       .select();
     if (error) {
       console.error("[DEBUG DB ERROR] Error al actualizar cliente:", error);
       throw error;
     }
-    return data ? data[0] : payload;
+    if (typeof this.invalidateCache === 'function') {
+      this.invalidateCache();
+    }
+    return data ? data[0] : cleanPayload;
   },
 
   isValidUuid(str) {

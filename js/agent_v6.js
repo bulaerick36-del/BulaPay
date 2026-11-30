@@ -2241,8 +2241,7 @@ const agentModule = {
       } else {
         // El cartón permanece activo con su saldo pendiente real
         await window.BulaPayDB.updateClient(this.currentClient.cedula, {
-          outstanding: newBalance,
-          status: 'Activo'
+          outstanding: newBalance
         });
         if (cartonId) {
           const supabase = await window.BulaPayDB.initSupabase();
