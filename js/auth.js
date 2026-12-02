@@ -242,11 +242,16 @@ const authModule = {
       const docNum = document.getElementById('register-doc-num').value.trim();
 
       try {
-        // Validar si el usuario ya existe
-        const existingUser = await window.BulaPayDB.getUserByUsername(username);
+        // Validar coincidencia exacta de username para evitar bloqueos cruzados
+        const existingUser = await window.BulaPayDB.getUserByUsername(username, true, true, true);
         if (existingUser) {
           alert('❌ Este nombre de usuario ya está registrado en BulaPay.');
           return;
+        }
+
+        // Limpiar cualquier sesión o caché local residual antes de crear el nuevo espacio aislado
+        if (typeof window.BulaPayDB.logout === 'function') {
+          window.BulaPayDB.logout();
         }
 
         const name = document.getElementById('register-name').value.trim();
@@ -285,14 +290,14 @@ const authModule = {
           hash_firma_digital: signatureHash
         };
 
-        // Guardar usuario en base de datos sin generar rutas fantasmas
-        await window.BulaPayDB.saveUser(newUser);
+        // Guardar usuario en base de datos en espacio 100% independiente sin rutas ni datos heredados
+        const savedUser = await window.BulaPayDB.saveUser(newUser);
         if (newUser.role === 'Otros (Comercios, Compraventas, Mercados)' || newUser.role === 'Comercio Independiente' || (newUser.role && (newUser.role.toLowerCase().includes('comercio') || newUser.role.toLowerCase().includes('vitrina')))) {
           alert('¡Tu Vitrina Digital ha sido creada y guardada en Neon PostgreSQL!');
         } else {
           alert('🎉 Registro exitoso. ¡Bienvenido a BulaPay!');
         }
-        this.loginUser(newUser);
+        await this.loginUser(savedUser || newUser);
       } catch (err) {
         console.error(err);
         alert('❌ Error al registrar usuario.');

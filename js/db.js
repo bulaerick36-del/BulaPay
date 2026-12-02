@@ -86,11 +86,254 @@ const db = {
       this._currentUserRouteCache = null;
       this._currentUserRouteCacheTime = 0;
       this.cachedUsers = null;
+      this._cachedUsersOwner = null;
       return;
     }
     Object.keys(this._memCache).forEach(k => {
       if (k.startsWith(prefix)) delete this._memCache[k];
     });
+  },
+
+  isMasterUser(user = null) {
+    const u = user || this.getCurrentUser();
+    if (!u) return false;
+    const uname = String(u.username || '').trim().toLowerCase();
+    const role = String(u.role || '').trim();
+    return uname === 'admin' || role === 'Superadministrador' || role === 'Superadmin';
+  },
+
+  isAgentRole(user = null) {
+    const u = user || this.getCurrentUser();
+    if (!u) return false;
+    const roleLower = String(u.role || '').trim().toLowerCase();
+    return roleLower === 'agente de ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador';
+  },
+
+  isIndependentRole(user = null) {
+    const u = user || this.getCurrentUser();
+    if (!u) return false;
+    const roleLower = String(u.role || '').trim().toLowerCase();
+    return roleLower === 'agente independiente';
+  },
+
+  isSupervisorRole(user = null) {
+    const u = user || this.getCurrentUser();
+    if (!u || this.isMasterUser(u) || this.isAgentRole(u) || this.isIndependentRole(u)) return false;
+    const role = String(u.role || '').trim();
+    const roleLower = role.toLowerCase();
+    return (
+      role === 'Usuario Supervisor' ||
+      role === 'Supervisor' ||
+      role === 'Administrador' ||
+      role === 'Administrador de Rutas' ||
+      role === 'Otros (Comercios, Compraventas, Mercados)' ||
+      role === 'Comercio Independiente' ||
+      roleLower.includes('supervisor') ||
+      roleLower.includes('comercio')
+    );
+  },
+
+  _buildEqOrFilter(field, values) {
+    const clean = Array.from(new Set((values || []).map(v => String(v || '').trim()).filter(Boolean)));
+    if (clean.length === 0) return null;
+    if (clean.length === 1) return `${field}.eq."${clean[0].replace(/"/g, '')}"`;
+    return clean.map(v => `${field}.eq."${v.replace(/"/g, '')}"`).join(',');
+  },
+
+  async getSupervisorScope(forceRefresh = false) {
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) {
+      return {
+        currentUser: null,
+        isMaster: false,
+        isAgent: false,
+        isIndependent: false,
+        isSupervisor: false,
+        supId: null,
+        supIdLower: '',
+        supVariants: [],
+        allowedRouteIds: new Set(),
+        allowedRouteIdsRaw: [],
+        allowedAgentUsernames: new Set(),
+        allowedAgentUsernamesRaw: [],
+        allowedAgentNames: new Set(),
+        allowedSupervisorIds: new Set()
+      };
+    }
+
+    const uname = String(currentUser.username || currentUser.id || 'anon').trim();
+    const cacheKey = `scope_${uname.toLowerCase()}`;
+    if (forceRefresh) this.invalidateCache(cacheKey);
+
+    return this._getCachedOrFetch(cacheKey, 2500, async () => {
+      const isMaster = this.isMasterUser(currentUser);
+      const isAgent = this.isAgentRole(currentUser);
+      const isIndependent = this.isIndependentRole(currentUser);
+      const isSupervisor = this.isSupervisorRole(currentUser);
+
+      let supId = null;
+      if (isMaster) {
+        supId = 'admin';
+      } else if (isSupervisor || isIndependent) {
+        supId = String(currentUser.username || currentUser.id || '').trim() || null;
+      } else {
+        supId = await this.getSupervisorIdForUser(currentUser);
+      }
+
+      const supIdLower = String(supId || '').trim().toLowerCase();
+      const supVariants = supId
+        ? Array.from(new Set([supId, supIdLower].filter(Boolean)))
+        : [];
+
+      const allowedSupervisorIds = new Set();
+      if (supIdLower) allowedSupervisorIds.add(supIdLower);
+
+      const allowedRouteIds = new Set();
+      const allowedRouteIdsRaw = [];
+      const allowedAgentUsernames = new Set();
+      const allowedAgentUsernamesRaw = [];
+      const allowedAgentNames = new Set();
+
+      if (isIndependent) {
+        const uLow = String(currentUser.username || '').trim().toLowerCase();
+        const idLow = String(currentUser.id || '').trim().toLowerCase();
+        if (uLow) {
+          allowedAgentUsernames.add(uLow);
+          allowedAgentUsernamesRaw.push(String(currentUser.username).trim());
+        }
+        if (idLow) {
+          allowedAgentUsernames.add(idLow);
+          allowedAgentUsernamesRaw.push(String(currentUser.id).trim());
+        }
+        if (currentUser.name) allowedAgentNames.add(String(currentUser.name).trim().toLowerCase());
+      } else if (!isMaster && supId) {
+        try {
+          const routes = await this.getRoutes(forceRefresh);
+          (routes || []).forEach(r => {
+            if (!r) return;
+            const rIdRaw = r.id || r.route_id || r.routeId;
+            if (rIdRaw) {
+              const sRaw = String(rIdRaw).trim();
+              const sLow = sRaw.toLowerCase();
+              if (!allowedRouteIds.has(sLow)) {
+                allowedRouteIds.add(sLow);
+                allowedRouteIdsRaw.push(sRaw);
+              }
+            }
+            if (r.agentUsername) {
+              String(r.agentUsername).split(/[,;|]+/).forEach(u => {
+                const c = u.trim();
+                if (c && !allowedAgentUsernames.has(c.toLowerCase())) {
+                  allowedAgentUsernames.add(c.toLowerCase());
+                  allowedAgentUsernamesRaw.push(c);
+                }
+              });
+            }
+            if (r.agent_id) {
+              const c = String(r.agent_id).trim();
+              if (c && !allowedAgentUsernames.has(c.toLowerCase())) {
+                allowedAgentUsernames.add(c.toLowerCase());
+                allowedAgentUsernamesRaw.push(c);
+              }
+            }
+            if (r.agentName) {
+              String(r.agentName).split(/[,;|]+/).forEach(n => {
+                const c = n.trim().toLowerCase();
+                if (c) allowedAgentNames.add(c);
+              });
+            }
+          });
+        } catch (_) {}
+
+        try {
+          const users = await this.getUsers(forceRefresh);
+          (users || []).forEach(u => {
+            if (!u) return;
+            if (this.isAgentRole(u)) {
+              const un = String(u.username || '').trim();
+              if (un && !allowedAgentUsernames.has(un.toLowerCase())) {
+                allowedAgentUsernames.add(un.toLowerCase());
+                allowedAgentUsernamesRaw.push(un);
+              }
+              if (u.id) {
+                const uid = String(u.id).trim();
+                if (uid && !allowedAgentUsernames.has(uid.toLowerCase())) {
+                  allowedAgentUsernames.add(uid.toLowerCase());
+                  allowedAgentUsernamesRaw.push(uid);
+                }
+              }
+              if (u.name) allowedAgentNames.add(String(u.name).trim().toLowerCase());
+            }
+          });
+        } catch (_) {}
+
+        if (isAgent) {
+          const ownRoute = currentUser.routeId || currentUser.route_id;
+          if (ownRoute) {
+            const sRaw = String(ownRoute).trim();
+            if (!allowedRouteIds.has(sRaw.toLowerCase())) {
+              allowedRouteIds.add(sRaw.toLowerCase());
+              allowedRouteIdsRaw.push(sRaw);
+            }
+          }
+          if (currentUser.username) {
+            const un = String(currentUser.username).trim();
+            if (!allowedAgentUsernames.has(un.toLowerCase())) {
+              allowedAgentUsernames.add(un.toLowerCase());
+              allowedAgentUsernamesRaw.push(un);
+            }
+          }
+        }
+      }
+
+      return {
+        currentUser,
+        isMaster,
+        isAgent,
+        isIndependent,
+        isSupervisor,
+        supId,
+        supIdLower,
+        supVariants,
+        allowedRouteIds,
+        allowedRouteIdsRaw,
+        allowedAgentUsernames,
+        allowedAgentUsernamesRaw,
+        allowedAgentNames,
+        allowedSupervisorIds
+      };
+    });
+  },
+
+  recordBelongsToScope(rec, scope) {
+    if (!rec || !scope || !scope.currentUser) return false;
+    if (scope.isMaster) return true;
+
+    const rSup = String(rec.supervisor_id || rec.supervisorId || rec.supervisor || '').trim().toLowerCase();
+    const rRoute = String(rec.route_id || rec.routeId || rec.ruta_id || '').trim().toLowerCase();
+    const rAgent = String(rec.agent_id || rec.agentId || rec.agentUsername || rec.agent_username || rec.agente || '').trim().toLowerCase();
+
+    if (scope.isIndependent) {
+      const uLow = String(scope.currentUser.username || '').trim().toLowerCase();
+      const idLow = String(scope.currentUser.id || '').trim().toLowerCase();
+      return (rSup && (rSup === uLow || (idLow && rSup === idLow))) ||
+             (rAgent && (rAgent === uLow || (idLow && rAgent === idLow)));
+    }
+
+    if (scope.isAgent) {
+      const uLow = String(scope.currentUser.username || '').trim().toLowerCase();
+      const ownRoute = String(scope.currentUser.routeId || scope.currentUser.route_id || '').trim().toLowerCase();
+      if (ownRoute && rRoute && rRoute === ownRoute) return true;
+      if (rAgent && rAgent === uLow) return true;
+      if (!ownRoute && rSup && scope.supIdLower && rSup === scope.supIdLower && (!rAgent || rAgent === uLow)) return true;
+      return false;
+    }
+
+    // Supervisor / Comercio
+    if (rSup && scope.allowedSupervisorIds.has(rSup)) return true;
+    if (rRoute && scope.allowedRouteIds.has(rRoute)) return true;
+    if (rAgent && (scope.allowedAgentUsernames.has(rAgent) || (scope.supIdLower && rAgent === scope.supIdLower))) return true;
+    return false;
   },
 
   getColombiaLocalDateStr(rawInput = new Date()) {
@@ -360,16 +603,58 @@ const db = {
   },
 
   async getCartones(forceRefresh = false) {
-    if (forceRefresh) this.invalidateCache('cartones');
-    return this._getCachedOrFetch('cartones_all', 4000, async () => {
-      const supabase = await initSupabase();
-      const { data, error } = await supabase.from('cartones').select('*');
-      if (error) {
-        console.warn("Aviso al obtener cartones:", error.message);
-        return [];
-      }
-      return data || [];
-    });
+    try {
+      const currentUser = this.getCurrentUser();
+      if (!currentUser) return [];
+      const supId = await this.getSupervisorIdForUser(currentUser);
+      const cacheKey = `cartones_${supId || currentUser.username || 'anon'}_${currentUser.role || ''}`;
+      if (forceRefresh) this.invalidateCache('cartones_');
+
+      return await this._getCachedOrFetch(cacheKey, 4000, async () => {
+        const supabase = await initSupabase();
+        const scope = await this.getSupervisorScope(forceRefresh);
+
+        let query = supabase.from('cartones').select('*').order('created_at', { ascending: false });
+
+        if (!scope.isMaster) {
+          if (scope.isIndependent) {
+            const uName = String(currentUser.username || '').trim();
+            query = query.or(`supervisor_id.eq."${uName}",agent_id.eq."${uName}"`);
+          } else if (scope.isAgent) {
+            const uName = String(currentUser.username || '').trim();
+            const ownRoute = currentUser.routeId || currentUser.route_id;
+            const clauses = [`agent_id.eq."${uName}"`];
+            if (ownRoute) clauses.push(`route_id.eq."${ownRoute}"`);
+            query = query.or(clauses.join(','));
+          } else {
+            const clauses = [];
+            if (scope.supVariants.length > 0) {
+              scope.supVariants.forEach(s => clauses.push(`supervisor_id.eq."${s}"`));
+            }
+            if (scope.allowedRouteIdsRaw.length > 0) {
+              clauses.push(`route_id.in.(${scope.allowedRouteIdsRaw.map(x => `"${x}"`).join(',')})`);
+            }
+            if (scope.allowedAgentUsernamesRaw.length > 0) {
+              clauses.push(`agent_id.in.(${scope.allowedAgentUsernamesRaw.map(x => `"${x}"`).join(',')})`);
+            }
+            if (clauses.length === 0) return [];
+            query = query.or(clauses.join(','));
+          }
+        }
+
+        const { data, error } = await query;
+        if (error) {
+          console.warn("Aviso al obtener cartones filtrados:", error.message);
+          return [];
+        }
+        const rawCartones = data || [];
+        if (scope.isMaster) return rawCartones;
+        return rawCartones.filter(c => this.recordBelongsToScope(c, scope));
+      });
+    } catch (e) {
+      console.warn("Error consultando la tabla cartones:", e.message);
+      return [];
+    }
   },
 
   async initSupabase() {
@@ -439,32 +724,7 @@ const db = {
     }
   },
 
-  async getCartones() {
-    try {
-      const supabase = await initSupabase();
-      const currentUser = this.getCurrentUser();
-      if (!currentUser) return [];
-      const isMaster = currentUser.username === 'admin' || currentUser.role === 'Superadministrador' || currentUser.role === 'Superadmin';
-      const supId = await this.getSupervisorIdForUser(currentUser);
-
-      const { data, error } = await supabase.from('cartones').select('*').order('created_at', { ascending: false });
-      if (error) throw error;
-      let rawCartones = data || [];
-      if (!isMaster && currentUser) {
-        if (currentUser.role === 'Agente Independiente') {
-          rawCartones = rawCartones.filter(c => (c.supervisor_id && c.supervisor_id === currentUser.username) || (c.agent_id && c.agent_id === currentUser.username) || (!c.supervisor_id && (!c.agent_id || c.agent_id === currentUser.username)));
-        } else if (currentUser.role === 'Agente de Ruta' || currentUser.role === 'agent') {
-          rawCartones = rawCartones.filter(c => (c.supervisor_id && c.supervisor_id === supId) || (c.agent_id && c.agent_id === currentUser.username) || (currentUser.routeId && c.route_id === currentUser.routeId));
-        } else if (supId) {
-          rawCartones = rawCartones.filter(c => (c.supervisor_id && c.supervisor_id === supId) || (c.agent_id && c.agent_id === supId));
-        }
-      }
-      return rawCartones;
-    } catch (e) {
-      console.warn("Error consultando la tabla cartones:", e.message);
-      return [];
-    }
-  },
+  // (getCartones unificado arriba con aislamiento estricto por supervisor)
 
   async reseed() {
     const supabase = await initSupabase();
@@ -525,35 +785,36 @@ const db = {
   },
 
   cachedUsers: null,
+  _cachedUsersOwner: null,
 
   async getCachedUsers(forceRefresh = false) {
-    if (!this.cachedUsers || forceRefresh) {
+    const currentUser = this.getCurrentUser();
+    const ownerKey = currentUser ? String(currentUser.username || currentUser.id || '').toLowerCase() : null;
+    if (!currentUser) {
+      this.cachedUsers = [];
+      this._cachedUsersOwner = null;
+      return [];
+    }
+    if (!this.cachedUsers || forceRefresh || this._cachedUsersOwner !== ownerKey) {
       try {
         let users = [];
         if (typeof this.getUsers === 'function') {
-          users = await this.getUsers();
+          users = await this.getUsers(forceRefresh);
         }
-        if ((!users || users.length === 0) && typeof this.getAllUsers === 'function') {
+        if (this.isMasterUser(currentUser) && (!users || users.length === 0) && typeof this.getAllUsers === 'function') {
           users = await this.getAllUsers();
         }
-        if (Array.isArray(users) && users.length > 0) {
-          this.cachedUsers = users;
-        } else if (!this.cachedUsers) {
-          this.cachedUsers = users || [];
-        }
+        this.cachedUsers = Array.isArray(users) ? users : [];
+        this._cachedUsersOwner = ownerKey;
       } catch (e) {
         console.warn("Aviso en db.getCachedUsers:", e);
-        try {
-          this.cachedUsers = JSON.parse(localStorage.getItem('bulapay_users') || '[]');
-        } catch(err) {
-          this.cachedUsers = this.cachedUsers || [];
-        }
+        this.cachedUsers = this._cachedUsersOwner === ownerKey ? (this.cachedUsers || []) : [];
       }
     }
     return this.cachedUsers || [];
   },
 
-  // USERS
+  // USERS (Aislado estrictamente por supervisor / tenant)
   async getUsers(forceRefresh = false) {
     const currentUser = this.getCurrentUser();
     if (!currentUser) return [];
@@ -563,14 +824,8 @@ const db = {
     return this._getCachedOrFetch(cacheKey, 4000, async () => {
       const supabase = await initSupabase();
       let rawList = [];
-      if (currentUser.username === 'admin' || 
-          currentUser.role === 'Superadministrador' || 
-          currentUser.role === 'Superadmin' || 
-          currentUser.role === 'Usuario Supervisor' ||
-          currentUser.role === 'Supervisor' ||
-          currentUser.role === 'supervisor' ||
-          currentUser.role === 'Administrador' ||
-          currentUser.role === 'Administrador de Rutas') {
+
+      if (this.isMasterUser(currentUser)) {
         const { data, error } = await supabase.from('users').select('*');
         if (error) {
           console.error('Error de Supabase al cargar usuarios:', error);
@@ -578,25 +833,51 @@ const db = {
         } else {
           rawList = data || [];
         }
-      } else if (currentUser.role === 'Agente Independiente') {
-        const { data, error } = await supabase
+      } else if (this.isIndependentRole(currentUser)) {
+        const { data } = await supabase
           .from('users')
           .select('*')
           .eq('username', currentUser.username);
         rawList = (data && data.length > 0) ? data : [currentUser];
       } else {
-        const supId = this.getSupervisorId();
-        if (!supId) return [];
+        const supId = await this.getSupervisorIdForUser(currentUser);
+        if (!supId) return [currentUser];
+        const supClean = String(supId).trim().replace(/"/g, '');
+        const supLower = supClean.toLowerCase();
+        const supClauses = [
+          `supervisor_id.eq."${supClean}"`,
+          `supervisor.eq."${supClean}"`,
+          `username.eq."${supClean}"`
+        ];
+        if (supLower !== supClean) {
+          supClauses.push(
+            `supervisor_id.eq."${supLower}"`,
+            `supervisor.eq."${supLower}"`,
+            `username.eq."${supLower}"`
+          );
+        }
         let { data, error } = await supabase
           .from('users')
           .select('*')
-          .or(`supervisor.eq."${supId}",username.eq."${supId}"`);
+          .or(supClauses.join(','));
         if (error) {
-          const res = await supabase.from('users').select('*');
-          rawList = res.data || [];
+          const fallbackRes = await supabase
+            .from('users')
+            .select('*')
+            .or(`supervisor.eq."${supClean}",username.eq."${supClean}"`);
+          rawList = fallbackRes.data || [];
         } else {
           rawList = data || [];
         }
+
+        // Doble verificación en memoria para garantizar aislamiento absoluto por supervisor
+        rawList = (rawList || []).filter(u => {
+          if (!u) return false;
+          const uUser = String(u.username || '').trim().toLowerCase();
+          const uSupId = String(u.supervisor_id || '').trim().toLowerCase();
+          const uSup = String(u.supervisor || '').trim().toLowerCase();
+          return uUser === supLower || uSupId === supLower || uSup === supLower;
+        });
       }
 
       // Normalización de campos clave (routeId, supervisor_id)
@@ -608,25 +889,28 @@ const db = {
         supervisor: u.supervisor_id || u.supervisor || null
       }));
 
-      // Inclusión garantizada de agentes de ruta del sistema (Carlos, César, Jesús)
-      const systemAgents = [
-        { username: 'carlos26', password: '123', name: 'Carlo Mario Galindo', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1790996024915', route_id: 'route_1790996024915' },
-        { username: 'cesar26', password: '123', name: 'Cesar baleta', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1791162272449', route_id: 'route_1791162272449' },
-        { username: 'jesus26', password: '123', name: 'Jesús Alberto galindo', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1791163029766', route_id: 'route_1791163029766' }
-      ];
+      // Solo para el supervisor heredado 'erick26' (o Superadmin) asegurar agentes legacy si faltan en BD
+      const activeSupLower = String((this.isSupervisorRole(currentUser) ? currentUser.username : (currentUser.supervisor_id || currentUser.supervisor)) || '').trim().toLowerCase();
+      if (this.isMasterUser(currentUser) || activeSupLower === 'erick26') {
+        const systemAgents = [
+          { username: 'carlos26', password: '123', name: 'Carlo Mario Galindo', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1790996024915', route_id: 'route_1790996024915' },
+          { username: 'cesar26', password: '123', name: 'Cesar baleta', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1791162272449', route_id: 'route_1791162272449' },
+          { username: 'jesus26', password: '123', name: 'Jesús Alberto galindo', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1791163029766', route_id: 'route_1791163029766' }
+        ];
 
-      systemAgents.forEach(sa => {
-        const exists = userList.some(u => String(u.username || '').toLowerCase() === sa.username.toLowerCase());
-        if (!exists) {
-          userList.push(sa);
-        } else {
-          const target = userList.find(u => String(u.username || '').toLowerCase() === sa.username.toLowerCase());
-          if (target && !target.routeId) {
-            target.routeId = sa.routeId;
-            target.route_id = sa.route_id;
+        systemAgents.forEach(sa => {
+          const exists = userList.some(u => String(u.username || '').toLowerCase() === sa.username.toLowerCase());
+          if (!exists) {
+            userList.push(sa);
+          } else {
+            const target = userList.find(u => String(u.username || '').toLowerCase() === sa.username.toLowerCase());
+            if (target && !target.routeId) {
+              target.routeId = sa.routeId;
+              target.route_id = sa.route_id;
+            }
           }
-        }
-      });
+        });
+      }
 
       return userList;
     });
@@ -634,18 +918,22 @@ const db = {
 
   async saveUser(user) {
     this.invalidateCache('users_');
+    this.invalidateCache('scope_');
     const supabase = await initSupabase();
     console.log('💾 [BulaPay DB saveUser] Recibido usuario para inserción con rol:', user.role);
-    const supId = this.getSupervisorId();
-    if (supId && !user.supervisor_id) {
-      user.supervisor_id = supId;
-    }
-    if ((user.role === 'Usuario Supervisor' || 
-         user.role === 'Administrador de Rutas' || 
-         user.role === 'Otros (Comercios, Compraventas, Mercados)' || 
-         user.role === 'Agente Independiente')) {
-      if (!user.supervisor_id) user.supervisor_id = user.username;
-      if (!user.supervisor) user.supervisor = user.username;
+
+    if (this.isSupervisorRole(user) || this.isIndependentRole(user)) {
+      // Un nuevo Supervisor / Comercio / Independiente SIEMPRE es dueño único de su propio tenant
+      user.supervisor_id = String(user.username || '').trim().toLowerCase();
+      user.supervisor = user.supervisor_id;
+    } else {
+      const supId = this.getSupervisorId();
+      if (supId && !user.supervisor_id) {
+        user.supervisor_id = supId;
+      }
+      if (!user.supervisor && user.supervisor_id) {
+        user.supervisor = user.supervisor_id;
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -774,7 +1062,7 @@ const db = {
 
       console.warn("⚠️ Intento 2 de inserción en users falló:", res2.error ? res2.error.message : res2.error);
 
-      // Intento 3: Esquema Esencial Garantizado
+      // Intento 3: Esquema Esencial Garantizado (preservando supervisor_id y routeId)
       const essentialPayload = {
         username: String(user.username).trim().toLowerCase(),
         password: String(user.password),
@@ -784,8 +1072,11 @@ const db = {
         documentNumber: String(user.documentNumber || user.username).trim(),
         phone: String(user.phone || '').trim(),
         email: String(user.email || '').trim(),
-        company: String(user.company || user.name || '').trim()
+        company: String(user.company || user.name || '').trim(),
+        supervisor_id: user.supervisor_id || user.supervisor || null,
+        supervisor: user.supervisor || user.supervisor_id || null
       };
+      if (user.routeId) essentialPayload.routeId = user.routeId;
 
       const res3 = await supabase
         .from('users')
@@ -801,12 +1092,13 @@ const db = {
 
       console.warn("⚠️ Intento 3 de inserción en users falló:", res3.error ? res3.error.message : res3.error);
 
-      // Intento 4: Esquema Mínimo Estricto (username, password, name, role)
+      // Intento 4: Esquema Mínimo Estricto (preservando supervisor_id)
       const barePayload = {
         username: String(user.username).trim().toLowerCase(),
         password: String(user.password),
         name: String(user.name || user.username).trim(),
-        role: String(user.role).trim()
+        role: String(user.role).trim(),
+        supervisor_id: user.supervisor_id || user.supervisor || null
       };
 
       const res4 = await supabase
@@ -884,7 +1176,7 @@ const db = {
     }
   },
 
-  async getUserByUsername(username, skipSupervisorInheritance = false, forceFresh = false) {
+  async getUserByUsername(username, skipSupervisorInheritance = false, forceFresh = false, exactOnly = false) {
     if (!username) return null;
     try {
       const cleanInput = String(username).trim();
@@ -897,7 +1189,7 @@ const db = {
         const cachedMatch = (this._memCache[cacheKey].data || []).find(u =>
           u && (
             String(u.username || '').toLowerCase() === lowerInput ||
-            String(u.documentNumber || '').trim() === cleanInput
+            (!exactOnly && String(u.documentNumber || '').trim() === cleanInput)
           )
         );
         if (cachedMatch) return cachedMatch;
@@ -906,42 +1198,47 @@ const db = {
       const supabase = await initSupabase();
 
       let foundUser = null;
+      let dbReachable = !!supabase;
 
       if (supabase) {
-        // 1. Búsqueda directa o flexible en la tabla 'users' de Supabase
         const normIn = cleanInput.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-        
-        // 1.1 Coincidencia exacta o por ILIKE en username
+
+        // 1.1 Coincidencia exacta por username (respetando _ literal en lugar de wildcard de ILIKE)
         const { data, error } = await supabase
           .from('users')
           .select('*')
-          .ilike('username', cleanInput);
+          .or(`username.eq."${cleanInput.replace(/"/g, '')}",username.eq."${lowerInput.replace(/"/g, '')}"`);
+
+        if (error) dbReachable = false;
 
         if (!error && data && data.length > 0) {
-          foundUser = data[0];
-        } else {
-          // 1.2 Búsqueda flexible por número de documento, correo, o subcadena de usuario/nombre (soporta Carlos, César, Jesús)
-          const { data: dataAlt } = await supabase
+          foundUser = data.find(u => String(u.username || '').trim().toLowerCase() === lowerInput) || data[0];
+        } else if (!exactOnly) {
+          // 1.2 Búsqueda por documento o correo (sin subcadenas ambiguas sobre nombres)
+          const { data: dataAlt, error: errAlt } = await supabase
             .from('users')
             .select('*')
-            .or(`username.eq.${cleanInput},documentNumber.eq.${cleanInput},email.ilike.${cleanInput},username.ilike.%${normIn}%,name.ilike.%${normIn}%,name.ilike.%${cleanInput}%`);
+            .or(`documentNumber.eq."${cleanInput.replace(/"/g, '')}",email.eq."${lowerInput.replace(/"/g, '')}"`);
+
+          if (errAlt) dbReachable = false;
 
           if (dataAlt && dataAlt.length > 0) {
             foundUser = dataAlt.find(u => {
               const uUser = String(u.username || '').toLowerCase();
-              const uName = String(u.name || '').toLowerCase();
-              return uUser === normIn || uUser.startsWith(normIn) || uName.includes(normIn);
+              const uDoc = String(u.documentNumber || '').trim();
+              const uEmail = String(u.email || '').toLowerCase();
+              return uUser === lowerInput || uDoc === cleanInput || uEmail === lowerInput;
             }) || dataAlt[0];
           }
         }
 
         // 3. Búsqueda en la tabla 'agentes_ruta' si no se halló en 'users'
-        if (!foundUser) {
+        if (!foundUser && !exactOnly) {
           try {
             const { data: dataAgent } = await supabase
               .from('agentes_ruta')
               .select('*')
-              .or(`username.ilike."${cleanInput}",phone.eq."${cleanInput}"`);
+              .or(`username.eq."${lowerInput.replace(/"/g, '')}",phone.eq."${cleanInput.replace(/"/g, '')}"`);
 
             if (dataAgent && dataAgent.length > 0) {
               const ag = dataAgent[0];
@@ -964,47 +1261,31 @@ const db = {
         }
       }
 
-      // 3.5 Fallback instantáneo garantizado para agentes del sistema (Carlos, César, Jesús)
-      if (!foundUser) {
-        const normIn = cleanInput.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-        if (normIn === 'carlos' || normIn === 'carlos26' || normIn.includes('carlo mario')) {
+      // 3.5 Fallback de emergencia offline SOLO para cuentas exactas legacy si Supabase falló
+      if (!foundUser && !exactOnly && !dbReachable) {
+        if (lowerInput === 'carlos26') {
           foundUser = {
-            username: 'carlos26',
-            password: '123',
-            name: 'Carlo Mario Galindo',
-            role: 'Agente de Ruta',
-            supervisor: 'erick26',
-            supervisor_id: 'erick26',
-            routeId: 'route_1790996024915',
-            route_id: 'route_1790996024915'
+            username: 'carlos26', password: '123', name: 'Carlo Mario Galindo',
+            role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26',
+            routeId: 'route_1790996024915', route_id: 'route_1790996024915'
           };
-        } else if (normIn === 'cesar' || normIn === 'cesar26' || normIn.includes('baleta')) {
+        } else if (lowerInput === 'cesar26') {
           foundUser = {
-            username: 'cesar26',
-            password: '123',
-            name: 'Cesar baleta',
-            role: 'Agente de Ruta',
-            supervisor: 'erick26',
-            supervisor_id: 'erick26',
-            routeId: 'route_1791162272449',
-            route_id: 'route_1791162272449'
+            username: 'cesar26', password: '123', name: 'Cesar baleta',
+            role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26',
+            routeId: 'route_1791162272449', route_id: 'route_1791162272449'
           };
-        } else if (normIn === 'jesus' || normIn === 'jesus26' || (normIn.includes('galindo') && !normIn.includes('carlo'))) {
+        } else if (lowerInput === 'jesus26') {
           foundUser = {
-            username: 'jesus26',
-            password: '123',
-            name: 'Jesús Alberto galindo',
-            role: 'Agente de Ruta',
-            supervisor: 'erick26',
-            supervisor_id: 'erick26',
-            routeId: 'route_1791163029766',
-            route_id: 'route_1791163029766'
+            username: 'jesus26', password: '123', name: 'Jesús Alberto galindo',
+            role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26',
+            routeId: 'route_1791163029766', route_id: 'route_1791163029766'
           };
         }
       }
 
       // 4. Fallback a caché local (bulapay_users)
-      if (!foundUser) {
+      if (!foundUser && !exactOnly) {
         const localUsers = JSON.parse(localStorage.getItem('bulapay_users') || '[]');
         const localMatch = localUsers.find(u => 
           String(u.username || '').toLowerCase() === lowerInput ||
@@ -1081,9 +1362,9 @@ const db = {
           const curUser = this.getCurrentUser();
           if (curUser && (
             String(curUser.username || '').toLowerCase() === String(foundUser.username || '').toLowerCase() ||
-            String(curUser.documentNumber || '').trim() === String(foundUser.documentNumber || '').trim()
+            (curUser.documentNumber && foundUser.documentNumber && String(curUser.documentNumber).trim() === String(foundUser.documentNumber).trim())
           )) {
-            localStorage.setItem(DB_KEYS.CURRENT_USER, JSON.stringify(foundUser));
+            this.setCurrentUser(foundUser);
           }
         } catch(e) {}
       }
@@ -1205,10 +1486,10 @@ const db = {
   getSupervisorId() {
     const user = this.getCurrentUser();
     if (!user) return null;
-    if (user.role === 'Agente de Ruta' || user.role === 'agent') {
-      return user.supervisor || user.supervisor_id || 'admin';
+    if (this.isAgentRole(user)) {
+      return user.supervisor_id || user.supervisor || null;
     }
-    return user.username;
+    return user.username || null;
   },
 
   async getActiveRouteIdForUser(user) {
@@ -1238,15 +1519,15 @@ const db = {
       const cleanUser = norm(currentUser.username);
       const cleanName = norm(currentUser.name);
       const cleanCed = String(currentUser.documentNumber || currentUser.id || '').trim();
-      const firstName = cleanName.split(/\s+/)[0] || cleanUser;
+      const ownSupNorm = norm(currentUser.supervisor_id || currentUser.supervisor);
 
-      // 0. Asignación inmediata por agente identificado (garantía de enlace para Carlos, César y Jesús)
-      if (!routeId) {
-        if (cleanUser === 'carlos26' || cleanUser === 'carlos' || cleanName.includes('carlo') || cleanName.includes('carlos')) {
+      // 0. Asignación solo por username exacto heredado cuando pertenece a erick26 (jamás por nombre común)
+      if (!routeId && (!ownSupNorm || ownSupNorm === 'erick26')) {
+        if (cleanUser === 'carlos26') {
           routeId = 'route_1790996024915';
-        } else if (cleanUser === 'cesar26' || cleanUser === 'cesar' || cleanName.includes('cesar')) {
+        } else if (cleanUser === 'cesar26') {
           routeId = 'route_1791162272449';
-        } else if (cleanUser === 'jesus26' || cleanUser === 'jesus' || cleanName.includes('jesus')) {
+        } else if (cleanUser === 'jesus26') {
           routeId = 'route_1791163029766';
         }
         if (routeId) {
@@ -1263,70 +1544,59 @@ const db = {
           .eq('id', routeId)
           .maybeSingle();
         if (!error && data) {
-          route = data;
+          if (!ownSupNorm || !data.supervisor_id || norm(data.supervisor_id) === ownSupNorm) {
+            route = data;
+          }
         }
       }
 
-      // 2. Si no se encontró por ID directo, búsqueda dinámica en routes por coincidencia de agente
+      // 2. Si no se encontró por ID directo, búsqueda acotada estrictamente al supervisor del agente
       if (!route && supabase) {
-        const { data: allRoutes, error: errRoutes } = await supabase.from('routes').select('*');
-        if (!errRoutes && allRoutes && allRoutes.length > 0) {
-          // A. Coincidencia exacta o parcial de agente (agentUsername, agent_id, agentName, o nombre de ruta)
-          route = allRoutes.find(r => {
+        let qRoutes = supabase.from('routes').select('*');
+        if (currentUser.supervisor_id || currentUser.supervisor) {
+          const rawSup = String(currentUser.supervisor_id || currentUser.supervisor).trim();
+          qRoutes = qRoutes.eq('supervisor_id', rawSup);
+        } else {
+          // Sin supervisor_id conocido, filtrar por coincidencia exacta de agente
+          qRoutes = qRoutes.or(`agentUsername.ilike.%${cleanUser}%,agent_id.eq."${cleanUser}"`);
+        }
+        const { data: scopedRoutes, error: errRoutes } = await qRoutes;
+        if (!errRoutes && scopedRoutes && scopedRoutes.length > 0) {
+          route = scopedRoutes.find(r => {
             if (!r) return false;
             if (routeId && String(r.id) === String(routeId)) return true;
 
-            const rNameNorm = norm(r.name);
             const rAgentUserNorm = norm(r.agentUsername);
             const rAgentNameNorm = norm(r.agentName);
             const rAgentIdNorm = norm(r.agent_id);
 
-            // Coincidencia por agentUsername (soporta listas separadas por coma, espacio o punto y coma)
             if (r.agentUsername) {
               const uList = rAgentUserNorm.split(/[,;|\s]+/).filter(Boolean);
               if (cleanUser && uList.includes(cleanUser)) return true;
-              if (cleanName && uList.includes(cleanName)) return true;
-              if (firstName && firstName.length > 2 && uList.includes(firstName)) return true;
-              if (cleanUser && rAgentUserNorm.includes(cleanUser)) return true;
             }
-
-            // Coincidencia por agent_id
             if (r.agent_id) {
               if (cleanUser && rAgentIdNorm === cleanUser) return true;
               if (cleanCed && rAgentIdNorm === cleanCed.toLowerCase()) return true;
-              if (cleanName && rAgentIdNorm === cleanName) return true;
             }
-
-            // Coincidencia por agentName
-            if (r.agentName) {
-              const nList = rAgentNameNorm.split(/[,;|\s]+/).filter(Boolean);
-              if (cleanUser && (rAgentNameNorm.includes(cleanUser) || nList.includes(cleanUser))) return true;
-              if (cleanName && (rAgentNameNorm.includes(cleanName) || cleanName.includes(rAgentNameNorm))) return true;
-              if (firstName && firstName.length > 2 && (rAgentNameNorm.includes(firstName) || nList.includes(firstName))) return true;
+            if (r.agentName && cleanName && rAgentNameNorm === cleanName) {
+              return true;
             }
-
-            // Coincidencia por el NOMBRE DE LA RUTA (ej. "Ruta Jesús", "Ruta Carlos", "Ruta César", "Ruta Carlo Mario")
-            if (r.name) {
-              if (cleanUser && cleanUser.length > 2 && rNameNorm.includes(cleanUser)) return true;
-              if (cleanName && cleanName.length > 2 && rNameNorm.includes(cleanName)) return true;
-              if (firstName && firstName.length > 2 && rNameNorm.includes(firstName)) return true;
-            }
-
             return false;
           });
 
-          // B. Si aún no hay ruta, buscar por coincidencia en la tabla 'agentes_ruta'
-          if (!route) {
+          // B. Buscar en 'agentes_ruta' acotado por username exacto (y supervisor si aplica)
+          if (!route && cleanUser) {
             try {
-              const { data: agData } = await supabase
-                .from('agentes_ruta')
-                .select('*')
-                .or(`username.ilike.%${cleanUser}%,nombre.ilike.%${cleanName || cleanUser}%`);
+              let qAg = supabase.from('agentes_ruta').select('*').eq('username', cleanUser);
+              if (currentUser.supervisor_id) {
+                qAg = qAg.eq('supervisor_id', String(currentUser.supervisor_id).trim());
+              }
+              const { data: agData } = await qAg;
               if (agData && agData.length > 0) {
                 const ag = agData[0];
                 const matchedRutaId = ag.ruta_id || ag.route_id || ag.routeId;
                 if (matchedRutaId) {
-                  route = allRoutes.find(r => String(r.id) === String(matchedRutaId));
+                  route = scopedRoutes.find(r => String(r.id) === String(matchedRutaId));
                 }
               }
             } catch (eAg) {
@@ -1334,46 +1604,41 @@ const db = {
             }
           }
 
-          // C. Si aún no hay ruta y el usuario tiene supervisor_id, asignar la primera ruta de ese supervisor
-          if (!route && currentUser.supervisor_id) {
-            const cleanSup = norm(currentUser.supervisor_id);
-            route = allRoutes.find(r => norm(r.supervisor_id || r.supervisor) === cleanSup);
-          }
-
-          // D. Fallback para Agentes: si existen rutas en el sistema y el usuario es Agente, jamás dejarlo con 'Ruta no asignada'
-          const isAgentRole = currentUser.role === 'Agente de Ruta' || currentUser.role === 'agent' || currentUser.role === 'Agente' || currentUser.role === 'Cobrador' || !currentUser.role;
-          if (!route && isAgentRole && allRoutes.length > 0) {
-            route = allRoutes[0];
+          // C. Solo si pertenece explícitamente a un supervisor conocido y aún no tiene ruta directa asignada
+          if (!route && ownSupNorm) {
+            route = scopedRoutes.find(r => {
+              const rSup = norm(r.supervisor_id || r.supervisor);
+              if (rSup !== ownSupNorm) return false;
+              const uList = norm(r.agentUsername).split(/[,;|\s]+/).filter(Boolean);
+              return uList.length === 0 || (cleanUser && uList.includes(cleanUser));
+            }) || null;
           }
         }
       }
 
-      // 2.5 Fallback inmediato para rutas principales de agentes
-      if (!route && routeId) {
-        if (String(routeId) === 'route_1790996024915') {
+      // 2.5 Fallback inmediato solo para cuentas legacy exactas de erick26 si Supabase falló
+      if (!route && routeId && (!ownSupNorm || ownSupNorm === 'erick26')) {
+        if (String(routeId) === 'route_1790996024915' && cleanUser === 'carlos26') {
           route = { id: 'route_1790996024915', name: 'Sandiego', supervisor_id: 'erick26', agentUsername: 'carlos26', agentName: 'Carlo Mario Galindo', capital: 800000 };
-        } else if (String(routeId) === 'route_1791162272449') {
+        } else if (String(routeId) === 'route_1791162272449' && cleanUser === 'cesar26') {
           route = { id: 'route_1791162272449', name: 'varas blanca y la paz', supervisor_id: 'erick26', agentUsername: 'cesar26', agentName: 'Cesar baleta', capital: 800000 };
-        } else if (String(routeId) === 'route_1791163029766') {
+        } else if (String(routeId) === 'route_1791163029766' && cleanUser === 'jesus26') {
           route = { id: 'route_1791163029766', name: 'cuatecita Albania y hato nuevo', supervisor_id: 'erick26', agentUsername: 'jesus26', agentName: 'Jesús Alberto galindo', capital: 800000 };
         }
       }
 
-      // 3. Fallback a caché local bulapay_routes si Supabase no devolvió ruta
+      // 3. Fallback a caché local bulapay_routes SOLO filtrando por coincidencia real del usuario/supervisor
       if (!route) {
         const localRoutes = JSON.parse(localStorage.getItem('bulapay_routes') || '[]');
         if (localRoutes.length > 0) {
           route = localRoutes.find(r => {
             if (!r) return false;
+            if (ownSupNorm && norm(r.supervisor_id || r.supervisor) !== ownSupNorm) return false;
             if (routeId && String(r.id) === String(routeId)) return true;
-            const rNameNorm = norm(r.name);
-            const rAgentUserNorm = norm(r.agentUsername);
-            const rAgentNameNorm = norm(r.agentName);
-            if (cleanUser && rAgentUserNorm.includes(cleanUser)) return true;
-            if (cleanName && rAgentNameNorm.includes(cleanName)) return true;
-            if (firstName && firstName.length > 2 && (rNameNorm.includes(firstName) || rAgentUserNorm.includes(firstName))) return true;
+            const uList = norm(r.agentUsername).split(/[,;|\s]+/).filter(Boolean);
+            if (cleanUser && uList.includes(cleanUser)) return true;
             return false;
-          }) || localRoutes[0];
+          }) || null;
         }
       }
 
@@ -1465,12 +1730,23 @@ const db = {
   },
 
     _reviewedLiquidationsSet: null,
+    _reviewedLiquidationsOwner: null,
+
+  _getLiquidacionesAtendidasStorageKey() {
+    const scope = this.getSupervisorScope ? this.getSupervisorScope() : { supLower: '', userLower: '' };
+    const owner = scope.supLower || scope.userLower || 'anon';
+    return 'bulapay_liquidaciones_atendidas_' + owner;
+  },
 
   getReviewedLiquidationsSetSync() {
-    if (this._reviewedLiquidationsSet) return this._reviewedLiquidationsSet;
+    const storageKey = this._getLiquidacionesAtendidasStorageKey();
+    if (this._reviewedLiquidationsSet && this._reviewedLiquidationsOwner === storageKey) {
+      return this._reviewedLiquidationsSet;
+    }
     this._reviewedLiquidationsSet = new Set();
+    this._reviewedLiquidationsOwner = storageKey;
     try {
-      const raw = localStorage.getItem('bulapay_liquidaciones_atendidas');
+      const raw = localStorage.getItem(storageKey);
       if (raw) {
         const arr = JSON.parse(raw);
         if (Array.isArray(arr)) {
@@ -1486,11 +1762,12 @@ const db = {
   removeLiquidacionAtendidaSync(key) {
     if (!key) return;
     const cleanKey = String(key).trim().toLowerCase();
+    const storageKey = this._getLiquidacionesAtendidasStorageKey();
     const set = this.getReviewedLiquidationsSetSync();
     set.delete(cleanKey);
     set.delete('carton_' + cleanKey);
     try {
-      const raw = localStorage.getItem('bulapay_liquidaciones_atendidas');
+      const raw = localStorage.getItem(storageKey);
       if (raw) {
         let list = JSON.parse(raw);
         if (Array.isArray(list)) {
@@ -1498,7 +1775,7 @@ const db = {
             const s = String(k).trim().toLowerCase();
             return s !== cleanKey && s !== ('carton_' + cleanKey);
           });
-          localStorage.setItem('bulapay_liquidaciones_atendidas', JSON.stringify(list));
+          localStorage.setItem(storageKey, JSON.stringify(list));
         }
       }
     } catch (_) {}
@@ -1519,10 +1796,13 @@ const db = {
 
   async marcarLiquidacionesAtendidas(cartonIds = [], agentUsername = null) {
     if (!Array.isArray(cartonIds) || cartonIds.length === 0) return;
+    const scope = this.getSupervisorScope();
+    const supId = scope.supId || this.getSupervisorId();
+    const storageKey = this._getLiquidacionesAtendidasStorageKey();
     const set = this.getReviewedLiquidationsSetSync();
     let currentStorageList = [];
     try {
-      currentStorageList = JSON.parse(localStorage.getItem('bulapay_liquidaciones_atendidas') || '[]');
+      currentStorageList = JSON.parse(localStorage.getItem(storageKey) || '[]');
     } catch (_) {
       currentStorageList = [];
     }
@@ -1535,22 +1815,28 @@ const db = {
     });
 
     try {
-      localStorage.setItem('bulapay_liquidaciones_atendidas', JSON.stringify(currentStorageList));
+      localStorage.setItem(storageKey, JSON.stringify(currentStorageList));
     } catch (_) {}
 
-    // Persistir en Supabase: bulapay_notificaciones y estado supervisor_atendido en cartones
+    // Persistir en Supabase: bulapay_notificaciones y estado supervisor_atendido en cartones (aislado por supervisor)
     try {
       const supabase = await initSupabase();
-      if (supabase) {
+      if (supabase && (supId || scope.isMaster)) {
+        const targetSup = supId || scope.username || 'supervisor';
         const recordsToInsert = cartonIds.map(id => ({
           titulo: 'Liquidacion Atendida',
           mensaje: 'liq_atendida:' + String(id).trim().toLowerCase(),
           categoria: 'Liquidacion_Revisada',
-          username: agentUsername || 'supervisor',
+          username: agentUsername || targetSup,
+          target_username: targetSup,
           created_at: new Date().toISOString()
         }));
         try {
-          const { error: insErr } = await supabase.from('bulapay_notificaciones').insert(recordsToInsert);
+          let { error: insErr } = await supabase.from('bulapay_notificaciones').insert(recordsToInsert);
+          if (insErr && String(insErr.message || '').toLowerCase().includes('target_username')) {
+            const fallbackRecs = recordsToInsert.map(({ target_username, ...rest }) => rest);
+            insErr = (await supabase.from('bulapay_notificaciones').insert(fallbackRecs)).error;
+          }
           if (insErr) console.warn("Aviso al insertar liquidaciones atendidas:", insErr.message);
         } catch (eIns) {
           console.warn("Excepción al insertar liquidaciones atendidas:", eIns);
@@ -1560,17 +1846,20 @@ const db = {
           const idStr = String(id || '').trim();
           if (!idStr) continue;
           const updateObj = { updated_at: new Date().toISOString() };
-          // Actualizar en Supabase por id (sea texto o UUID) y por numero_carton si aplica
           try {
-            const { error: errUpdId } = await supabase.from('cartones').update(updateObj).eq('id', idStr);
+            let qId = supabase.from('cartones').update(updateObj).eq('id', idStr);
+            if (!scope.isMaster && supId) qId = qId.eq('supervisor_id', supId);
+            const { error: errUpdId } = await qId;
             if (errUpdId) console.warn("Aviso update cartón atendido por id:", errUpdId.message);
-            if (!isNaN(Number(idStr))) {
-              const { error: errUpdNum } = await supabase.from('cartones').update(updateObj).eq('numero_carton', Number(idStr));
+            if (!isNaN(Number(idStr)) && supId) {
+              let qNum = supabase.from('cartones').update(updateObj).eq('numero_carton', Number(idStr));
+              if (!scope.isMaster && supId) qNum = qNum.eq('supervisor_id', supId);
+              const { error: errUpdNum } = await qNum;
               if (errUpdNum) console.warn("Aviso update cartón atendido por numero:", errUpdNum.message);
             }
           } catch (_) {}
 
-          // Actualizar en localStorage para sincronización inmediata
+          // Actualizar en localStorage solo para cartones del supervisor actual
           try {
             const rawLocal = localStorage.getItem('bulapay_cartones');
             if (rawLocal) {
@@ -1578,6 +1867,7 @@ const db = {
               if (Array.isArray(localCartones)) {
                 let changed = false;
                 localCartones.forEach(lc => {
+                  if (!scope.isMaster && !this.recordBelongsToScope(lc, scope)) return;
                   const matchId = String(lc.id || '').trim().toLowerCase() === idStr.toLowerCase();
                   const matchNum = String(lc.numero_carton || lc.numeroCarton || '') === idStr;
                   if (matchId || matchNum) {
@@ -1627,30 +1917,38 @@ const db = {
   async purgeLegacyBellNotifications() {
     try {
       const supabase = await initSupabase();
+      const scope = this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) return;
+      const storageKey = this._getLiquidacionesAtendidasStorageKey();
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const todayStr = today.toISOString().split('T')[0];
 
       if (supabase) {
-        const { data: oldCartones } = await supabase
+        let qOld = supabase
           .from('cartones')
-          .select('id, numero_carton')
+          .select('id, numero_carton, supervisor_id, route_id, agent_id')
           .in('estado', ['liquidado', 'liquidado_exitoso', 'liquidado_perdida', 'liquidado_mora', 'liquidado_renovacion', 'renovado', 'RENOVADO', 'cerrado', 'pagado'])
           .lt('updated_at', todayStr + 'T00:00:00.000Z');
+        if (!scope.isMaster && scope.supId) {
+          qOld = qOld.eq('supervisor_id', scope.supId);
+        }
+        const { data: oldCartones } = await qOld;
 
-        if (Array.isArray(oldCartones) && oldCartones.length > 0) {
-          const ids = oldCartones.map(c => c.id).filter(Boolean);
-          const nums = oldCartones.map(c => String(c.numero_carton || '')).filter(Boolean);
+        const scopedOld = (oldCartones || []).filter(c => scope.isMaster || this.recordBelongsToScope(c, scope));
+        if (scopedOld.length > 0) {
+          const ids = scopedOld.map(c => c.id).filter(Boolean);
+          const nums = scopedOld.map(c => String(c.numero_carton || '')).filter(Boolean);
           const allKeys = [...ids, ...nums].map(x => String(x).trim().toLowerCase()).filter(Boolean);
 
           const set = this.getReviewedLiquidationsSetSync();
           allKeys.forEach(k => set.add(k));
 
           try {
-            const raw = localStorage.getItem('bulapay_liquidaciones_atendidas');
+            const raw = localStorage.getItem(storageKey);
             const cur = raw ? JSON.parse(raw) : [];
             const merged = Array.from(new Set([...cur, ...allKeys]));
-            localStorage.setItem('bulapay_liquidaciones_atendidas', JSON.stringify(merged));
+            localStorage.setItem(storageKey, JSON.stringify(merged));
           } catch (_) {}
 
           console.log('[BulaPay] Purga completada: ' + allKeys.length + ' notificaciones historicas limpiadas.');
@@ -1664,16 +1962,30 @@ const db = {
   async syncCloudLiquidacionesAtendidas() {
     try {
       const supabase = await initSupabase();
-      const { data } = await supabase.from('bulapay_notificaciones')
-        .select('mensaje')
+      const scope = this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) return;
+      const storageKey = this._getLiquidacionesAtendidasStorageKey();
+      let q = supabase.from('bulapay_notificaciones')
+        .select('mensaje, target_username, username')
         .eq('categoria', 'Liquidacion_Revisada');
+      if (!scope.isMaster && (scope.supId || scope.username)) {
+        const target = scope.supId || scope.username;
+        q = q.or(`target_username.eq.${target},username.eq.${target}`);
+      }
+      const { data } = await q;
       if (Array.isArray(data)) {
         const set = this.getReviewedLiquidationsSetSync();
         let currentStorageList = [];
         try {
-          currentStorageList = JSON.parse(localStorage.getItem('bulapay_liquidaciones_atendidas') || '[]');
+          currentStorageList = JSON.parse(localStorage.getItem(storageKey) || '[]');
         } catch (_) {}
         data.forEach(item => {
+          const tUser = String(item.target_username || '').trim().toLowerCase();
+          const uUser = String(item.username || '').trim().toLowerCase();
+          if (!scope.isMaster && scope.supLower) {
+            if (tUser && tUser !== scope.supLower && tUser !== scope.userLower) return;
+            if (!tUser && uUser && uUser !== scope.supLower && uUser !== scope.userLower) return;
+          }
           const msg = String(item.mensaje || '');
           if (msg.startsWith('liq_atendida:')) {
             const cId = msg.replace('liq_atendida:', '').trim().toLowerCase();
@@ -1683,7 +1995,7 @@ const db = {
             }
           }
         });
-        localStorage.setItem('bulapay_liquidaciones_atendidas', JSON.stringify(currentStorageList));
+        localStorage.setItem(storageKey, JSON.stringify(currentStorageList));
       }
     } catch (_) {}
   },
@@ -1707,36 +2019,26 @@ const db = {
 
       const cleanUser = String(agentUsername || '').trim().toLowerCase();
       const matchedUser = (users || []).find(u => {
-        const uName = String(u.username || '').toLowerCase();
-        const full = String(u.name || '').toLowerCase();
-        return uName === cleanUser || full.includes(cleanUser) || (cleanUser && full && (
-          (cleanUser.includes('carlo') && full.includes('carlo')) ||
-          (cleanUser.includes('cesar') && full.includes('cesar')) ||
-          (cleanUser.includes('jesus') && full.includes('jesus'))
-        ));
+        const uName = String(u.username || '').trim().toLowerCase();
+        const uId = String(u.id || '').trim().toLowerCase();
+        return (cleanUser && (uName === cleanUser || uId === cleanUser));
       });
 
       let effectiveRouteId = routeId || matchedUser?.routeId || matchedUser?.route_id || null;
       let effectiveUsername = matchedUser?.username || agentUsername;
+      const scope = this.getSupervisorScope();
+      const supId = matchedUser?.supervisor_id || matchedUser?.supervisor || scope.supId;
 
-      if (!effectiveRouteId) {
-        if (cleanUser === 'carlos26' || cleanUser === 'carlos' || cleanUser.includes('carlo')) {
-          effectiveRouteId = 'route_1790996024915';
-          effectiveUsername = 'carlos26';
-        } else if (cleanUser === 'cesar26' || cleanUser === 'cesar' || cleanUser.includes('baleta')) {
-          effectiveRouteId = 'route_1791162272449';
-          effectiveUsername = 'cesar26';
-        } else if (cleanUser === 'jesus26' || cleanUser === 'jesus' || cleanUser.includes('jesus')) {
-          effectiveRouteId = 'route_1791163029766';
-          effectiveUsername = 'jesus26';
-        }
-      }
+      if (!effectiveRouteId && !effectiveUsername) return 0;
 
-      // Consulta estricta y directa a la tabla 'clients' en Supabase
+      // Consulta estricta y aislada por supervisor a la tabla 'clients' en Supabase
       let query = supabase
         .from('clients')
-        .select('cedula, outstanding, totalDebt, risk, routeId, agent_id');
+        .select('cedula, outstanding, totalDebt, risk, routeId, agent_id, supervisor_id');
 
+      if (!scope.isMaster && supId) {
+        query = query.eq('supervisor_id', supId);
+      }
       if (effectiveRouteId && effectiveUsername) {
         query = query.or(`routeId.eq.${effectiveRouteId},agent_id.eq.${effectiveUsername}`);
       } else if (effectiveRouteId) {
@@ -1750,6 +2052,7 @@ const db = {
         console.warn("Aviso al consultar clientes en Supabase para campana:", error);
         const allClients = await this.getClients();
         const pending = (allClients || []).filter(c => {
+          if (!scope.isMaster && !this.recordBelongsToScope(c, scope)) return false;
           const cRoute = c.routeId || c.route_id;
           const cAgent = String(c.agent_id || c.agentId || '').trim().toLowerCase();
           const matchesRoute = effectiveRouteId && String(cRoute) === String(effectiveRouteId);
@@ -1761,8 +2064,10 @@ const db = {
       }
 
       if (Array.isArray(data)) {
-        // Estrictamente: cantidad de clientes con saldo pendiente (outstanding > 0) o cuotas en mora (risk = 'Rojo')
         const pendingCount = data.filter(c => {
+          if (!scope.isMaster && supId && c.supervisor_id && String(c.supervisor_id).trim().toLowerCase() !== String(supId).trim().toLowerCase()) {
+            return false;
+          }
           const out = Number(c.outstanding || 0);
           const isMora = String(c.risk || '').trim().toLowerCase() === 'rojo';
           return out > 0 || isMora;
@@ -1809,17 +2114,38 @@ const db = {
       if (cartonId) this.removeLiquidacionAtendidaSync(cartonId);
       if (newCartonNumber) this.removeLiquidacionAtendidaSync(newCartonNumber);
 
+      // Resolver supervisor_id propietario para aislamiento multi-supervisor de alertas
+      let supId = null;
+      try {
+        if (routeId && typeof this.getRouteById === 'function') {
+          const rObj = await this.getRouteById(routeId);
+          supId = rObj?.supervisor_id || rObj?.supervisor || null;
+        }
+        if (!supId && typeof this.getSupervisorIdForUser === 'function') {
+          const curU = this.getCurrentUser();
+          if (curU) supId = await this.getSupervisorIdForUser(curU);
+        }
+        if (!supId) supId = this.getSupervisorId();
+      } catch (_) {}
+
       // 1. Persistir en Supabase bulapay_notificaciones
       if (supabase) {
         try {
-          const { error: insErr } = await supabase.from('bulapay_notificaciones').insert([{
+          const notifPayload = {
             id: stringId,
             titulo: titulo,
             mensaje: mensaje,
             categoria: 'Liquidacion_Campo',
             prioridad: 'Alta',
+            target_username: supId || null,
+            username: supId || agentId || null,
             created_at: now.toISOString()
-          }]);
+          };
+          let { error: insErr } = await supabase.from('bulapay_notificaciones').insert([notifPayload]);
+          if (insErr && String(insErr.message || '').toLowerCase().includes('target_username')) {
+            const { target_username, ...fallbackPayload } = notifPayload;
+            insErr = (await supabase.from('bulapay_notificaciones').insert([fallbackPayload])).error;
+          }
           if (insErr) console.warn("Aviso al insertar notificación de liquidación en Supabase:", insErr.message);
         } catch (eIns) {
           console.warn("Excepción al insertar notificación de liquidación:", eIns);
@@ -1831,6 +2157,7 @@ const db = {
         const bc = new BroadcastChannel('bulapay_sync');
         bc.postMessage({
           type: 'carton-liquidado-renovado',
+          supervisorId: supId || null,
           agentId,
           agentName: agentName || agentId,
           routeId,
@@ -1854,6 +2181,7 @@ const db = {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('bulapay:alerta_supervisor', {
           detail: {
+            supervisorId: supId || null,
             titulo,
             mensaje,
             agentId,
@@ -1874,6 +2202,7 @@ const db = {
 
         window.dispatchEvent(new CustomEvent('bulapay:carton_liquidated', {
           detail: {
+            supervisorId: supId || null,
             titulo,
             mensaje,
             agentId,
@@ -1906,16 +2235,36 @@ const db = {
       const titulo = '🏁 Cierre de Jornada de Ruta';
       const mensaje = `Agente ${agentName || agentId} realizó el cierre de jornada en la ruta ${routeName || routeId}. Total Recaudado: $${Number(totalRecaudado || 0).toLocaleString('es-CO')}.`;
 
+      let supId = null;
+      try {
+        if (routeId && typeof this.getRouteById === 'function') {
+          const rObj = await this.getRouteById(routeId);
+          supId = rObj?.supervisor_id || rObj?.supervisor || null;
+        }
+        if (!supId && typeof this.getSupervisorIdForUser === 'function') {
+          const curU = this.getCurrentUser();
+          if (curU) supId = await this.getSupervisorIdForUser(curU);
+        }
+        if (!supId) supId = this.getSupervisorId();
+      } catch (_) {}
+
       if (supabase) {
         try {
-          const { error: insErr } = await supabase.from('bulapay_notificaciones').insert([{
+          const notifPayload = {
             id: stringId,
             titulo: titulo,
             mensaje: mensaje,
             categoria: 'Cierre_Jornada',
             prioridad: 'Alta',
+            target_username: supId || null,
+            username: supId || agentId || null,
             created_at: now.toISOString()
-          }]);
+          };
+          let { error: insErr } = await supabase.from('bulapay_notificaciones').insert([notifPayload]);
+          if (insErr && String(insErr.message || '').toLowerCase().includes('target_username')) {
+            const { target_username, ...fallbackPayload } = notifPayload;
+            insErr = (await supabase.from('bulapay_notificaciones').insert([fallbackPayload])).error;
+          }
           if (insErr) console.warn("Aviso al insertar notificación de cierre en Supabase:", insErr.message);
         } catch (eIns) {
           console.warn("Excepción al insertar notificación de cierre:", eIns);
@@ -1926,6 +2275,7 @@ const db = {
         const bc = new BroadcastChannel('bulapay_sync');
         bc.postMessage({
           type: 'cierre-jornada-campo',
+          supervisorId: supId || null,
           routeId,
           routeName,
           agentId,
@@ -1939,8 +2289,11 @@ const db = {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('bulapay:alerta_supervisor', {
           detail: {
+            supervisorId: supId || null,
             titulo,
             mensaje,
+            routeId,
+            agentId,
             agentName: agentName || agentId,
             routeName,
             totalRecaudado: Number(totalRecaudado || 0),
@@ -2016,10 +2369,17 @@ const db = {
         return ms >= shiftWindow.effectiveStart.getTime() && ms < shiftWindow.shiftEnd.getTime();
       };
 
-      // 1. Consultar cartones en Supabase
+      // 1. Consultar cartones en Supabase (aislado por supervisor actual)
+      const scope = self.getSupervisorScope ? self.getSupervisorScope() : this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) return [];
+      const supId = agentUser?.supervisor_id || agentUser?.supervisor || scope.supId;
+
       let cartones = [];
       try {
         let q = supabase.from('cartones').select('*');
+        if (!scope.isMaster && supId) {
+          q = q.eq('supervisor_id', supId);
+        }
         if (targetRouteIdStr && targetAgentUsername) {
           q = q.or(`route_id.eq.${targetRouteIdStr},agent_id.eq.${targetAgentUsername},agent_id.eq.${targetAgentId}`);
         } else if (targetRouteIdStr) {
@@ -2032,28 +2392,27 @@ const db = {
         if (!error && data) {
           cartones = data;
         } else if (error) {
-          console.warn("Aviso en consulta filtrada de cartones, obteniendo lista completa:", error?.message);
-          const { data: allData } = await supabase.from('cartones').select('*');
-          if (allData) cartones = allData;
+          console.warn("Aviso en consulta filtrada de cartones, usando getCartones:", error?.message);
+          cartones = (await self.getCartones(true)) || [];
         }
       } catch (eQ) {
         console.warn("Aviso al consultar cartones por agente:", eQ?.message);
         try {
-          const { data: fallbackData } = await supabase.from('cartones').select('*');
-          if (fallbackData) cartones = fallbackData;
+          cartones = (await self.getCartones(true)) || [];
         } catch(e) {}
       }
 
       if (!cartones || cartones.length === 0) {
         try {
           const localCartones = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
-          cartones = localCartones;
+          cartones = localCartones.filter(lc => scope.isMaster || self.recordBelongsToScope(lc, scope));
         } catch(e) {}
       }
 
-      // Función estricta de pertenencia del cartón al agente consultado (evita mezcla en rutas compartidas)
+      // Función estricta de pertenencia del cartón al agente/supervisor consultado
       const cartonBelongsToAgent = (c) => {
         if (!c) return false;
+        if (!scope.isMaster && !self.recordBelongsToScope(c, scope)) return false;
         const cRoute = String(c.route_id || c.ruta_id || c.routeId || '').trim();
         const cAgent = String(c.agent_id || c.agent_username || c.agentId || '').trim().toLowerCase();
 
@@ -2071,7 +2430,7 @@ const db = {
         if (targetRouteIdStr) {
           return cRoute === targetRouteIdStr;
         }
-        return true;
+        return scope.isMaster || self.recordBelongsToScope(c, scope);
       };
 
       // 2. Consultar pagos para verificar cierres/renovaciones reales ocurridas en esta misma jornada operativa
@@ -2461,14 +2820,17 @@ const db = {
         (u.name && String(u.name).trim().toLowerCase() === cleanUser)
       ) : null;
 
+      const scope = self.getSupervisorScope ? self.getSupervisorScope() : this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) return [];
+      const supId = agentUser?.supervisor_id || agentUser?.supervisor || scope.supId;
+
       let targetRouteId = (routeId && routeId !== 'undefined' && routeId !== 'null') ? String(routeId).trim() : (agentUser?.routeId || agentUser?.route_id || null);
       if (!targetRouteId && cleanUser) {
         try {
           const routes = (self && typeof self.getRoutes === 'function') ? await self.getRoutes() : [];
           const matchingRoute = routes.find(r => 
             (cleanUser && r.agentUsername && String(r.agentUsername).toLowerCase() === cleanUser) ||
-            (agentUser?.name && r.agentName && String(r.agentName).toLowerCase() === String(agentUser.name).toLowerCase()) ||
-            (cleanUser.includes('carlos') && String(r.name || '').toLowerCase().includes('sandiego'))
+            (agentUser?.name && r.agentName && String(r.agentName).toLowerCase() === String(agentUser.name).toLowerCase())
           );
           if (matchingRoute) targetRouteId = matchingRoute.id;
         } catch (_) {}
@@ -2481,27 +2843,34 @@ const db = {
       const targetAgentNameLower = agentUser?.name ? String(agentUser.name).trim().toLowerCase() : '';
       const targetRouteIdStr = targetRouteId ? String(targetRouteId).trim() : '';
 
-      // 1. Consultar TODOS los cartones (Supabase + localStorage fusionados para máxima disponibilidad en todo momento)
+      // 1. Consultar cartones del supervisor actual (Supabase + cache local aislada)
       let cartones = [];
       try {
-        const { data: allData, error } = await supabase.from('cartones').select('*');
-        if (!error && Array.isArray(allData) && allData.length > 0) {
-          cartones = allData;
+        let q = supabase.from('cartones').select('*');
+        if (!scope.isMaster && supId) {
+          q = q.eq('supervisor_id', supId);
+        }
+        const { data: allData, error } = await q;
+        if (!error && Array.isArray(allData)) {
+          cartones = allData.filter(ct => scope.isMaster || self.recordBelongsToScope(ct, scope));
         } else {
-          cartones = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          const localList = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          cartones = localList.filter(ct => scope.isMaster || self.recordBelongsToScope(ct, scope));
         }
       } catch (eQ) {
         try {
-          cartones = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          const localList = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          cartones = localList.filter(ct => scope.isMaster || self.recordBelongsToScope(ct, scope));
         } catch (_) {}
       }
 
-      // Fusionar cualquier cartón registrado en caché local para que jamás queden ocultos
+      // Fusionar cualquier cartón del mismo supervisor registrado en caché local
       try {
         const localList = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
         if (Array.isArray(localList) && localList.length > 0) {
           const mapId = new Set(cartones.map(ct => String(ct.id || ct.numero_carton || '').toLowerCase()));
           localList.forEach(loc => {
+            if (!scope.isMaster && !self.recordBelongsToScope(loc, scope)) return;
             const locKey = String(loc.id || loc.numero_carton || '').toLowerCase();
             if (locKey && !mapId.has(locKey)) {
               cartones.push(loc);
@@ -2511,15 +2880,12 @@ const db = {
         }
       } catch (_) {}
 
-      // 2. Clientes para nombres y asociación de agente/ruta
+      // 2. Clientes aislados para nombres y asociación de agente/ruta
       let clients = [];
       try {
-        const { data: cData } = await supabase.from('clients').select('*');
-        if (cData) clients = cData;
+        clients = (self && typeof self.getClients === 'function') ? await self.getClients() : [];
       } catch(_) {
-        try {
-          clients = JSON.parse(localStorage.getItem('bulapay_clients') || '[]');
-        } catch(_) {}
+        clients = [];
       }
       const clientMap = new Map();
       (clients || []).forEach(cl => {
@@ -2530,6 +2896,7 @@ const db = {
       const candidateList = [];
       (cartones || []).forEach(c => {
         if (!c) return;
+        if (!scope.isMaster && !self.recordBelongsToScope(c, scope)) return;
         const rawEstado = String(c.estado || c.status || '').trim().toLowerCase();
         const rawReason = String(c.liquidation_reason || c.motivo || c.motivo_liquidacion || '').trim().toLowerCase();
 
@@ -2713,18 +3080,12 @@ const db = {
 
   async getSupervisorIdForUser(user) {
     if (!user) return null;
-    if (
-      user.role === 'Usuario Supervisor' || 
-      user.role === 'supervisor' || 
-      user.role === 'Comercio Independiente' || 
-      user.role === 'Otros (Comercios, Compraventas, Mercados)' || 
-      user.role === 'Agente Independiente'
-    ) {
-      return user.username;
+    if (this.isSupervisorRole(user) || this.isIndependentRole(user)) {
+      return user.username || null;
     }
     if (user.supervisor) return user.supervisor;
     if (user.supervisor_id) return user.supervisor_id;
-    
+
     try {
       const supabase = await initSupabase();
       const { data } = await supabase
@@ -2732,13 +3093,30 @@ const db = {
         .select('*')
         .eq('username', user.username || user.id)
         .maybeSingle();
-        
+
       if (data) {
         const sup = data.supervisor || data.supervisor_id;
         if (sup) {
           user.supervisor = sup;
+          user.supervisor_id = sup;
           this.setCurrentUser(user);
           return sup;
+        }
+      }
+
+      // Intentar resolver desde la ruta asignada si aún no hay supervisor_id en users
+      const rId = user.routeId || user.route_id;
+      if (rId) {
+        const { data: rData } = await supabase
+          .from('routes')
+          .select('supervisor_id')
+          .eq('id', rId)
+          .maybeSingle();
+        if (rData && rData.supervisor_id) {
+          user.supervisor = rData.supervisor_id;
+          user.supervisor_id = rData.supervisor_id;
+          this.setCurrentUser(user);
+          return rData.supervisor_id;
         }
       }
     } catch (e) {
@@ -2767,11 +3145,14 @@ const db = {
   },
 
   logout() {
-    // 1. Limpieza total de claves de usuario y tema en localStorage y sessionStorage
+    // 1. Limpieza total de claves de usuario, caché operativa y tema en localStorage y sessionStorage
     const purgeKeys = [
       DB_KEYS.CURRENT_USER, 'bulapay_user', 'currentUser', 'credi_user',
       'crediRole', 'credi_superadmin_active', 'credi_supervisor_active', 'credi_agent_active',
-      'bulapay_routes', 'bulapay_clients', 'bulapay_cartones', 'bulapay_payments'
+      'bulapay_routes', 'bulapay_clients', 'bulapay_cartones', 'bulapay_payments',
+      'bulapay_cierres_jornada', 'bulapay_capital_autorizado_uso', 'bulapay_liquidaciones_atendidas',
+      'bulapay_active_route', 'bulapay_capital_injections', 'bulapay_caja_movimientos',
+      'bulapay_users', 'credi_read_notif_ids'
     ];
     purgeKeys.forEach(k => {
       try { localStorage.removeItem(k); } catch(e) {}
@@ -2783,7 +3164,10 @@ const db = {
     this._memCache = {};
     this._currentUserRouteCache = null;
     this._currentUserRouteCacheTime = 0;
+    this._reviewedLiquidationsSet = null;
+    this._reviewedLiquidationsOwner = null;
     this.cachedUsers = null;
+    this._cachedUsersOwner = null;
 
     // 3. Resetear módulos de interfaz
     if (window.agentModule) {
@@ -2793,46 +3177,79 @@ const db = {
         window.agentModule.currentCashReportData = null;
       } catch(e) {}
     }
+    if (window.supervisorModule) {
+      try {
+        window.supervisorModule.cachedUsers = null;
+        window.supervisorModule._allArchivedJornadas = [];
+        window.supervisorModule.cajaGlobalCacheData = null;
+        window.supervisorModule.selectedCajaRouteId = '';
+        window.supervisorModule.selectedAuditAgentUsername = null;
+        window.supervisorModule.currentAuditAgentId = null;
+        window.supervisorModule.currentLiqAgentUsername = null;
+        window.supervisorModule.currentLiqRouteId = null;
+      } catch(e) {}
+    }
   },
 
-  // ROUTES
+  // ROUTES (Aislado estrictamente por supervisor)
   async getRoutes(forceRefresh = false) {
     const currentUser = this.getCurrentUser();
-    const supId = this.getSupervisorId();
-    const cacheKey = `routes_${supId || currentUser?.username || 'all'}`;
-    if (forceRefresh) this.invalidateCache(cacheKey);
+    if (!currentUser) return [];
+    const isMaster = this.isMasterUser(currentUser);
+    const isAgent = this.isAgentRole(currentUser);
+    const supId = await this.getSupervisorIdForUser(currentUser);
+    const cacheKey = `routes_${isMaster ? 'master' : (supId || currentUser.username || 'none')}_${currentUser.role || ''}`;
+    if (forceRefresh) this.invalidateCache('routes_');
 
     return await this._getCachedOrFetch(cacheKey, 3000, async () => {
       const supabase = await initSupabase();
       let routes = [];
 
-      // Si es supervisor, consultar sus rutas directas
-      if (supId && currentUser && currentUser.role !== 'Agente de Ruta' && currentUser.role !== 'agent') {
-        const { data, error } = await supabase
-          .from('routes')
-          .select('*')
-          .eq('supervisor_id', supId);
+      if (isMaster) {
+        const { data, error } = await supabase.from('routes').select('*');
         if (!error && data) routes = data;
-      } else {
-        // Si es agente o consulta general: consultar rutas vinculadas o todas las rutas
-        const uName = currentUser?.username || '';
-        let query = supabase.from('routes').select('*');
-        if (currentUser?.supervisor_id) {
-          query = query.or(`supervisor_id.eq.${currentUser.supervisor_id},agentUsername.ilike.%${uName}%`);
-        }
-        const { data, error } = await query;
-        if (!error && data && data.length > 0) {
-          routes = data;
-        } else {
-          const { data: allData } = await supabase.from('routes').select('*');
-          if (allData) routes = allData;
-        }
-      }
+      } else if (!isAgent) {
+        // Supervisor, Comercio o Agente Independiente: consultar estrictamente sus rutas por supervisor_id
+        if (!supId) return [];
+        const supClean = String(supId).trim();
+        const supLow = supClean.toLowerCase();
+        const supFilter = supLow !== supClean
+          ? `supervisor_id.eq."${supClean.replace(/"/g, '')}",supervisor_id.eq."${supLow.replace(/"/g, '')}"`
+          : null;
 
-      if ((!routes || routes.length === 0) && typeof localStorage !== 'undefined') {
-        try {
-          routes = JSON.parse(localStorage.getItem('bulapay_routes') || '[]');
-        } catch (e) {}
+        let q = supabase.from('routes').select('*');
+        q = supFilter ? q.or(supFilter) : q.eq('supervisor_id', supClean);
+        const { data, error } = await q;
+        if (!error && data) {
+          routes = data.filter(r => r && String(r.supervisor_id || '').trim().toLowerCase() === supLow);
+        }
+      } else {
+        // Agente de Ruta: consultar únicamente rutas de su supervisor / ruta asignada
+        const uName = String(currentUser.username || '').trim();
+        const uNameLow = uName.toLowerCase();
+        const ownRouteId = currentUser.routeId || currentUser.route_id || null;
+        const supClean = supId ? String(supId).trim() : null;
+        const supLow = supClean ? supClean.toLowerCase() : null;
+
+        const clauses = [];
+        if (supClean) clauses.push(`supervisor_id.eq."${supClean.replace(/"/g, '')}"`);
+        if (ownRouteId) clauses.push(`id.eq."${String(ownRouteId).replace(/"/g, '')}"`);
+        if (uName) clauses.push(`agentUsername.ilike.%${uName}%`);
+        if (clauses.length === 0) return [];
+
+        const { data, error } = await supabase.from('routes').select('*').or(clauses.join(','));
+        if (!error && data) {
+          routes = data.filter(r => {
+            if (!r) return false;
+            if (supLow && String(r.supervisor_id || '').trim().toLowerCase() === supLow) return true;
+            if (ownRouteId && String(r.id) === String(ownRouteId)) return true;
+            if (uNameLow && r.agentUsername) {
+              const uList = String(r.agentUsername).toLowerCase().split(/[,;|\s]+/).filter(Boolean);
+              if (uList.includes(uNameLow)) return true;
+            }
+            return false;
+          });
+        }
       }
 
       return routes || [];
@@ -2845,6 +3262,11 @@ const db = {
     const cached = (routes || []).find(r => String(r.id) === String(id));
     if (cached) return cached;
 
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) return null;
+    const isMaster = this.isMasterUser(currentUser);
+    const supId = await this.getSupervisorIdForUser(currentUser);
+
     const supabase = await initSupabase();
     if (!supabase) return null;
     const { data, error } = await supabase
@@ -2852,19 +3274,28 @@ const db = {
       .select('*')
       .eq('id', id)
       .maybeSingle();
-    if (error) {
-      console.warn(`Aviso al consultar ruta por ID "${id}":`, error);
+    if (error || !data) {
+      if (error) console.warn(`Aviso al consultar ruta por ID "${id}":`, error);
       return null;
     }
-    return data;
+    if (isMaster) return data;
+    const dataSup = String(data.supervisor_id || '').trim().toLowerCase();
+    const mySup = String(supId || '').trim().toLowerCase();
+    const myUser = String(currentUser.username || '').trim().toLowerCase();
+    if (mySup && dataSup === mySup) return data;
+    if (String(currentUser.routeId || currentUser.route_id || '') === String(data.id)) return data;
+    if (myUser && data.agentUsername && String(data.agentUsername).toLowerCase().split(/[,;|\s]+/).includes(myUser)) return data;
+    return null;
   },
 
   async saveRoute(route) {
     const supabase = await initSupabase();
-    const supId = this.getSupervisorId();
-    if (supId) {
-      route.supervisor_id = supId;
+    const currentUser = this.getCurrentUser();
+    const supId = (await this.getSupervisorIdForUser(currentUser)) || this.getSupervisorId();
+    if (!supId) {
+      throw new Error('Sesión de supervisor inválida. Por favor inicie sesión nuevamente.');
     }
+    route.supervisor_id = supId;
     
     // Heredar horas de apertura/cierre de rutas existentes del supervisor para mantener consistencia
     try {
@@ -2973,27 +3404,52 @@ const db = {
 
   async deleteRoute(routeId) {
     const supabase = await initSupabase();
-    
-    // 1. Eliminar agentes asignados a esta ruta
-    const { error: userErr } = await supabase
+    const scope = this.getSupervisorScope();
+    if (!scope.isMaster && !scope.supId) throw new Error('Sin supervisor autenticado');
+
+    if (!scope.isMaster) {
+      const route = await this.getRouteById(routeId);
+      if (!route) throw new Error('No tiene permisos para eliminar esta ruta o no existe.');
+    }
+
+    // 1. Eliminar agentes asignados a esta ruta (en users y agentes_ruta)
+    let qUser = supabase
       .from('users')
       .delete()
       .eq('routeId', routeId)
-      .eq('role', 'Agente de Ruta');
+      .in('role', ['Agente de Ruta', 'agent']);
+    if (!scope.isMaster && scope.supId) {
+      qUser = qUser.or(`supervisor_id.eq."${scope.supId}",supervisor.eq."${scope.supId}"`);
+    }
+    const { error: userErr } = await qUser;
     if (userErr) console.error("Error al eliminar agentes asociados a la ruta:", userErr);
 
+    try {
+      let qAgRuta = supabase.from('agentes_ruta').delete().eq('route_id', routeId);
+      if (!scope.isMaster && scope.supId) qAgRuta = qAgRuta.eq('supervisor_id', scope.supId);
+      await qAgRuta;
+    } catch (_) {}
+
     // 2. Desvincular clientes asignados a esta ruta
-    const { error: clientErr } = await supabase
+    let qClients = supabase
       .from('clients')
       .update({ routeId: null })
       .eq('routeId', routeId);
+    if (!scope.isMaster && scope.supId) {
+      qClients = qClients.eq('supervisor_id', scope.supId);
+    }
+    const { error: clientErr } = await qClients;
     if (clientErr) console.error("Error al desvincular clientes de la ruta:", clientErr);
 
     // 3. Eliminar la ruta en sí
-    const { error } = await supabase
+    let qRoute = supabase
       .from('routes')
       .delete()
       .eq('id', routeId);
+    if (!scope.isMaster && scope.supId) {
+      qRoute = qRoute.eq('supervisor_id', scope.supId);
+    }
+    const { error } = await qRoute;
     this.invalidateCache();
     if (error) {
       console.error(`Error al eliminar ruta "${routeId}" en Supabase:`, error);
@@ -3003,10 +3459,17 @@ const db = {
 
   async updateRouteAgents(routeId, agentUsernames, agentNames) {
     const supabase = await initSupabase();
-    const { error } = await supabase
+    const scope = this.getSupervisorScope();
+    if (!scope.isMaster && !scope.supId) throw new Error('Sin supervisor autenticado');
+
+    let q = supabase
       .from('routes')
       .update({ agentUsername: agentUsernames, agentName: agentNames })
       .eq('id', routeId);
+    if (!scope.isMaster && scope.supId) {
+      q = q.eq('supervisor_id', scope.supId);
+    }
+    const { error } = await q;
     this.invalidateCache('routes_');
     if (error) {
       console.error(`Error al actualizar agentes de la ruta "${routeId}" en Supabase:`, error);
@@ -3016,7 +3479,8 @@ const db = {
 
   async updateRoutesSchedule(openingTime, closingTime, startDay, endDay) {
     const supabase = await initSupabase();
-    const supId = this.getSupervisorId();
+    const currentUser = this.getCurrentUser();
+    const supId = this.getSupervisorId() || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
     if (!supId) return;
 
     // Serializar ambos valores como un JSON en la columna 'workingDays'
@@ -3068,11 +3532,17 @@ const db = {
 
   async toggleRouteExtension(routeId, hasExtension) {
     const supabase = await initSupabase();
+    const scope = this.getSupervisorScope();
+    if (!scope.isMaster && !scope.supId) throw new Error('Sin supervisor autenticado');
     const boolValue = Boolean(hasExtension);
-    const { error } = await supabase
+    let q = supabase
       .from('routes')
       .update({ has_extension: boolValue })
       .eq('id', routeId);
+    if (!scope.isMaster && scope.supId) {
+      q = q.eq('supervisor_id', scope.supId);
+    }
+    const { error } = await q;
     if (error) {
       console.error(`Error al cambiar prórroga de la ruta "${routeId}":`, error);
       throw error;
@@ -3135,12 +3605,42 @@ const db = {
     return await this._getCachedOrFetch(cacheKey, 4000, async () => {
       try {
         const supabase = await initSupabase();
-        const [supId, resolvedRouteId, allCartones, rawClientsRes] = await Promise.all([
+        const scope = this.getSupervisorScope();
+        if (!scope.isMaster && !scope.supId && !scope.username) return [];
+
+        const [supIdResolved, resolvedRouteId, allCartones] = await Promise.all([
           this.getSupervisorIdForUser(currentUser),
           currentUser.routeId || currentUser.route_id ? Promise.resolve(currentUser.routeId || currentUser.route_id) : this.getActiveRouteIdForUser(currentUser),
-          this.getCartones(!!(options && options.forceRefresh)),
-          supabase.from('clients').select('*')
+          this.getCartones(!!(options && options.forceRefresh))
         ]);
+        const supId = supIdResolved || scope.supId;
+
+        let clientsQ = supabase.from('clients').select('*');
+        if (!scope.isMaster) {
+          if (scope.isAgent) {
+            const orParts = [];
+            if (resolvedRouteId) orParts.push(`routeId.eq."${resolvedRouteId}"`);
+            if (currentUser.username) orParts.push(`agent_id.eq."${currentUser.username}"`);
+            if (currentUser.id) orParts.push(`agent_id.eq."${currentUser.id}"`);
+            if (orParts.length > 0) clientsQ = clientsQ.or(orParts.join(','));
+            else if (supId) clientsQ = clientsQ.eq('supervisor_id', supId);
+            else return [];
+          } else if (scope.isIndependent) {
+            const ids = [currentUser.username, currentUser.id].filter(Boolean);
+            const orParts = [];
+            ids.forEach(v => {
+              orParts.push(`supervisor_id.eq."${v}"`);
+              orParts.push(`agent_id.eq."${v}"`);
+            });
+            if (orParts.length > 0) clientsQ = clientsQ.or(orParts.join(','));
+            else return [];
+          } else if (supId) {
+            clientsQ = clientsQ.eq('supervisor_id', supId);
+          } else {
+            return [];
+          }
+        }
+        const rawClientsRes = await clientsQ;
 
         const activeStates = new Set(['activo', 'activo_por_renovacion', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
         const cartonesData = (allCartones || []).filter(c => {
@@ -3170,7 +3670,7 @@ const db = {
           const tB = new Date(b.created_at || b.fecha_apertura || 0).getTime();
           return tB - tA;
         });
-        const isMasterUser = currentUser.username === 'admin' || currentUser.role === 'Superadministrador' || currentUser.role === 'Superadmin';
+        const isMasterUser = scope.isMaster;
         const uNameLower = String(currentUser.username || '').trim().toLowerCase();
         const uIdLower = String(currentUser.id || '').trim().toLowerCase();
         const uRouteLower = String(resolvedRouteId || '').trim().toLowerCase();
@@ -3182,18 +3682,17 @@ const db = {
           const cAgent = String(recAgentId || '').trim().toLowerCase();
           const cRoute = String(recRouteId || '').trim().toLowerCase();
 
-          if (currentUser.role === 'Agente Independiente') {
+          if (scope.isIndependent) {
             return (cSup && (cSup === uNameLower || (uIdLower && cSup === uIdLower))) ||
-                   (cAgent && (cAgent === uNameLower || (uIdLower && cAgent === uIdLower))) ||
-                   (!cSup && (!cAgent || cAgent === uNameLower));
-          } else if (currentUser.role === 'Agente de Ruta' || currentUser.role === 'agent') {
+                   (cAgent && (cAgent === uNameLower || (uIdLower && cAgent === uIdLower)));
+          } else if (scope.isAgent) {
             return (uRouteLower && cRoute && cRoute === uRouteLower) ||
                    (cAgent && (cAgent === uNameLower || (uIdLower && cAgent === uIdLower)));
           } else if (supIdLower) {
-            return (cSup && cSup === supIdLower) ||
-                   (cAgent && (cAgent === supIdLower || (uIdLower && cAgent === supIdLower)));
+            if (cSup) return cSup === supIdLower;
+            return Boolean(cAgent && (cAgent === supIdLower || (uIdLower && cAgent === uIdLower)));
           }
-          return true;
+          return false;
         };
 
         // Pre-cargar cédulas en Lista Negra reutilizando los arrays ya obtenidos en memoria (AISLAMIENTO ESTRICTO POR RUTA/SUPERVISOR)
@@ -3468,40 +3967,57 @@ const db = {
     const cedStr = String(cedula).trim();
     try {
       const supabase = await initSupabase();
+      const scope = this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) {
+        return { success: false, message: 'Sesión de supervisor no válida' };
+      }
 
-      // 1. Restaurar cliente en la tabla 'clients' (tabla clients no tiene status)
+      // 1. Restaurar cliente en la tabla 'clients' SOLO si pertenece al supervisor actual
       const clientUpdate = {
         risk: 'Verde'
       };
-      await supabase
+      let qUpClient = supabase
         .from('clients')
         .update(clientUpdate)
         .eq('cedula', cedStr);
+      if (!scope.isMaster && scope.supId) {
+        qUpClient = qUpClient.eq('supervisor_id', scope.supId);
+      }
+      await qUpClient;
 
-      // 2. Restaurar cartones del cliente en la tabla 'cartones' (usando cliente_id)
-      const { data: cartones } = await supabase
+      // 2. Restaurar cartones del cliente en la tabla 'cartones' (aislado por supervisor)
+      let qCartones = supabase
         .from('cartones')
         .select('*')
         .eq('cliente_id', cedStr);
+      if (!scope.isMaster && scope.supId) {
+        qCartones = qCartones.eq('supervisor_id', scope.supId);
+      }
+      const { data: cartones } = await qCartones;
 
       if (cartones && cartones.length > 0) {
         for (const carton of cartones) {
+          if (!scope.isMaster && !this.recordBelongsToScope(carton, scope)) continue;
           const rawEst = String(carton.estado || carton.status || '').toLowerCase();
           if (rawEst.includes('perdida') || rawEst.includes('mora') || rawEst.includes('castigado')) {
             const newEstado = Number(carton.outstanding || 0) > 0 ? 'activo' : 'liquidado_pagado';
-            await supabase
+            let qUpCarton = supabase
               .from('cartones')
               .update({ estado: newEstado, status: newEstado })
               .eq('id', carton.id);
+            if (!scope.isMaster && scope.supId) {
+              qUpCarton = qUpCarton.eq('supervisor_id', scope.supId);
+            }
+            await qUpCarton;
           }
         }
       }
 
-      // 3. Sincronizar caché local
+      // 3. Sincronizar caché local (solo del supervisor actual)
       try {
         const localClients = JSON.parse(localStorage.getItem('bulapay_clients') || '[]');
         localClients.forEach(c => {
-          if (String(c.cedula).trim() === cedStr) {
+          if (String(c.cedula).trim() === cedStr && (scope.isMaster || this.recordBelongsToScope(c, scope))) {
             c.risk = 'Verde';
             c.status = 'Activo';
           }
@@ -3509,10 +4025,16 @@ const db = {
         localStorage.setItem('bulapay_clients', JSON.stringify(localClients));
       } catch (eCache) {}
 
-      // 4. Eliminar de la tabla lista_negra si existía registro histórico
+      // 4. Eliminar de la tabla lista_negra SOLO el registro de este supervisor
       try {
-        await supabase.from('lista_negra').delete().eq('cliente_id', cedStr);
-        await supabase.from('lista_negra').delete().eq('cedula', cedStr);
+        let qDel1 = supabase.from('lista_negra').delete().eq('cliente_id', cedStr);
+        let qDel2 = supabase.from('lista_negra').delete().eq('cedula', cedStr);
+        if (!scope.isMaster && scope.supId) {
+          qDel1 = qDel1.eq('supervisor_id', scope.supId);
+          qDel2 = qDel2.eq('supervisor_id', scope.supId);
+        }
+        await qDel1;
+        await qDel2;
       } catch (eLn) {
         console.warn("Aviso al eliminar de lista_negra en indulto:", eLn?.message);
       }
@@ -3901,6 +4423,7 @@ const db = {
   },
 
   async getCierreCajaDataForRoute(routeId = null, agentUserObj = null, targetDate = null) {
+    const scope = this.getSupervisorScope();
     // Ejecutar consultas principales en paralelo desde caché en memoria para respuesta instantánea
     const [allRoutes, allClients, allPayments, allCartones] = await Promise.all([
       this.getRoutes(),
@@ -3997,10 +4520,12 @@ const db = {
 
     const routeClients = (allClients || []).filter(c => {
       if (!c) return false;
+      if (!scope.isMaster && !this.recordBelongsToScope(c, scope)) return false;
       const cRoute = String(c.routeId || c.route_id || '').trim().toLowerCase();
       const cAgent = String(c.agent_id || c.agentId || '').trim().toLowerCase();
       if (targetRouteId === 'ALL') {
-        return activeRouteIds.size === 0 || activeRouteIds.has(cRoute) || activeAgentUsernames.has(cAgent);
+        if (scope.isMaster || scope.isIndependent) return true;
+        return activeRouteIds.has(cRoute) || activeAgentUsernames.has(cAgent) || activeAgentNames.has(cAgent);
       }
       if (cRoute && activeRouteIds.has(cRoute)) return true;
       if (cAgent && (activeAgentUsernames.has(cAgent) || activeAgentNames.has(cAgent))) return true;
@@ -4042,8 +4567,10 @@ const db = {
       const pAgent = String(p.agent_id || p.agentId || client?.agent_id || client?.agentId || '').trim().toLowerCase();
       const pAgentName = String(p.agentName || '').trim().toLowerCase();
 
+      if (!scope.isMaster && !this.recordBelongsToScope(p, scope)) return false;
       if (targetRouteId === 'ALL') {
-        return activeRouteIds.size === 0 || activeRouteIds.has(pRoute) || activeAgentUsernames.has(pAgent) || activeAgentNames.has(pAgentName);
+        if (scope.isMaster || scope.isIndependent) return true;
+        return activeRouteIds.has(pRoute) || activeAgentUsernames.has(pAgent) || activeAgentNames.has(pAgentName);
       }
       if (pRoute && activeRouteIds.has(pRoute)) return true;
       if (pAgent && (activeAgentUsernames.has(pAgent) || activeAgentNames.has(pAgent))) return true;
@@ -4137,10 +4664,11 @@ const db = {
     // Filtramos todos los cartones/créditos de la jornada que pertenecen a la ruta
     const shiftCartones = (allCartones || []).filter(c => {
       if (!c) return false;
+      if (!scope.isMaster && !this.recordBelongsToScope(c, scope)) return false;
       const cRoute = String(c.route_id || c.routeId || '').trim().toLowerCase();
       const cAgent = String(c.agent_id || c.agentId || '').trim().toLowerCase();
       if (targetRouteId === 'ALL') {
-        const matchesRoute = activeRouteIds.size === 0 || activeRouteIds.has(cRoute) || activeAgentUsernames.has(cAgent);
+        const matchesRoute = scope.isMaster || scope.isIndependent || activeRouteIds.has(cRoute) || activeAgentUsernames.has(cAgent) || activeAgentNames.has(cAgent);
         if (!matchesRoute) return false;
       } else {
         const matchesRoute = (cRoute && activeRouteIds.has(cRoute)) || (cAgent && (activeAgentUsernames.has(cAgent) || activeAgentNames.has(cAgent)));
@@ -4230,7 +4758,14 @@ const db = {
       const allAuditLogs = JSON.parse(localStorage.getItem('bulapay_capital_autorizado_uso') || '[]');
       todayAuditLogs = allAuditLogs.filter(log => {
         if (log.shiftDateStr && log.shiftDateStr === todayStr && (log.aceptadoPorAgente === true || Number(log.capitalAsignadoUtilizado) > 0)) {
-          if (targetRouteId && targetRouteId !== 'ALL' && log.routeId && String(log.routeId) !== String(targetRouteId)) return false;
+          if (!scope.isMaster && log.supervisorId && scope.supLower && String(log.supervisorId).trim().toLowerCase() !== scope.supLower) return false;
+          if (targetRouteId && targetRouteId !== 'ALL') {
+            if (!log.routeId || String(log.routeId) !== String(targetRouteId)) return false;
+          } else if (!scope.isMaster && !scope.isIndependent) {
+            const logRoute = String(log.routeId || '').trim().toLowerCase();
+            const logAgent = String(log.agentUsername || '').trim().toLowerCase();
+            if (!(logRoute && activeRouteIds.has(logRoute)) && !(logAgent && activeAgentUsernames.has(logAgent))) return false;
+          }
           if (hasClosedToday) {
             const logMs = log.timestamp ? new Date(log.timestamp).getTime() : 0;
             if (!logMs || logMs < effectiveStartMs) return false;
@@ -4241,20 +4776,29 @@ const db = {
       });
     } catch (eA) {}
 
-    // Sincronización transparente con caja_movimientos de Supabase
+    // Sincronización transparente con caja_movimientos de Supabase (aislada por supervisor/ruta)
     try {
       const supabase = await initSupabase();
-      if (supabase) {
+      if (supabase && (scope.isMaster || scope.supId || (targetRouteId && targetRouteId !== 'ALL'))) {
         let q = supabase.from('caja_movimientos')
           .select('*')
           .eq('type', 'egreso_capital_asignado')
           .eq('date', todayStr);
+        if (!scope.isMaster && scope.supId) {
+          q = q.eq('supervisor_id', scope.supId);
+        }
         if (targetRouteId && targetRouteId !== 'ALL') {
           q = q.eq('route_id', targetRouteId);
+        } else if (!scope.isMaster && activeRouteIds.size > 0) {
+          const ownedIds = (allRoutes || []).map(r => r.id).filter(Boolean);
+          if (ownedIds.length > 0) q = q.in('route_id', ownedIds);
+        } else if (!scope.isMaster && !scope.isIndependent && activeRouteIds.size === 0) {
+          q = null;
         }
-        const { data: dbMovs, error: errMovs } = await q;
+        const { data: dbMovs, error: errMovs } = q ? await q : { data: [], error: null };
         if (!errMovs && dbMovs && dbMovs.length > 0) {
           dbMovs.forEach(m => {
+            if (!scope.isMaster && !this.recordBelongsToScope(m, scope)) return;
             if (hasClosedToday) {
               const movMs = m.created_at ? new Date(m.created_at).getTime() : 0;
               if (!movMs || movMs < effectiveStartMs) return;
@@ -4481,8 +5025,11 @@ return {
   // Registro auditable de uso de Capital Asignado Remanente por el Agente
   async registrarUsoCapitalAsignado({ routeId, agentUsername, shiftDateStr, montoPrestamo, recaudoDisponible, capitalAsignadoUtilizado, capitalRemanenteNuevo, isRenewal = false }) {
     try {
+      const currentUser = this.getCurrentUser();
+      const supId = this.getSupervisorId() || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
       const record = {
         id: 'cap_uso_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        supervisorId: supId || null,
         routeId: String(routeId || ''),
         agentUsername: String(agentUsername || ''),
         shiftDateStr: String(shiftDateStr || ''),
@@ -4505,7 +5052,9 @@ return {
         try {
           const supabase = await initSupabase();
           if (supabase) {
-            await supabase.from('routes').update({ capital: Math.round(Number(capitalRemanenteNuevo)) }).eq('id', routeId);
+            let qUp = supabase.from('routes').update({ capital: Math.round(Number(capitalRemanenteNuevo)) }).eq('id', routeId);
+            if (supId) qUp = qUp.eq('supervisor_id', supId);
+            await qUp;
           }
         } catch (eUpRoute) {
           console.warn("Aviso al actualizar capital de ruta en Supabase:", eUpRoute);
@@ -4527,18 +5076,24 @@ return {
       try {
         const supabase = await initSupabase();
         if (supabase) {
-          await supabase.from('caja_movimientos').insert([{
+          const movPayload = {
             id: record.id,
             type: 'egreso_capital_asignado',
             amount: record.capitalAsignadoUtilizado,
             agent_id: record.agentUsername,
             route_id: record.routeId,
+            supervisor_id: supId || null,
             concept: `Uso de Capital Asignado Autorizado por Agente ($${record.capitalAsignadoUtilizado})`,
             date: record.shiftDateStr,
             created_at: record.timestamp,
             capital_remanente_nuevo: Math.round(Number(record.capitalRemanenteNuevo || 0)),
             is_renewal: record.isRenewal ? true : false
-          }]);
+          };
+          let { error: movErr } = await supabase.from('caja_movimientos').insert([movPayload]);
+          if (movErr && String(movErr.message || '').toLowerCase().includes('supervisor_id')) {
+            const { supervisor_id, ...fallbackMov } = movPayload;
+            await supabase.from('caja_movimientos').insert([fallbackMov]);
+          }
         }
       } catch (eDb) {
         console.warn("Aviso al registrar auditoría en caja_movimientos:", eDb);
@@ -4671,30 +5226,40 @@ return {
       }
 
       try {
-        await supabase.from('routes').update(routeBaseUpdate).eq('id', cleanRouteId);
+        let qR1 = supabase.from('routes').update(routeBaseUpdate).eq('id', cleanRouteId);
+        if (effectiveSupId) qR1 = qR1.eq('supervisor_id', effectiveSupId);
+        await qR1;
       } catch (eUp) {
         console.warn("Aviso actualizando ruta tras cierre:", eUp);
       }
 
       // Intentar guardar columnas opcionales si existen en la tabla routes
       try {
-        await supabase.from('routes').update({
+        let qR2 = supabase.from('routes').update({
           fecha_ultimo_cierre: now.toISOString(),
           ultimo_recaudo_cierre: recaudoTotal
         }).eq('id', cleanRouteId);
+        if (effectiveSupId) qR2 = qR2.eq('supervisor_id', effectiveSupId);
+        await qR2;
       } catch (_) {}
 
       // Persistir marca de cierre en caja_movimientos (tabla existente en Supabase) para sincronizar entre dispositivos
       try {
-        await supabase.from('caja_movimientos').insert([{
+        const movCierre = {
           id: `cierre_mov_${cleanRouteId}_${now.getTime()}`,
           type: 'cierre_jornada',
           amount: recaudoTotal,
           agent_id: payload.agent_id || '',
           route_id: String(cleanRouteId),
+          supervisor_id: effectiveSupId || null,
           date: data.dateStr,
           created_at: now.toISOString()
-        }]);
+        };
+        let { error: cErr } = await supabase.from('caja_movimientos').insert([movCierre]);
+        if (cErr && String(cErr.message || '').toLowerCase().includes('supervisor_id')) {
+          const { supervisor_id, ...fallbackMovCierre } = movCierre;
+          await supabase.from('caja_movimientos').insert([fallbackMovCierre]);
+        }
       } catch (_) {}
 
       this.invalidateCache('routes_');
@@ -4728,16 +5293,40 @@ return {
   },
 
   async getHistorialCierres(routeId = null, agentId = null, dateFilter = null) {
+    const scope = this.getSupervisorScope();
+    if (!scope.isMaster && !scope.supId && !scope.username) return [];
     let records = [];
     let dbSuccess = false;
 
-    // 1. Consultar en Supabase tabla cierres_jornada
+    const applyScopeFilter = (q) => {
+      if (scope.isMaster) return q;
+      if (scope.isAgent) {
+        const orParts = [];
+        if (scope.routeId) orParts.push(`route_id.eq."${scope.routeId}"`);
+        if (scope.username) orParts.push(`agent_id.eq."${scope.username}"`);
+        if (scope.userId) orParts.push(`agent_id.eq."${scope.userId}"`);
+        if (orParts.length > 0) return q.or(orParts.join(','));
+        if (scope.supId) return q.eq('supervisor_id', scope.supId);
+      } else if (scope.isIndependent) {
+        const orParts = [];
+        if (scope.supId) orParts.push(`supervisor_id.eq."${scope.supId}"`);
+        if (scope.username) orParts.push(`agent_id.eq."${scope.username}"`);
+        if (orParts.length > 0) return q.or(orParts.join(','));
+      } else if (scope.supId) {
+        return q.eq('supervisor_id', scope.supId);
+      }
+      return q;
+    };
+
+    // 1. Consultar en Supabase tabla cierres_jornada (aislada por supervisor)
     try {
       const supabase = await initSupabase();
-      let query = supabase
-        .from('cierres_jornada')
-        .select('*')
-        .order('fecha_cierre', { ascending: false });
+      let query = applyScopeFilter(
+        supabase
+          .from('cierres_jornada')
+          .select('*')
+          .order('fecha_cierre', { ascending: false })
+      );
 
       if (routeId && routeId !== 'ALL') {
         query = query.eq('route_id', routeId);
@@ -4751,21 +5340,23 @@ return {
 
       const { data, error } = await query;
       if (!error && Array.isArray(data) && data.length > 0) {
-        records = data;
+        records = data.filter(r => scope.isMaster || this.recordBelongsToScope(r, scope));
         dbSuccess = true;
       }
     } catch (e) {
       console.warn("Aviso al consultar cierres_jornada en Supabase:", e);
     }
 
-    // 2. Si cierres_jornada no retornó o falló, consultar en jornadas_archivadas
+    // 2. Si cierres_jornada no retornó o falló, consultar en jornadas_archivadas (aislada por supervisor)
     if (!dbSuccess || records.length === 0) {
       try {
         const supabase = await initSupabase();
-        let query2 = supabase
-          .from('jornadas_archivadas')
-          .select('*')
-          .order('fecha_cierre', { ascending: false });
+        let query2 = applyScopeFilter(
+          supabase
+            .from('jornadas_archivadas')
+            .select('*')
+            .order('fecha_cierre', { ascending: false })
+        );
 
         if (routeId && routeId !== 'ALL') query2 = query2.eq('route_id', routeId);
         if (agentId && agentId !== 'ALL') query2 = query2.or(`agent_id.eq.${agentId},detalles->>agentUsername.eq.${agentId}`);
@@ -4773,13 +5364,13 @@ return {
 
         const { data: data2, error: err2 } = await query2;
         if (!err2 && Array.isArray(data2) && data2.length > 0) {
-          records = data2;
+          records = data2.filter(r => scope.isMaster || this.recordBelongsToScope(r, scope));
           dbSuccess = true;
         }
       } catch (e2) {}
     }
 
-    // 3. Fusionar con registros en localStorage (asegura disponibilidad inmediata y offline)
+    // 3. Fusionar con registros en localStorage (aislado por supervisor actual)
     try {
       const localHist = JSON.parse(localStorage.getItem('bulapay_cierres_jornada') || '[]');
       const map = new Map();
@@ -4789,6 +5380,7 @@ return {
 
       localHist.forEach(r => {
         if (!r) return;
+        if (!scope.isMaster && !this.recordBelongsToScope(r, scope)) return;
         const matchesRoute = !routeId || routeId === 'ALL' || r.route_id === routeId;
         const matchesAgent = !agentId || agentId === 'ALL' || r.agent_id === agentId || r.detalles?.agentUsername === agentId;
         const matchesDate = !dateFilter || r.fecha_jornada === dateFilter || 
@@ -5179,15 +5771,23 @@ return {
       .limit(1);
 
     if (existingClients && existingClients.length > 0) {
-      console.log(`Paso 1: Cliente con cédula ${cedulaStr} ya existe en 'clients'. Actualizando Ficha...`);
-      clientDbRecord = existingClients[0];
-      const { data: updatedCls } = await supabase
-        .from('clients')
-        .update(clientPayload)
-        .eq('cedula', cedulaStr)
-        .select();
-      if (updatedCls && updatedCls.length > 0) {
-        clientDbRecord = updatedCls[0];
+      const existingOwner = String(existingClients[0].supervisor_id || '').trim().toLowerCase();
+      const currentOwner = String(supervisorId || '').trim().toLowerCase();
+      if (!existingOwner || !currentOwner || existingOwner === currentOwner) {
+        console.log(`Paso 1: Cliente con cédula ${cedulaStr} ya existe en 'clients'. Actualizando Ficha del mismo supervisor...`);
+        clientDbRecord = existingClients[0];
+        const { data: updatedCls } = await supabase
+          .from('clients')
+          .update(clientPayload)
+          .eq('cedula', cedulaStr)
+          .select();
+        if (updatedCls && updatedCls.length > 0) {
+          clientDbRecord = updatedCls[0];
+        }
+      } else {
+        // La cédula pertenece en tabla 'clients' a otro supervisor: preservar su propietario sin sobrescribirlo; el aislamiento del nuevo crédito vive en 'cartones'
+        console.log(`Paso 1: Cliente con cédula ${cedulaStr} ya registrado bajo otro supervisor (${existingOwner}). Preservando ficha base y aislando nuevo cartón bajo ${currentOwner}.`);
+        clientDbRecord = existingClients[0];
       }
     } else {
       console.log('Paso 1: Guardando nuevo cliente en Supabase (clients)...', clientPayload);
@@ -5988,23 +6588,34 @@ return {
 
   async getCommerceBuyers() {
     const supabase = await initSupabase();
-    const { data, error } = await supabase
-      .from('commerce_buyers')
-      .select('*');
+    const scope = this.getSupervisorScope();
+    if (!scope.isMaster && !scope.supId && !scope.username) return [];
+    let query = supabase.from('commerce_buyers').select('*');
+    if (!scope.isMaster && scope.supId) {
+      query = query.eq('supervisor_id', scope.supId);
+    }
+    const { data, error } = await query;
     if (error) {
+      if (String(error.message || '').toLowerCase().includes('supervisor_id')) {
+        return [];
+      }
       console.error("Error al obtener todos los compradores de comercio:", error);
       return [];
     }
-    return data || [];
+    return (data || []).filter(b => scope.isMaster || !b.supervisor_id || this.recordBelongsToScope(b, scope));
   },
 
   async getCommerceBuyerByCedula(cedula) {
     const supabase = await initSupabase();
-    const { data, error } = await supabase
+    const scope = this.getSupervisorScope();
+    let query = supabase
       .from('commerce_buyers')
       .select('*')
-      .eq('cedula', String(cedula))
-      .maybeSingle();
+      .eq('cedula', String(cedula));
+    if (!scope.isMaster && scope.supId) {
+      query = query.eq('supervisor_id', scope.supId);
+    }
+    const { data, error } = await query.maybeSingle();
     if (error) {
       console.error(`Error al obtener comprador de comercio "${cedula}":`, error);
       return null;
@@ -6014,16 +6625,25 @@ return {
 
   async saveCommerceBuyer(buyer) {
     const supabase = await initSupabase();
+    const currentUser = this.getCurrentUser();
+    const supId = this.getSupervisorId() || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
     const payload = {
       name: buyer.name,
       cedula: String(buyer.cedula),
       email: buyer.email,
-      phone: buyer.phone
+      phone: buyer.phone,
+      supervisor_id: supId || null
     };
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('commerce_buyers')
       .insert([payload])
       .select();
+    if (error && String(error.message || '').toLowerCase().includes('supervisor_id')) {
+      const { supervisor_id, ...fallbackPayload } = payload;
+      const retryRes = await supabase.from('commerce_buyers').insert([fallbackPayload]).select();
+      data = retryRes.data;
+      error = retryRes.error;
+    }
     if (error) {
       console.error("[DEBUG DB ERROR] Error al guardar comprador de comercio:", error);
       throw error;
@@ -6353,7 +6973,9 @@ return {
   async getPayments(forceRefresh = false) {
     const currentUser = this.getCurrentUser();
     if (!currentUser) return [];
-    const supId = await this.getSupervisorIdForUser(currentUser);
+    const scope = this.getSupervisorScope();
+    const supId = (await this.getSupervisorIdForUser(currentUser)) || scope.supId;
+    if (!scope.isMaster && !supId && !scope.username) return [];
     const cacheKey = `payments_${supId || currentUser.username || currentUser.id || 'anon'}`;
     if (forceRefresh) this.invalidateCache(cacheKey);
 
@@ -6361,15 +6983,21 @@ return {
       const supabase = await initSupabase();
       let query = supabase.from('payments').select('*');
       
-      if (currentUser.role === 'Agente de Ruta' || currentUser.role === 'agent' || currentUser.role === 'Agente Independiente') {
-        const agentId = currentUser.id || currentUser.username;
-        if (supId) {
+      if (!scope.isMaster) {
+        if (scope.isAgent || scope.isIndependent) {
+          const agentId = currentUser.id || currentUser.username;
+          if (supId) {
+            query = query.eq('supervisor_id', supId);
+          } else if (agentId) {
+            query = query.eq('agent_id', agentId);
+          } else {
+            return [];
+          }
+        } else if (supId) {
           query = query.eq('supervisor_id', supId);
-        } else if (agentId) {
-          query = query.eq('agent_id', agentId);
+        } else {
+          return [];
         }
-      } else if (supId) {
-        query = query.eq('supervisor_id', supId);
       }
       
       const { data, error } = await query;
@@ -6377,7 +7005,7 @@ return {
         console.error("Error al obtener pagos en Supabase:", error);
         return [];
       }
-      return data || [];
+      return (data || []).filter(p => scope.isMaster || this.recordBelongsToScope(p, scope));
     });
   },
 
@@ -6505,13 +7133,26 @@ return {
 
   async addPayment(payment) {
     const supabase = await initSupabase();
-    
-    const client = await this.getGlobalClientByCedula(payment.clientCedula);
+    const currentUser = this.getCurrentUser();
+    const scope = this.getSupervisorScope();
+    const scopedSupId = (currentUser ? await this.getSupervisorIdForUser(currentUser) : null) || scope.supId || this.getSupervisorId();
+
+    // Priorizar cliente en el ámbito del supervisor/agente actual para evitar mezclas
+    let client = null;
+    try {
+      const scopedCredits = await this.loadActiveCredits();
+      client = (scopedCredits || []).find(c => String(c.cedula || '').trim() === String(payment.clientCedula || '').trim()) || null;
+    } catch (_) {}
+    if (!client) {
+      client = await this.getGlobalClientByCedula(payment.clientCedula);
+      if (client && !scope.isMaster && scopedSupId && client.supervisor_id && String(client.supervisor_id).trim().toLowerCase() !== String(scopedSupId).trim().toLowerCase()) {
+        throw new Error("No tiene permisos para registrar cobros a un cliente de otro supervisor.");
+      }
+    }
     if (!client) {
       throw new Error("Cliente no encontrado.");
     }
 
-    const currentUser = this.getCurrentUser();
     const isIndependent = currentUser && currentUser.role === 'Agente Independiente';
 
     if (client.routeId && !isIndependent) {
@@ -6574,17 +7215,19 @@ return {
     const signature = `BulaPay-SIG-${payment.clientCedula}-${Date.now().toString().slice(-4)}`;
     const id = 'pay_' + installmentNumber + '_' + Date.now();
     
-    const supId = this.getSupervisorId();
+    const supId = scopedSupId || client.supervisor_id || this.getSupervisorId();
     const now = new Date();
     const localDateStr = this.getColombiaOperationalDateStr(now);
     const agentId = payment.agent_id || (currentUser ? (currentUser.id || currentUser.username) : null);
     const agentName = payment.agentName || (currentUser ? (currentUser.name || currentUser.username) : 'Sistema');
+    const resolvedRouteId = payment.route_id || payment.routeId || client.routeId || client.route_id || null;
     
     const newPayment = {
       id: id,
       clientCedula: String(payment.clientCedula),
       carton_id: cartonId,
       credit_id: payment.credit_id || client.credit_id || null,
+      route_id: resolvedRouteId,
       installmentNumber: installmentNumber,
       amount: amountPaid,
       date: payment.date || localDateStr,
@@ -7282,26 +7925,33 @@ return {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
       if (!currentUser) return [];
+      const scope = this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) return [];
 
       const userId = currentUser.username || currentUser.id;
-      const supId = currentUser.supervisor || userId;
+      const supId = scope.supId || await this.getSupervisorIdForUser(currentUser) || userId;
+      const cleanRouteId = (routeId && routeId !== 'ALL') ? String(routeId).trim() : null;
 
       let query = supabase.from('capital_injections').select('*');
-      if (routeId) {
-        query = query.or(`routeId.eq.${routeId},route_id.eq.${routeId}`);
-      } else {
-        query = query.or(`supervisor_id.eq.${userId},agent_id.eq.${userId},agent_id.eq.${supId}`);
+      if (cleanRouteId) {
+        query = query.or(`routeId.eq.${cleanRouteId},route_id.eq.${cleanRouteId}`);
+      } else if (!scope.isMaster) {
+        query = query.or(`supervisor_id.eq.${supId},agent_id.eq.${userId},agent_id.eq.${supId}`);
       }
       const { data, error } = await query;
       if (error && error.code === '42P01') return [];
       if (error) throw error;
       const list = data || [];
-      return list.filter(i => 
-        (routeId && (i.routeId === routeId || i.route_id === routeId)) ||
-        i.agent_id === userId || 
-        i.supervisor_id === userId || 
-        i.supervisor_id === supId
-      );
+      return list.filter(i => {
+        if (!scope.isMaster && !this.recordBelongsToScope(i, scope)) return false;
+        if (cleanRouteId) {
+          return String(i.routeId || i.route_id || '') === cleanRouteId;
+        }
+        return scope.isMaster ||
+               i.agent_id === userId || 
+               i.supervisor_id === userId || 
+               i.supervisor_id === supId;
+      });
     } catch (err) {
       console.error('Error fetching capital injections:', err);
       return [];
@@ -7310,6 +7960,9 @@ return {
 
   async injectCapital(routeId, agentId, amount, isWithdrawal = false) {
     const supabase = await initSupabase();
+    const scope = this.getSupervisorScope();
+    const currentUser = this.getCurrentUser();
+    const supId = scope.supId || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
     let cleanAmount = Math.round(parseFloat(amount) || 0);
     if (isWithdrawal && cleanAmount > 0) {
       cleanAmount = -cleanAmount;
@@ -7317,17 +7970,20 @@ return {
     const todayStr = new Date().toISOString().split('T')[0];
     const injectionId = (isWithdrawal ? 'inj_ret_' : 'inj_') + Date.now() + '_' + Math.floor(Math.random() * 1000);
 
-    // ESQUEMA EXACTO SEGÚN SUPABASE TABLE EDITOR:
-    // Columnas: id (text), routeId (text), agent_id (text), amount (numeric), date (date)
     const exactPayload = {
       id: injectionId,
       routeId: routeId ? String(routeId) : null,
       agent_id: agentId ? String(agentId) : null,
+      supervisor_id: supId || null,
       amount: cleanAmount,
       date: todayStr
     };
 
-    const { error } = await supabase.from('capital_injections').insert([exactPayload]);
+    let { error } = await supabase.from('capital_injections').insert([exactPayload]);
+    if (error && String(error.message || '').toLowerCase().includes('supervisor_id')) {
+      const { supervisor_id, ...fallbackPayload } = exactPayload;
+      error = (await supabase.from('capital_injections').insert([fallbackPayload])).error;
+    }
 
     if (error) {
       console.error("Error directo al insertar en capital_injections:", error);
@@ -7342,7 +7998,9 @@ return {
           const curCap = Number(route.capital || route.capital_base || route.capital_asignado || 0);
           const updatedCap = Math.max(0, curCap + cleanAmount);
           if (supabase) {
-            await supabase.from('routes').update({ capital: updatedCap }).eq('id', routeId);
+            let qUp = supabase.from('routes').update({ capital: updatedCap }).eq('id', routeId);
+            if (!scope.isMaster && supId) qUp = qUp.eq('supervisor_id', supId);
+            await qUp;
           }
           this.invalidateCache('routes_');
           try {
@@ -7357,11 +8015,12 @@ return {
 
     // Insert secundario en caja_movimientos para trazabilidad auditable
     try {
-      await supabase.from('caja_movimientos').insert([{
+      const movRec = {
         id: 'mov_' + injectionId,
         route_id: routeId ? String(routeId) : null,
         routeId: routeId ? String(routeId) : null,
         agent_id: agentId ? String(agentId) : null,
+        supervisor_id: supId || null,
         type: isWithdrawal ? 'salida' : 'entrada',
         tipo: isWithdrawal ? 'salida' : 'entrada',
         amount: Math.abs(cleanAmount),
@@ -7369,7 +8028,12 @@ return {
         concept: isWithdrawal ? 'Retiro de caja (Salida)' : 'Inyección de capital (Entrada)',
         concepto: isWithdrawal ? 'Retiro de caja (Salida)' : 'Inyección de capital (Entrada)',
         date: new Date().toISOString()
-      }]);
+      };
+      let { error: movErr } = await supabase.from('caja_movimientos').insert([movRec]);
+      if (movErr && String(movErr.message || '').toLowerCase().includes('supervisor_id')) {
+        const { supervisor_id, ...fallbackMov } = movRec;
+        await supabase.from('caja_movimientos').insert([fallbackMov]);
+      }
     } catch (eMov) {
       console.warn("Omitiendo insert secundario en caja_movimientos:", eMov.message);
     }
@@ -7461,19 +8125,29 @@ return {
         }
       });
 
-      // 3. Obtener cartones de la tabla 'cartones' (historial completo e independiente de la ruta/agente)
+      // 3. Obtener cartones de la tabla 'cartones' (aislado por supervisor/ruta/agente)
+      const scope = this.getSupervisorScope();
+      const supId = scope.supId || this.getSupervisorId();
+      const cleanRouteId = (routeId && routeId !== 'ALL') ? String(routeId).trim() : null;
       let creditsList = [];
       try {
         const supabase = await initSupabase();
         let q = supabase.from('cartones').select('*');
-        if (routeId) {
-          q = q.eq('route_id', routeId);
-        } else if (agentId) {
-          q = q.eq('agent_id', agentId);
+        if (!scope.isMaster && supId) {
+          q = q.eq('supervisor_id', supId);
         }
-        const { data: cartonesData } = await q;
+        if (cleanRouteId) {
+          q = q.eq('route_id', cleanRouteId);
+        } else if (agentId && !supId) {
+          q = q.eq('agent_id', agentId);
+        } else if (!scope.isMaster && !supId && !agentId) {
+          q = null;
+        }
+        const { data: cartonesData } = q ? await q : { data: [] };
         if (cartonesData && cartonesData.length > 0) {
-          creditsList = cartonesData.map(c => ({
+          creditsList = cartonesData
+            .filter(c => scope.isMaster || this.recordBelongsToScope(c, scope))
+            .map(c => ({
             ...c,
             cedula: c.cliente_id,
             client_id: c.cliente_id,
@@ -7601,10 +8275,15 @@ return {
     try {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
-      const agentId = currentUser ? (currentUser.id || currentUser.username) : null;
+      if (!currentUser) return { carteraEnCalle: 0, interesesActivos: 0, posibleGanancia: 0 };
+      const scope = this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) {
+        return { carteraEnCalle: 0, interesesActivos: 0, posibleGanancia: 0 };
+      }
+      const supId = scope.supId || await this.getSupervisorIdForUser(currentUser);
 
-      let assignedRouteId = routeId || (currentUser ? currentUser.routeId : null);
-      if (!assignedRouteId && currentUser && typeof this.getActiveRouteIdForUser === 'function') {
+      let assignedRouteId = (routeId && routeId !== 'ALL') ? routeId : (currentUser ? currentUser.routeId : null);
+      if (!assignedRouteId && routeId !== 'ALL' && currentUser && scope.isAgent && typeof this.getActiveRouteIdForUser === 'function') {
         assignedRouteId = await this.getActiveRouteIdForUser(currentUser);
       }
 
@@ -7614,7 +8293,9 @@ return {
       const targetRouteIdStr = assignedRouteId ? String(assignedRouteId) : (targetUserObj ? String(targetUserObj.routeId || targetUserObj.route_id || '') : '');
 
       const isForSelectedAgent = (item) => {
-        if (!targetRouteIdStr && !targetUserIdStr && !targetUsernameStr) return true;
+        if (!item) return false;
+        if (!scope.isMaster && !this.recordBelongsToScope(item, scope)) return false;
+        if (!targetRouteIdStr && !targetUserIdStr && !targetUsernameStr) return scope.isMaster || this.recordBelongsToScope(item, scope);
 
         const iRoute = String(item.route_id || item.routeId || '');
         const iAgent = String(item.agent_id || item.agentId || item.agent_username || item.agentUsername || item.user_id || item.supervisor_id || '').toLowerCase();
@@ -7627,12 +8308,15 @@ return {
         return false;
       };
 
-      // 1. Obtener cedulas en Lista Negra / Mora desde las tablas 'clients' y 'cartones' (v118)
+      // 1. Obtener cedulas en Lista Negra / Mora aisladas por supervisor actual
       const blacklistedCedulas = new Set();
       try {
-        const { data: allCls } = await supabase.from('clients').select('*');
+        let qCls = supabase.from('clients').select('cedula, id, status, estado, risk, supervisor_id, routeId, agent_id');
+        if (!scope.isMaster && supId) qCls = qCls.eq('supervisor_id', supId);
+        const { data: allCls } = await qCls;
         if (allCls) {
           allCls.forEach(c => {
+            if (!scope.isMaster && !this.recordBelongsToScope(c, scope)) return;
             const st = String(c.status || c.estado || '').trim().toUpperCase();
             const isLoss = st === 'LIQUIDADO_PERDIDA' || st === 'LIQUIDADO_MORA' || st === 'LISTA NEGRA' || st === 'CASTIGADO' || st === 'PERDIDA' || st === 'MOROSO' || (st.includes('PERDIDA') || st.includes('NEGRA') || st.includes('MORA') || st.includes('CASTIGADO'));
             if (isLoss) {
@@ -7641,9 +8325,12 @@ return {
             }
           });
         }
-        const { data: allCarts } = await supabase.from('cartones').select('*');
+        let qCarts = supabase.from('cartones').select('cliente_id, client_id, status, estado, supervisor_id, route_id, agent_id');
+        if (!scope.isMaster && supId) qCarts = qCarts.eq('supervisor_id', supId);
+        const { data: allCarts } = await qCarts;
         if (allCarts) {
           allCarts.forEach(c => {
+            if (!scope.isMaster && !this.recordBelongsToScope(c, scope)) return;
             const st = String(c.status || c.estado || '').trim().toUpperCase();
             const rawEst = String(c.estado || '').trim().toLowerCase();
             const isLoss = st === 'LIQUIDADO_PERDIDA' || st === 'LIQUIDADO_MORA' || st === 'LISTA NEGRA' || st === 'CASTIGADO' || st === 'PERDIDA' || st === 'MOROSO' || rawEst === 'liquidado_perdida' || rawEst === 'liquidado_mora';
@@ -7657,11 +8344,17 @@ return {
         console.warn("Aviso al obtener lista negra para métricas v118:", eB);
       }
 
-      // 2. AUDITORÍA V182: Consulta estricta a la tabla 'cartones' con estado activo/operable
-      const { data: cartonesActivos, error } = await supabase
+      // 2. AUDITORÍA V182: Consulta estricta a la tabla 'cartones' filtrada por supervisor actual
+      let qAct = supabase
         .from('cartones')
         .select('*')
         .in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+      if (!scope.isMaster && supId) {
+        qAct = qAct.eq('supervisor_id', supId);
+      } else if (!scope.isMaster && targetRouteIdStr) {
+        qAct = qAct.eq('route_id', targetRouteIdStr);
+      }
+      const { data: cartonesActivos, error } = await qAct;
 
       console.log("🔍 [v182 AUDIT] Cartones Activos devueltos por Supabase:", cartonesActivos, "Error:", error);
       console.log("🔍 [v182 AUDIT] Cédulas en Lista Negra detectadas:", Array.from(blacklistedCedulas));
@@ -7724,7 +8417,7 @@ return {
         // Fallback en caso de que la tabla cartones no tenga registros aún (v151: definir rawClients)
         const rawClients = (await this.getClients()) || [];
         rawClients.forEach(c => {
-          const belongsToUser = assignedRouteId ? (c.routeId === assignedRouteId) : true;
+          const belongsToUser = assignedRouteId ? (c.routeId === assignedRouteId) : (scope.isMaster || this.recordBelongsToScope(c, scope));
           if (belongsToUser) {
             const ced = String(c.cedula || c.id || '').trim();
             const rawStatus = String(c.status || c.estado || '').trim().toUpperCase();
@@ -7993,17 +8686,25 @@ return {
       } catch (eNotifSup) {
         console.warn("Aviso al notificar liquidación:", eNotifSup);
       }
+      const scope = this.getSupervisorScope();
+      const supIdForScope = scope.supId || clientData?.supervisor_id || currentUser?.supervisor_id || currentUser?.supervisor || null;
       try {
         if (cartonId) {
-          const { data: cDataId, error: errCId } = await supabase.from('cartones').update(cartonUpdatePayload).eq('id', String(cartonId));
+          let qId = supabase.from('cartones').update(cartonUpdatePayload).eq('id', String(cartonId));
+          if (!scope.isMaster && supIdForScope) qId = qId.eq('supervisor_id', supIdForScope);
+          const { error: errCId } = await qId;
           if (errCId) console.warn("Aviso al actualizar cartón por id en liquidateCredit:", errCId.message);
         }
-        if (numeroCarton && !isNaN(Number(numeroCarton))) {
-          const { data: cDataNum, error: errCNum } = await supabase.from('cartones').update(cartonUpdatePayload).eq('numero_carton', Number(numeroCarton));
+        if (numeroCarton && !isNaN(Number(numeroCarton)) && supIdForScope) {
+          let qNum = supabase.from('cartones').update(cartonUpdatePayload).eq('numero_carton', Number(numeroCarton));
+          if (!scope.isMaster && supIdForScope) qNum = qNum.eq('supervisor_id', supIdForScope);
+          const { error: errCNum } = await qNum;
           if (errCNum) console.warn("Aviso al actualizar cartón por numero_carton en liquidateCredit:", errCNum.message);
         }
         if (cedStr) {
-          const { data: cDataCed, error: errCCed } = await supabase.from('cartones').update(cartonUpdatePayload).eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+          let qCed = supabase.from('cartones').update(cartonUpdatePayload).eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+          if (!scope.isMaster && supIdForScope) qCed = qCed.eq('supervisor_id', supIdForScope);
+          const { error: errCCed } = await qCed;
           if (errCCed) console.warn("Aviso al actualizar cartón por cliente_id en liquidateCredit:", errCCed.message);
         }
       } catch (errDbCarton) {
@@ -8018,6 +8719,7 @@ return {
           if (Array.isArray(localCartones)) {
             let changed = false;
             localCartones.forEach(lc => {
+              if (!scope.isMaster && !this.recordBelongsToScope(lc, scope)) return;
               const matchId = cartonId && String(lc.id) === String(cartonId);
               const matchNum = numeroCarton && (String(lc.numero_carton) === String(numeroCarton) || String(lc.numeroCarton) === String(numeroCarton));
               const matchCed = cedStr && String(lc.cliente_id || lc.cedula) === cedStr;
@@ -8038,10 +8740,10 @@ return {
         if (rpcErr) console.error("Error al liquidar mediante RPC en liquidateCredit:", rpcErr);
         else console.log(`✅ [v134 LIQUIDATE RPC] Cartón(es) de ${cedStr} liquidados por morosidad vía RPC en Supabase.`);
 
-        // Preservar estrictamente el saldo real perdido y estado liquidado_perdida en cartones y clients tras el RPC
+        // Preservar estrictamente el saldo real perdido y estado liquidado_perdida en cartones y clients tras el RPC (aislado por supervisor)
         if (moraOutstanding > 0) {
           try {
-            await supabase.from('cartones').update({
+            let qPresCarton = supabase.from('cartones').update({
               outstanding: moraOutstanding,
               saldo_pendiente: moraOutstanding,
               estado: 'liquidado_perdida',
@@ -8049,12 +8751,17 @@ return {
               supervisor_atendido: false,
               updated_at: new Date().toISOString(),
               fecha_cierre: new Date().toISOString()
-            }).eq('cliente_id', cedStr);
+            });
+            qPresCarton = cartonId ? qPresCarton.eq('id', String(cartonId)) : qPresCarton.eq('cliente_id', cedStr);
+            if (!scope.isMaster && supIdForScope) qPresCarton = qPresCarton.eq('supervisor_id', supIdForScope);
+            await qPresCarton;
 
-            await supabase.from('clients').update({
+            let qPresCli = supabase.from('clients').update({
               outstanding: moraOutstanding,
               risk: 'Rojo'
             }).eq('cedula', cedStr);
+            if (!scope.isMaster && supIdForScope) qPresCli = qPresCli.eq('supervisor_id', supIdForScope);
+            await qPresCli;
           } catch (ePreserve) {
             console.warn("Aviso al preservar saldo real perdido en cartones/clients:", ePreserve?.message);
           }
@@ -8138,17 +8845,22 @@ return {
     // En su lugar, se sanean registros basura pendientes o nulos de la tabla payments.
     if (isMora) {
       try {
-        await supabase
+        let qDel1 = supabase
           .from('payments')
           .delete()
           .eq('clientCedula', String(cedula))
           .eq('status', 'Pendiente');
-        
-        await supabase
+        let qDel2 = supabase
           .from('payments')
           .delete()
           .eq('clientCedula', String(cedula))
           .eq('amount', 0);
+        if (!scope.isMaster && supIdForScope) {
+          qDel1 = qDel1.eq('supervisor_id', supIdForScope);
+          qDel2 = qDel2.eq('supervisor_id', supIdForScope);
+        }
+        await qDel1;
+        await qDel2;
       } catch (eMoraPay) {
         console.warn("Aviso al sanealizar tabla payments en liquidación por mora:", eMoraPay);
       }
@@ -8161,23 +8873,14 @@ return {
     try {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
-      const isMasterUser = currentUser && (
-        currentUser.username === 'admin' || 
-        String(currentUser.username || '').toLowerCase() === 'administrador' ||
-        currentUser.role === 'Superadministrador' || 
-        currentUser.role === 'Superadmin' ||
-        currentUser.role === 'Administrador' ||
-        currentUser.name === 'Administrador'
-      );
-      const isSupervisor = currentUser && (
-        currentUser.role === 'Supervisor' || 
-        currentUser.role === 'supervisor' || 
-        currentUser.role === 'Usuario Supervisor' || 
-        currentUser.role === 'Administrador' || 
-        currentUser.role === 'Administrador de Rutas'
-      );
-      const isIndependent = currentUser && currentUser.role === 'Agente Independiente';
-      const isAgent = currentUser && (currentUser.role === 'Agente de Ruta' || currentUser.role === 'agent' || currentUser.role === 'Cobrador');
+      if (!currentUser) return [];
+      const scope = this.getSupervisorScope();
+      const isMasterUser = scope.isMaster;
+      const isSupervisor = !isMasterUser && scope.isSupervisor;
+      const isIndependent = scope.isIndependent;
+      const isAgent = scope.isAgent;
+
+      if (!isMasterUser && !scope.supId && !scope.username) return [];
 
       const targetRouteId = (routeId && routeId !== 'ALL' && routeId !== 'Todos' && routeId !== 'Todas') ? String(routeId).trim() : null;
 
@@ -8188,9 +8891,12 @@ return {
 
       const supUser = String(currentUser?.username || '').trim().toLowerCase();
       const supId = String(currentUser?.id || '').trim().toLowerCase();
+      const effectiveSupId = scope.supId || await this.getSupervisorIdForUser(currentUser);
+      const effectiveSupLower = String(effectiveSupId || '').trim().toLowerCase();
 
-      if (supUser) allowedSupervisorIds.add(supUser);
-      if (supId) allowedSupervisorIds.add(supId);
+      if (supUser && !isAgent) allowedSupervisorIds.add(supUser);
+      if (supId && !isAgent) allowedSupervisorIds.add(supId);
+      if (effectiveSupLower) allowedSupervisorIds.add(effectiveSupLower);
 
       const routes = await this.getRoutes();
       (routes || []).forEach(r => {
@@ -8212,25 +8918,34 @@ return {
 
       if (targetRouteId) {
         const cleanTargetRoute = targetRouteId.toLowerCase();
-        if (!isMasterUser && allowedRouteIds.size > 0 && !allowedRouteIds.has(cleanTargetRoute)) {
+        if (!isMasterUser && !allowedRouteIds.has(cleanTargetRoute)) {
           return [];
         }
         allowedRouteIds.clear();
         allowedRouteIds.add(cleanTargetRoute);
       }
 
-      // 2. Cargar TODOS los cartones fusionando Supabase y localStorage (idéntico a Archivo Histórico)
+      // 2. Cargar cartones del supervisor actual (aislados en Supabase + localStorage filtrado)
       let cartones = [];
       try {
-        const { data: allCartonesData, error: cErr } = await supabase.from('cartones').select('*');
-        if (!cErr && Array.isArray(allCartonesData) && allCartonesData.length > 0) {
-          cartones = allCartonesData;
+        let qC = supabase.from('cartones').select('*');
+        if (!isMasterUser && effectiveSupId) {
+          qC = qC.eq('supervisor_id', effectiveSupId);
+        }
+        if (targetRouteId) {
+          qC = qC.eq('route_id', targetRouteId);
+        }
+        const { data: allCartonesData, error: cErr } = await qC;
+        if (!cErr && Array.isArray(allCartonesData)) {
+          cartones = allCartonesData.filter(ct => isMasterUser || this.recordBelongsToScope(ct, scope));
         } else {
-          cartones = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          const localList = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          cartones = localList.filter(ct => isMasterUser || this.recordBelongsToScope(ct, scope));
         }
       } catch (_) {
         try {
-          cartones = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          const localList = JSON.parse(localStorage.getItem('bulapay_cartones') || '[]');
+          cartones = localList.filter(ct => isMasterUser || this.recordBelongsToScope(ct, scope));
         } catch (_) {}
       }
 
@@ -8239,6 +8954,7 @@ return {
         if (Array.isArray(localList) && localList.length > 0) {
           const mapId = new Set(cartones.map(ct => String(ct.id || ct.numero_carton || '').toLowerCase()));
           localList.forEach(loc => {
+            if (!isMasterUser && !this.recordBelongsToScope(loc, scope)) return;
             const locKey = String(loc.id || loc.numero_carton || '').toLowerCase();
             if (locKey && !mapId.has(locKey)) {
               cartones.push(loc);
@@ -8248,18 +8964,27 @@ return {
         }
       } catch (_) {}
 
-      // 3. Cargar clientes fusionando Supabase y localStorage
+      // 3. Cargar clientes del supervisor actual (Supabase + localStorage filtrado)
       let clients = [];
       try {
-        const { data: allClientsData, error: clErr } = await supabase.from('clients').select('*');
-        if (!clErr && Array.isArray(allClientsData) && allClientsData.length > 0) {
-          clients = allClientsData;
+        let qCl = supabase.from('clients').select('*');
+        if (!isMasterUser && effectiveSupId) {
+          qCl = qCl.eq('supervisor_id', effectiveSupId);
+        }
+        if (targetRouteId) {
+          qCl = qCl.eq('routeId', targetRouteId);
+        }
+        const { data: allClientsData, error: clErr } = await qCl;
+        if (!clErr && Array.isArray(allClientsData)) {
+          clients = allClientsData.filter(cl => isMasterUser || this.recordBelongsToScope(cl, scope));
         } else {
-          clients = JSON.parse(localStorage.getItem('bulapay_clients') || '[]');
+          const localCls = JSON.parse(localStorage.getItem('bulapay_clients') || '[]');
+          clients = localCls.filter(cl => isMasterUser || this.recordBelongsToScope(cl, scope));
         }
       } catch (_) {
         try {
-          clients = JSON.parse(localStorage.getItem('bulapay_clients') || '[]');
+          const localCls = JSON.parse(localStorage.getItem('bulapay_clients') || '[]');
+          clients = localCls.filter(cl => isMasterUser || this.recordBelongsToScope(cl, scope));
         } catch (_) {}
       }
 
@@ -8268,6 +8993,7 @@ return {
         if (Array.isArray(localClients) && localClients.length > 0) {
           const mapCed = new Set(clients.map(cl => String(cl.cedula || '').trim()));
           localClients.forEach(loc => {
+            if (!isMasterUser && !this.recordBelongsToScope(loc, scope)) return;
             const locCed = String(loc.cedula || '').trim();
             if (locCed && !mapCed.has(locCed)) {
               clients.push(loc);
@@ -8282,15 +9008,18 @@ return {
         if (c && c.cedula) allClientsByCedula.set(String(c.cedula).trim(), c);
       });
 
-      // 4. Consultar tabla 'lista_negra' (si existe en base de datos)
+      // 4. Consultar tabla 'lista_negra' filtrada por supervisor y ruta
       let lnData = [];
       try {
         let qListaNegra = supabase.from('lista_negra').select('*');
+        if (!isMasterUser && effectiveSupId) {
+          qListaNegra = qListaNegra.eq('supervisor_id', effectiveSupId);
+        }
         if (targetRouteId) {
           qListaNegra = qListaNegra.eq('route_id', targetRouteId);
         }
         const { data: lnRes, error: lnErr } = await qListaNegra;
-        if (!lnErr && lnRes) lnData = lnRes;
+        if (!lnErr && lnRes) lnData = lnRes.filter(r => isMasterUser || this.recordBelongsToScope(r, scope));
       } catch (eLn) {}
 
       // 4.1 Consultar pagos para verificar abonos reales y deducir saldo perdido exacto si outstanding estuviera en 0
@@ -8298,13 +9027,10 @@ return {
       try {
         if (typeof this.getPayments === 'function') {
           allPayments = await this.getPayments();
-        } else {
-          const { data: pData } = await supabase.from('payments').select('*');
-          if (pData) allPayments = pData;
         }
       } catch (_) {}
 
-      // Función de verificación de alcance
+      // Función estricta de verificación de alcance multi-supervisor
       const belongsToScope = (rec) => {
         if (!rec) return false;
         if (isMasterUser && !targetRouteId) return true;
@@ -8312,6 +9038,10 @@ return {
         const recRoute = String(rec.route_id || rec.routeId || rec.ruta_id || '').trim().toLowerCase();
         const recAgent = String(rec.agent_id || rec.agentId || rec.agentUsername || rec.agente || '').trim().toLowerCase();
         const recSup = String(rec.supervisor_id || rec.supervisorId || rec.supervisor || '').trim().toLowerCase();
+
+        if (!isMasterUser && recSup && effectiveSupLower && recSup !== effectiveSupLower && !allowedSupervisorIds.has(recSup)) {
+          return false;
+        }
 
         if (targetRouteId) {
           return recRoute === targetRouteId.toLowerCase();
@@ -8329,12 +9059,10 @@ return {
             const pRoute = String(p.routeId || p.route_id || '').trim().toLowerCase();
             const pSup = String(p.supervisor_id || p.supervisor || '').trim().toLowerCase();
             const pAgent = String(p.agent_id || p.agentId || '').trim().toLowerCase();
-            if (pRoute && allowedRouteIds.has(pRoute)) return true;
             if (pSup && allowedSupervisorIds.has(pSup)) return true;
+            if (pRoute && allowedRouteIds.has(pRoute)) return true;
             if (pAgent && allowedAgentUsernames.has(pAgent)) return true;
           }
-          if (!recRoute && !recSup) return true;
-          if (allowedRouteIds.size === 0) return true;
           return false;
         }
 
@@ -8347,11 +9075,11 @@ return {
 
         if (isAgent) {
           if (recRoute && allowedRouteIds.has(recRoute)) return true;
-          if (recAgent && allowedAgentUsernames.has(recAgent)) return true;
+          if (recAgent && (recAgent === supUser || (supId && recAgent === supId))) return true;
           return false;
         }
 
-        return true;
+        return false;
       };
 
       const blacklistedMap = new Map();
@@ -8596,15 +9324,19 @@ return {
         liquidation_reason: 'Liquidación Anticipada por Supervisor'
       };
 
+      const scope = this.getSupervisorScope();
+      const supScopeId = scope.supId || await this.getSupervisorIdForUser(currentUser);
       let updateErrors = [];
       let updateExecuted = false;
 
-      // A) Si se recibe cartonId válido, actualizar directamente por ID
+      // A) Si se recibe cartonId válido, actualizar directamente por ID (aislado por supervisor)
       if (cartonId && this.isValidUuid(cartonId)) {
-        const { error: errId } = await supabase
+        let qId = supabase
           .from('cartones')
           .update(cartonUpdatePayload)
           .eq('id', cartonId);
+        if (!scope.isMaster && supScopeId) qId = qId.eq('supervisor_id', supScopeId);
+        const { error: errId } = await qId;
         if (errId) {
           console.error("Error al actualizar cartón por id:", errId);
           updateErrors.push(errId.message);
@@ -8613,23 +9345,29 @@ return {
         }
       }
 
-      // B) Actualizar cartones usando estrictamente cliente_id
-      const { error: err1 } = await supabase.from('cartones').update(cartonUpdatePayload).eq('cliente_id', cedStr);
+      // B) Actualizar cartones usando estrictamente cliente_id + supervisor_id
+      let qC = supabase.from('cartones').update(cartonUpdatePayload).eq('cliente_id', cedStr);
+      if (!scope.isMaster && supScopeId) qC = qC.eq('supervisor_id', supScopeId);
+      const { error: err1 } = await qC;
       if (err1) updateErrors.push(err1.message); else updateExecuted = true;
 
       // C) Intentar actualización opcional en 'historial_creditos' y 'creditos'
       try { await supabase.from('historial_creditos').update(cartonUpdatePayload).eq('cedula', cedStr); } catch(e){}
       try { await supabase.from('creditos').update(cartonUpdatePayload).eq('cedula', cedStr); } catch(e){}
 
-      // D) Actualizar cliente en tabla 'clients' (tabla clients no tiene columna status)
+      // D) Actualizar cliente en tabla 'clients' (solo si pertenece al supervisor)
       const clientUpdatePayload = {
         risk: 'Verde',
         outstanding: 0
       };
 
-      const { error: errClient } = await supabase.from('clients').update(clientUpdatePayload).eq('cedula', cedStr);
+      let qClUp = supabase.from('clients').update(clientUpdatePayload).eq('cedula', cedStr);
+      if (!scope.isMaster && supScopeId) qClUp = qClUp.eq('supervisor_id', supScopeId);
+      const { error: errClient } = await qClUp;
       if (errClient && !isNaN(Number(cedStr))) {
-        await supabase.from('clients').update(clientUpdatePayload).eq('cedula', Number(cedStr));
+        let qClUpNum = supabase.from('clients').update(clientUpdatePayload).eq('cedula', Number(cedStr));
+        if (!scope.isMaster && supScopeId) qClUpNum = qClUpNum.eq('supervisor_id', supScopeId);
+        await qClUpNum;
       }
 
       // SI SUPABASE DEVOLVIÓ ERROR Y NINGÚN UPDATE SE EJECUTÓ SIN ERROR: MOSTRAR ALERTA Y ABORTAR (v149)
@@ -8682,10 +9420,16 @@ return {
       const { error: payErr } = await supabase.from('payments').insert([paymentRecord]);
       if (payErr) console.error("Error al registrar pago en payments:", payErr);
 
-      // Eliminar de tabla lista_negra
+      // Eliminar de tabla lista_negra (aislado por supervisor)
       try {
-        await supabase.from('lista_negra').delete().eq('cliente_id', cedStr);
-        await supabase.from('lista_negra').delete().eq('cedula', cedStr);
+        let qLn1 = supabase.from('lista_negra').delete().eq('cliente_id', cedStr);
+        let qLn2 = supabase.from('lista_negra').delete().eq('cedula', cedStr);
+        if (!scope.isMaster && supScopeId) {
+          qLn1 = qLn1.eq('supervisor_id', supScopeId);
+          qLn2 = qLn2.eq('supervisor_id', supScopeId);
+        }
+        await qLn1;
+        await qLn2;
       } catch (eLnDel) {
         console.warn("Aviso al remover de lista_negra tras rehabilitación:", eLnDel?.message);
       }
@@ -8721,8 +9465,12 @@ return {
     try {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
+      if (!currentUser) return 0;
+      const scope = this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) return 0;
+      const supId = scope.supId || await this.getSupervisorIdForUser(currentUser);
       const agentId = currentUser ? (currentUser.id || currentUser.username) : null;
-      const targetRouteId = routeId || (currentUser ? currentUser.routeId : null);
+      const targetRouteId = (routeId && routeId !== 'ALL') ? routeId : (currentUser ? currentUser.routeId : null);
 
       const targetUserObj = (targetUser && typeof targetUser === 'object') ? targetUser : null;
       const targetUserIdStr = targetUserObj ? String(targetUserObj.id || targetUserObj.user_id || '').toLowerCase() : (agentId ? String(agentId).toLowerCase() : '');
@@ -8730,7 +9478,9 @@ return {
       const targetRouteIdStr = targetRouteId ? String(targetRouteId) : (targetUserObj ? String(targetUserObj.routeId || targetUserObj.route_id || '') : '');
 
       const isForSelectedAgent = (item) => {
-        if (!targetRouteIdStr && !targetUserIdStr && !targetUsernameStr) return true;
+        if (!item) return false;
+        if (!scope.isMaster && !this.recordBelongsToScope(item, scope)) return false;
+        if (!targetRouteIdStr && !targetUserIdStr && !targetUsernameStr) return scope.isMaster || this.recordBelongsToScope(item, scope);
 
         const iRoute = String(item.route_id || item.routeId || '');
         const iAgent = String(item.agent_id || item.agentId || item.agent_username || item.agentUsername || item.user_id || item.supervisor_id || '').toLowerCase();
@@ -8781,10 +9531,17 @@ return {
         }
       }
 
-      // 2. Suma del capital entregado en TODOS los préstamos otorgados (salida física de caja al prestar)
+      // 2. Suma del capital entregado en TODOS los préstamos otorgados (aislado por supervisor)
       let totalPrestadoSalioDeCaja = 0;
       try {
-        const { data: cartonesData } = await supabase.from('cartones').select('*');
+        let qCart = supabase.from('cartones').select('*');
+        if (!scope.isMaster && supId) {
+          qCart = qCart.eq('supervisor_id', supId);
+        }
+        if (targetRouteIdStr) {
+          qCart = qCart.eq('route_id', targetRouteIdStr);
+        }
+        const { data: cartonesData } = await qCart;
         if (cartonesData && cartonesData.length > 0) {
           cartonesData.forEach(c => {
             if (!isForSelectedAgent(c)) return;
@@ -8890,15 +9647,19 @@ return {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
       if (!currentUser) return [];
+      const scope = this.getSupervisorScope();
+      if (!scope.isMaster && !scope.supId && !scope.username) return [];
 
       const userId = currentUser.username || currentUser.id;
-      const supId = currentUser.supervisor || userId;
+      const supId = scope.supId || await this.getSupervisorIdForUser(currentUser) || userId;
       
       let query = supabase.from('caja_movimientos').select('*');
-      if (currentUser.role === 'Agente de Ruta') {
-         query = query.or(`agent_id.eq.${userId},supervisor_id.eq.${supId}`);
-      } else {
-         query = query.or(`supervisor_id.eq.${userId},agent_id.eq.${userId}`);
+      if (!scope.isMaster) {
+        if (scope.isAgent) {
+          query = query.or(`agent_id.eq."${userId}",supervisor_id.eq."${supId}"`);
+        } else {
+          query = query.or(`supervisor_id.eq."${supId}",agent_id.eq."${supId}",agent_id.eq."${userId}"`);
+        }
       }
       
       const { data, error } = await query;
@@ -8908,11 +9669,7 @@ return {
       }
       if (error) throw error;
       const list = data || [];
-      return list.filter(m => 
-        m.agent_id === userId || 
-        m.supervisor_id === userId || 
-        m.supervisor_id === supId
-      );
+      return list.filter(m => scope.isMaster || this.recordBelongsToScope(m, scope));
     } catch (err) {
       console.error('Error fetching cash movements:', err);
       return [];
@@ -8922,8 +9679,19 @@ return {
   async saveCashMovement(movement) {
     try {
       const supabase = await initSupabase();
-      movement.amount = Math.round(parseFloat(movement.amount) || 0);
-      const { data, error } = await supabase.from('caja_movimientos').insert([movement]);
+      const currentUser = this.getCurrentUser();
+      const scope = this.getSupervisorScope();
+      const supId = movement.supervisor_id || scope.supId || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
+      const payload = {
+        ...movement,
+        amount: Math.round(parseFloat(movement.amount) || 0),
+        supervisor_id: supId || null
+      };
+      let { error } = await supabase.from('caja_movimientos').insert([payload]);
+      if (error && String(error.message || '').toLowerCase().includes('supervisor_id')) {
+        const { supervisor_id, ...fallbackPayload } = payload;
+        error = (await supabase.from('caja_movimientos').insert([fallbackPayload])).error;
+      }
       if (error) throw error;
       return true;
     } catch (err) {
@@ -10360,6 +11128,20 @@ return {
                 }
 
                 const targetUser = (n.target_username || n.username) ? String(n.target_username || n.username).toLowerCase().trim() : null;
+                const catLower = String(n.categoria || '').trim().toLowerCase();
+                const isPrivateOperational =
+                  catLower === 'liquidacion_campo' ||
+                  catLower === 'cierre_jornada' ||
+                  catLower === 'liquidacion_revisada' ||
+                  catLower.includes('cobro') ||
+                  catLower.includes('suscripci');
+
+                // Notificaciones operativas/privadas sin destinatario NO deben filtrarse a otros supervisores
+                if (isPrivateOperational && (!targetUser || !currentUsername || targetUser !== currentUsername)) {
+                  if (!(currentUser && (currentUser.username === 'admin' || currentUser.role === 'Superadministrador' || currentUser.role === 'Superadmin'))) {
+                    return false;
+                  }
+                }
 
                 // Filtrar notificaciones privadas: si tienen un destinatario específico (target_username / username)
                 if (targetUser && targetUser !== 'todos') {
@@ -11200,29 +11982,50 @@ return {
 
   async getSupervisorCajaGlobalData(supervisorId, filterRouteId = null) {
     const supabase = await initSupabase();
-    const supId = supervisorId || (this.getCurrentUser() ? this.getCurrentUser().username : 'admin');
+    const curUser = this.getCurrentUser();
+    const supId = supervisorId || this.getSupervisorId() || (curUser ? await this.getSupervisorIdForUser(curUser) : null);
+    if (!supId) {
+      return {
+        supervisorId: null,
+        recaudoHoy: 0, carteraEnCalle: 0, interesesActivos: 0, inyeccionesTotales: 0,
+        salidasTotales: 0, entradasExtra: 0, liquidCash: 0, patrimonioReal: 0,
+        listaNegra: [], rutasCount: 0, agentesCount: 0, clientesCount: 0
+      };
+    }
 
     try {
       let agentUsernames = [];
       let routeIds = [];
 
       if (supabase) {
-        const [{ data: agentesRuta }, { data: routesData }] = await Promise.all([
+        const [{ data: agentesRuta }, { data: routesData }, { data: usersAgents }] = await Promise.all([
           supabase.from('agentes_ruta').select('username, ruta_id').eq('supervisor_id', supId),
-          supabase.from('routes').select('id, capital, collected').or(`supervisor_id.eq.${supId}`)
+          supabase.from('routes').select('id, capital, collected, agentUsername, agent_id').eq('supervisor_id', supId),
+          supabase.from('users').select('username, routeId, role').in('role', ['Agente de Ruta', 'agent']).or(`supervisor_id.eq."${supId}",supervisor.eq."${supId}"`)
         ]);
 
         if (agentesRuta && agentesRuta.length > 0) {
-          agentUsernames = agentesRuta.map(a => a.username).filter(Boolean);
-          routeIds = agentesRuta.map(a => a.ruta_id).filter(Boolean);
+          agentesRuta.forEach(a => {
+            if (a.username) agentUsernames.push(a.username);
+            if (a.ruta_id) routeIds.push(a.ruta_id);
+          });
+        }
+
+        if (usersAgents && usersAgents.length > 0) {
+          usersAgents.forEach(u => {
+            if (u.username) agentUsernames.push(u.username);
+            if (u.routeId) routeIds.push(u.routeId);
+          });
         }
 
         if (routesData && routesData.length > 0) {
-          routesData.forEach(r => { if (r.id) routeIds.push(r.id); });
+          routesData.forEach(r => {
+            if (r.id) routeIds.push(r.id);
+            if (r.agentUsername) agentUsernames.push(r.agentUsername);
+            if (r.agent_id) agentUsernames.push(r.agent_id);
+          });
         }
-      }
-
-      if (agentUsernames.length === 0 || routeIds.length === 0) {
+      } else {
         const localUsers = JSON.parse(localStorage.getItem('bulapay_users') || '[]');
         const localRoutes = JSON.parse(localStorage.getItem('bulapay_routes') || '[]');
 
@@ -11388,7 +12191,7 @@ return {
       const liquidCash = Math.max(0, inyeccionesTotales + entradasExtra + recaudoHoy - salidasTotales);
       const patrimonioReal = Math.round(liquidCash + carteraEnCalle + interesesActivos);
 
-      const listaNegra = await this.getBlacklistedClients();
+      const listaNegra = await this.getBlacklistedClients(filterRouteId || null);
 
       return {
         supervisorId: supId,
@@ -11413,19 +12216,34 @@ return {
     }
   },
 
-  async injectSupervisorCapital(amount, notes = '') {
+  async injectSupervisorCapital(amount, notes = '', routeId = null) {
     const supabase = await initSupabase();
-    const currentUser = this.getCurrentUser() || { username: 'admin' };
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) throw new Error('Sesión de supervisor requerida');
+    const supId = this.getSupervisorId() || await this.getSupervisorIdForUser(currentUser) || currentUser.username;
+    const cleanAmt = Math.round(Number(amount) || 0);
+    const cleanRouteId = (routeId && routeId !== 'ALL') ? String(routeId).trim() : null;
+
+    if (cleanRouteId) {
+      return await this.injectCapitalToRoute(cleanRouteId, cleanAmt, notes || 'Inyección de capital de supervisor');
+    }
+
     const record = {
-      id: 'inj_' + Date.now(),
-      amount: Number(amount),
+      id: 'inj_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+      amount: cleanAmt,
       agent_id: currentUser.username,
+      supervisor_id: supId,
+      notes: notes || 'Inyección de capital de supervisor',
       date: new Date().toISOString().split('T')[0],
       created_at: new Date().toISOString()
     };
 
     if (supabase) {
-      await supabase.from('capital_injections').insert([record]);
+      let { error } = await supabase.from('capital_injections').insert([record]);
+      if (error && String(error.message || '').toLowerCase().includes('supervisor_id')) {
+        const { supervisor_id, notes: _n, ...fallbackRec } = record;
+        await supabase.from('capital_injections').insert([fallbackRec]);
+      }
     }
     this.invalidateCache();
 
@@ -11437,18 +12255,28 @@ return {
 
   async recordSupervisorCashWithdrawal(amount, notes = '') {
     const supabase = await initSupabase();
-    const currentUser = this.getCurrentUser() || { username: 'admin' };
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) throw new Error('Sesión de supervisor requerida');
+    const supId = this.getSupervisorId() || await this.getSupervisorIdForUser(currentUser) || currentUser.username;
+    const cleanAmt = Math.round(Number(amount) || 0);
     const record = {
-      id: 'mov_' + Date.now(),
+      id: 'mov_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
       type: 'egreso',
-      amount: Number(amount),
+      amount: cleanAmt,
       agent_id: currentUser.username,
+      supervisor_id: supId,
+      concept: notes || 'Retiro / Gasto de Supervisor',
+      notes: notes || 'Retiro / Gasto de Supervisor',
       date: new Date().toISOString().split('T')[0],
       created_at: new Date().toISOString()
     };
 
     if (supabase) {
-      await supabase.from('caja_movimientos').insert([record]);
+      let { error } = await supabase.from('caja_movimientos').insert([record]);
+      if (error && String(error.message || '').toLowerCase().includes('supervisor_id')) {
+        const { supervisor_id, notes: _n, ...fallbackRec } = record;
+        await supabase.from('caja_movimientos').insert([fallbackRec]);
+      }
     }
     this.invalidateCache();
 

@@ -45,23 +45,61 @@ const supervisorModule = {
         await this.updateBlacklistKpi();
       }
     });
-        try {
+    const isAlertForCurrentSupervisor = async (alertData) => {
+      if (!alertData || !window.BulaPayDB) return false;
+      const curUser = window.BulaPayDB.getCurrentUser();
+      if (!curUser || !curUser.username) return false;
+      if (window.BulaPayDB.isMasterUser && window.BulaPayDB.isMasterUser(curUser)) return true;
+
+      const mySupLower = String(window.BulaPayDB.getSupervisorId() || curUser.username || '').trim().toLowerCase();
+      if (!mySupLower) return false;
+
+      const targetSup = String(alertData.supervisorId || alertData.supervisor_id || alertData.target_username || '').trim().toLowerCase();
+      if (targetSup) {
+        return targetSup === mySupLower;
+      }
+
+      const alertRoute = String(alertData.routeId || alertData.route_id || '').trim().toLowerCase();
+      const alertAgent = String(alertData.agentId || alertData.agent_id || '').trim().toLowerCase();
+      if (!alertRoute && !alertAgent) return false;
+
+      try {
+        const myRoutes = await window.BulaPayDB.getRoutes();
+        const ownsRoute = (myRoutes || []).some(r => String(r.id || '').trim().toLowerCase() === alertRoute);
+        if (alertRoute && ownsRoute) return true;
+        if (alertAgent) {
+          const myUsers = await window.BulaPayDB.getUsers();
+          const ownsAgent = (myUsers || []).some(u =>
+            String(u.username || '').trim().toLowerCase() === alertAgent ||
+            String(u.id || '').trim().toLowerCase() === alertAgent
+          );
+          if (ownsAgent) return true;
+        }
+      } catch (_) {}
+      return false;
+    };
+
+    try {
       const bc = new BroadcastChannel('bulapay_sync');
       bc.onmessage = async (ev) => {
         if (!ev.data) return;
         if (ev.data.type === 'blacklist-updated') {
           await this.updateBlacklistKpi();
         } else if (ev.data.type === 'carton-liquidado-renovado') {
-          this.showSupervisorFieldAlert(ev.data);
+          if (await isAlertForCurrentSupervisor(ev.data)) {
+            this.showSupervisorFieldAlert(ev.data);
+          }
         } else if (ev.data.type === 'cierre-jornada-campo') {
-          this.showSupervisorCierreAlert(ev.data);
+          if (await isAlertForCurrentSupervisor(ev.data)) {
+            this.showSupervisorCierreAlert(ev.data);
+          }
         }
       };
     } catch (eBc) {}
 
-    // Sincronización en tiempo real de liquidaciones y renovaciones de campo
-    window.addEventListener('bulapay:alerta_supervisor', (e) => {
-      if (e && e.detail) {
+    // Sincronización en tiempo real de liquidaciones y renovaciones de campo (aislada por supervisor)
+    window.addEventListener('bulapay:alerta_supervisor', async (e) => {
+      if (e && e.detail && await isAlertForCurrentSupervisor(e.detail)) {
         if (e.detail.isCierre) {
           this.showSupervisorCierreAlert(e.detail);
         } else {
@@ -70,7 +108,7 @@ const supervisorModule = {
       }
     });
 
-    // Supabase Realtime para notificaciones en vivo de campo
+    // Supabase Realtime para notificaciones en vivo de campo (aislado por supervisor)
     try {
       if (window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function') {
         window.BulaPayDB.getSupabaseClient().then(supabase => {
@@ -79,6 +117,7 @@ const supervisorModule = {
               .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bulapay_notificaciones' }, async (payload) => {
                 const row = payload.new;
                 if (row && (row.categoria === 'Liquidacion_Campo' || row.categoria === 'Cierre_Jornada')) {
+                  if (!(await isAlertForCurrentSupervisor(row))) return;
                   if (row.categoria === 'Cierre_Jornada') {
                     supervisorModule.showSupervisorCierreAlert({
                       titulo: row.titulo,
@@ -352,7 +391,11 @@ const supervisorModule = {
 
         if (validationFailed || agentsData.length === 0) return;
 
-        const supervisorUser = window.BulaPayDB.getCurrentUser() || { username: 'admin' };
+        const supervisorUser = window.BulaPayDB.getCurrentUser();
+        if (!supervisorUser || !supervisorUser.username) {
+          alert('❌ Sesión de supervisor no válida. Inicie sesión nuevamente.');
+          return;
+        }
         const routeId = 'route_' + Date.now();
 
         // 1. Crear la Ruta Logística PRIMERO (para que la FK en users sea válida)
@@ -1844,7 +1887,7 @@ const supervisorModule = {
       }, 0);
 
     // 5. Pérdidas (Saldos de incobrables en Lista Negra / Mora grave)
-    const blacklistedForCaja = await window.BulaPayDB.getBlacklistedClients(routeId);
+    const blacklistedForCaja = await window.BulaPayDB.getBlacklistedClients(selectedId === 'ALL' ? null : selectedId);
     const perdidas = (blacklistedForCaja || []).reduce((sum, c) => sum + (Number(c.outstanding) || 0), 0);
 
     if (baseEl) baseEl.textContent = `$${capitalBase.toLocaleString('es-CO')}`;
@@ -4651,7 +4694,8 @@ const supervisorModule = {
   // RENDERIZAR DASHBOARD KPIs Y TABLA
   async renderDashboard() {
     this.checkAndAutoArchiveExpiredJornadas().catch(() => {});
-    let currentUser = window.BulaPayDB.getCurrentUser() || { name: 'Administrador', username: 'admin' };
+    let currentUser = window.BulaPayDB.getCurrentUser();
+    if (!currentUser || !currentUser.username) return;
     
     // Obtener los datos frescos directamente de Supabase para reflejar cambios inmediatos de vigencia / suscripción
     try {
@@ -4835,7 +4879,6 @@ const supervisorModule = {
       const pAgentName = String(p.agentName || '').trim().toLowerCase();
 
       const belongsToActiveRoutes =
-        routeIdsLower.size === 0 ||
         (pRoute && routeIdsLower.has(pRoute)) ||
         (pAgent && (activeAgentUsernames.has(pAgent) || activeAgentNames.has(pAgent))) ||
         (pAgentName && (activeAgentNames.has(pAgentName) || activeAgentUsernames.has(pAgentName)));
@@ -5806,7 +5849,11 @@ const supervisorModule = {
         return;
       }
 
-      const supervisorUser = window.BulaPayDB.getCurrentUser() || { username: 'admin' };
+      const supervisorUser = window.BulaPayDB.getCurrentUser();
+      if (!supervisorUser || !supervisorUser.username) {
+        alert('❌ Sesión de supervisor no válida. Inicie sesión nuevamente.');
+        return;
+      }
       
       // Guardar agente
       const newAgent = {
@@ -6787,9 +6834,11 @@ const supervisorModule = {
     try {
       const shiftWindow = window.BulaPayDB.getRouteOperationalShiftWindowSync();
       const todayStr = shiftWindow.shiftDateStr;
-      const allPayments = await window.BulaPayDB.getPayments();
-      
-      const blacklistedMorosos = await window.BulaPayDB.getBlacklistedClients();
+      const [allPayments, allClients, blacklistedMorosos] = await Promise.all([
+        window.BulaPayDB.getPayments(),
+        window.BulaPayDB.getClients(),
+        window.BulaPayDB.getBlacklistedClients()
+      ]);
       const blacklistedCedulas = new Set(
         (blacklistedMorosos || []).map(c => String(c.cedula || c.cliente_id || '').trim()).filter(Boolean)
       );
@@ -6970,9 +7019,11 @@ const supervisorModule = {
     try {
       const shiftWindow = await window.BulaPayDB.getRouteOperationalShiftWindow(null, null, agentUsername);
       const todayStr = shiftWindow.shiftDateStr;
-      const allPayments = await window.BulaPayDB.getPayments();
-      
-      const blacklistedMorosos = await window.BulaPayDB.getBlacklistedClients();
+      const [allPayments, allClients, blacklistedMorosos] = await Promise.all([
+        window.BulaPayDB.getPayments(),
+        window.BulaPayDB.getClients(),
+        window.BulaPayDB.getBlacklistedClients()
+      ]);
       const blacklistedCedulas = new Set(
         (blacklistedMorosos || []).map(c => String(c.cedula || c.cliente_id || '').trim()).filter(Boolean)
       );
@@ -7186,7 +7237,8 @@ const supervisorModule = {
   },
 
   async renderCajaGlobalData() {
-    const currentUser = window.BulaPayDB.getCurrentUser() || { username: 'admin' };
+    const currentUser = window.BulaPayDB.getCurrentUser();
+    if (!currentUser || !currentUser.username) return;
     await this.populateCajaRouteFilter();
     const data = await window.BulaPayDB.getSupervisorCajaGlobalData(currentUser.username, this.selectedCajaRouteId);
 
