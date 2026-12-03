@@ -4935,17 +4935,18 @@ const db = {
               });
             }
           });
-          // Ordenar por fecha de creación para que el último log sea el más reciente
-          todayAuditLogs.sort((a, b) => {
-            const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
-            const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
-            return ta - tb;
-          });
         }
       }
     } catch (eDbMov) {
       console.warn("Aviso consultando caja_movimientos en getCierreCajaDataForRoute:", eDbMov);
     }
+
+    // Ordenar siempre por fecha de creación para que el último log sea determinísticamente el más reciente
+    todayAuditLogs.sort((a, b) => {
+      const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+      const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      return ta - tb;
+    });
 
     // Definición estricta de fondos frescos de cobranza del día (cuotas, pagos masivos, liquidaciones, entradas renovación):
     // EXCLUYE totalmente los descuentos de papelería/software (que son ingresos netos de caja a entregar, JAMÁS dinero para prestar)
@@ -5052,15 +5053,14 @@ const db = {
     // =========================================================================
     // 3. AISLAMIENTO DEL RECAUDO DIARIO Y EFECTIVO NETO A ENTREGAR
     // Solo los préstamos financiados con recaudo del día restan del recaudo físico.
-    // El Capital Asignado del supervisor corre por cuerda contable separada (auditada por campana).
+    // El Capital Asignado del supervisor corre por cuerda contable separada (se descuenta completo por renovación).
+    // Los conceptos descontados al cliente en renovaciones (entradasRenovacion + descuentosRetenidos)
+    // se suman limpiamente al recaudo y al efectivo a entregar al supervisor sin volver al capital asignado.
     // Fórmula: (Recaudo Neto Cobranza - Préstamos con Recaudo) + Descuentos Retenidos
     // =========================================================================
-    const prestadoConRecaudo = Math.max(0, prestamosNuevosRecaudoFinal + desembolsosNetosRenovacionFinal);
-    const recaudoCobranzaFisica = (cuotasNormales + pagosMasivos + liquidacionesMora);
-    const renovFisicaConRecaudo = Math.max(0, desembolsosNetosFisicosRenovacion - salidaCapitalRenovacionFinal);
-    const prestadoFisicoConRecaudo = Math.max(0, prestamosNuevosRecaudoFinal + renovFisicaConRecaudo);
-    const recaudoNetoOperativo = Math.max(0, recaudoCobranzaFisica - prestadoFisicoConRecaudo);
-    const totalEntregar = Math.round(recaudoNetoOperativo + descuentosRetenidos);
+    const prestadoConRecaudo = Math.max(0, Math.round(Number(prestamosNuevosRecaudoFinal || 0) + Number(desembolsosNetosRenovacionFinal || 0)));
+    const recaudoNetoOperativo = Math.max(0, Math.round(Number(recaudoCobranza || 0) - prestadoConRecaudo));
+    const totalEntregar = Math.round(recaudoNetoOperativo + Math.round(Number(descuentosRetenidos || 0)));
     recaudoDisponible = recaudoNetoOperativo;
     const dineroEnCalleNuevos = totalDesembolsado;
 return {
@@ -5140,16 +5140,21 @@ return {
     try {
       const currentUser = this.getCurrentUser();
       const supId = this.getSupervisorId() || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
+      const cleanMontoPrestamo = Math.max(0, Math.round(Number(montoPrestamo) || 0));
+      const cleanRecaudoDisponible = Math.max(0, Math.round(Number(recaudoDisponible) || 0));
+      const cleanCapitalUtilizado = Math.max(0, Math.round(Number(capitalAsignadoUtilizado) || 0));
+      const cleanCapitalRemanente = Math.max(0, Math.round(Number(capitalRemanenteNuevo) || 0));
+
       const record = {
         id: 'cap_uso_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
         supervisorId: supId || null,
         routeId: String(routeId || ''),
         agentUsername: String(agentUsername || ''),
         shiftDateStr: String(shiftDateStr || ''),
-        montoPrestamo: Math.round(Number(montoPrestamo) || 0),
-        recaudoDisponible: Math.round(Number(recaudoDisponible) || 0),
-        capitalAsignadoUtilizado: Math.round(Number(capitalAsignadoUtilizado) || 0),
-        capitalRemanenteNuevo: Math.round(Number(capitalRemanenteNuevo) || 0),
+        montoPrestamo: cleanMontoPrestamo,
+        recaudoDisponible: cleanRecaudoDisponible,
+        capitalAsignadoUtilizado: cleanCapitalUtilizado,
+        capitalRemanenteNuevo: cleanCapitalRemanente,
         timestamp: new Date().toISOString(),
         aceptadoPorAgente: true,
         isRenewal: !!isRenewal,
@@ -5165,7 +5170,7 @@ return {
         try {
           const supabase = await initSupabase();
           if (supabase) {
-            let qUp = supabase.from('routes').update({ capital: Math.round(Number(capitalRemanenteNuevo)) }).eq('id', routeId);
+            let qUp = supabase.from('routes').update({ capital: cleanCapitalRemanente }).eq('id', routeId);
             if (supId) qUp = qUp.eq('supervisor_id', supId);
             await qUp;
           }
@@ -5174,13 +5179,20 @@ return {
         }
         if (this.routesCache) {
           const cachedRoute = this.routesCache.find(r => String(r.id) === String(routeId));
-          if (cachedRoute) cachedRoute.capital = Math.round(Number(capitalRemanenteNuevo));
+          if (cachedRoute) cachedRoute.capital = cleanCapitalRemanente;
         }
+        try {
+          const cachedActive = JSON.parse(localStorage.getItem('bulapay_active_route') || 'null');
+          if (cachedActive && String(cachedActive.id) === String(routeId)) {
+            cachedActive.capital = cleanCapitalRemanente;
+            localStorage.setItem('bulapay_active_route', JSON.stringify(cachedActive));
+          }
+        } catch (_) {}
         this.invalidateCache('routes_');
         try {
-          window.dispatchEvent(new CustomEvent('bulapay-capital-updated', { detail: { routeId, newCapital: Math.round(Number(capitalRemanenteNuevo)) } }));
+          window.dispatchEvent(new CustomEvent('bulapay-capital-updated', { detail: { routeId, newCapital: cleanCapitalRemanente } }));
           const bc = new BroadcastChannel('bulapay_sync');
-          bc.postMessage({ type: 'capital-updated', routeId, newCapital: Math.round(Number(capitalRemanenteNuevo)) });
+          bc.postMessage({ type: 'capital-updated', routeId, newCapital: cleanCapitalRemanente });
           bc.close();
         } catch (_) {}
       }
@@ -5196,15 +5208,21 @@ return {
             agent_id: record.agentUsername,
             route_id: record.routeId,
             supervisor_id: supId || null,
-            concept: `Uso de Capital Asignado Autorizado por Agente ($${record.capitalAsignadoUtilizado})`,
+            concept: record.isRenewal
+              ? `Uso de Capital Asignado por Renovación ($${record.capitalAsignadoUtilizado})`
+              : `Uso de Capital Asignado Autorizado por Agente ($${record.capitalAsignadoUtilizado})`,
             date: record.shiftDateStr,
             created_at: record.timestamp,
-            capital_remanente_nuevo: Math.round(Number(record.capitalRemanenteNuevo || 0)),
+            capital_remanente_nuevo: cleanCapitalRemanente,
             is_renewal: record.isRenewal ? true : false
           };
           let { error: movErr } = await supabase.from('caja_movimientos').insert([movPayload]);
-          if (movErr && String(movErr.message || '').toLowerCase().includes('supervisor_id')) {
-            const { supervisor_id, ...fallbackMov } = movPayload;
+          if (movErr) {
+            const msg = String(movErr.message || '').toLowerCase();
+            const fallbackMov = { ...movPayload };
+            if (msg.includes('supervisor_id')) delete fallbackMov.supervisor_id;
+            if (msg.includes('is_renewal')) delete fallbackMov.is_renewal;
+            if (msg.includes('capital_remanente_nuevo')) delete fallbackMov.capital_remanente_nuevo;
             await supabase.from('caja_movimientos').insert([fallbackMov]);
           }
         }

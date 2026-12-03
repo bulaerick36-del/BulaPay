@@ -4705,8 +4705,9 @@ const agentModule = {
             // Validación inteligente de límite: Si el agente posee fondos físicos en caja (Recaudo o Remanente de Capital), no bloquear por tope nominal
             const fondosInfoPre = await window.BulaPayDB.getDobleFuenteFondos(route.id, currentUser);
             const fondosTotalesDisponibles = Number(fondosInfoPre.recaudoDisponibleHoy || 0) + Number(fondosInfoPre.capitalAsignadoRemanente || 0);
+            const renewalRolloverPre = this.isRenewalMode ? Math.max(0, Math.round(Number(this.currentRenewalOutstanding) || 0)) : 0;
 
-            if (activeLoansTotal + montoPrestamo > maxCapitalRuta && fondosTotalesDisponibles < montoPrestamo) {
+            if (activeLoansTotal + montoPrestamo > maxCapitalRuta && (fondosTotalesDisponibles + renewalRolloverPre) < montoPrestamo) {
               const disponibleRuta = Math.max(0, maxCapitalRuta - activeLoansTotal);
               if (typeof Swal !== 'undefined') {
                 Swal.fire({
@@ -4799,49 +4800,70 @@ const agentModule = {
       const myRoute = (routes || []).find(r => (activeRouteId && String(r.id) === String(activeRouteId)) || (r.agentUsername && r.agentUsername.split(', ').map(u => u.trim()).includes(currentUser.username)));
       const effectiveRouteId = myRoute ? myRoute.id : activeRouteId;
 
-      // Monto físico neto real del crédito a desembolsar en efectivo de caja
+      // Valores numéricos limpios y deterministas para el flujo de crédito / renovación
+      const montoRenovacion = Math.max(0, Math.round(Number(montoPrestamo) || 0));
+      const saldoAnteriorRenov = isRenov ? Math.max(0, Math.round(Number(otrVal) || 0)) : 0;
+      const retencionesRenov = Math.max(0, Math.round(Number(finalDiscount) || 0));
+
+      // Efectivo físico neto real entregado al cliente (ej. $100.000 - $40.000 - $8.000 = $52.000)
       const montoFisicoDesembolsar = isRenov
-        ? Math.max(0, montoPrestamo - otrVal - finalDiscount)
-        : Math.max(0, montoPrestamo - finalDiscount);
-      // En crédito nuevo se descuenta el monto completo del crédito en caja (sin restar software/seguro)
-      const montoValidar = isRenov ? montoFisicoDesembolsar : Math.max(0, montoPrestamo);
+        ? Math.max(0, montoRenovacion - saldoAnteriorRenov - retencionesRenov)
+        : Math.max(0, montoRenovacion - retencionesRenov);
+
+      // REGLA DEFINITIVA DE RENOVACIÓN Y CRÉDITO NUEVO:
+      // Del capital asignado/disponible se descuenta SIEMPRE el monto completo del crédito/renovación ($100.000),
+      // nunca solo el efectivo físico entregado ($52.000). Los conceptos descontados al cliente
+      // (saldoAnterior + seguro/papelería/software = $48.000) van al recaudo/retenciones/efectivo a entregar
+      // al supervisor y jamás se devuelven al capital asignado disponible.
+      const montoValidar = montoRenovacion;
+      // Si el capital asignado está en $0 y se cubre con recaudo del día, en renovación se requiere
+      // (montoRenovacion - saldoAnterior) de recaudo libre para mantener intactas las retenciones al supervisor.
+      const montoRequeridoRecaudo = isRenov
+        ? Math.max(0, montoRenovacion - saldoAnteriorRenov)
+        : montoRenovacion;
 
       // Consulta directa, numérica y en tiempo real del saldo de caja (conecta 'Mi Negocio' e inyecciones)
       const fondosDetallados = await this.getSaldoCajaRealAgente(effectiveRouteId, currentUser);
-      const saldoCajaReal = fondosDetallados.saldoCajaReal;
-      const recaudoDisponibleHoy = fondosDetallados.recaudoDisponibleHoy;
-      let capitalAsignadoRemanente = fondosDetallados.capitalAsignadoRemanente;
+      const saldoCajaReal = Math.max(0, Math.round(Number(fondosDetallados.saldoCajaReal) || 0));
+      const recaudoDisponibleHoy = Math.max(0, Math.round(Number(fondosDetallados.recaudoDisponibleHoy) || 0));
+      const capitalAsignadoRemanente = Math.max(0, Math.round(Number(fondosDetallados.capitalAsignadoRemanente) || 0));
 
-      let fondosInfo = {};
-      try {
-        if (window.BulaPayDB && typeof window.BulaPayDB.getDobleFuenteFondos === 'function') {
-          fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveRouteId, currentUser) || {};
-        }
-      } catch (_) {}
+      let fondosInfo = (fondosDetallados && fondosDetallados.fondosInfo && Object.keys(fondosDetallados.fondosInfo).length > 0)
+        ? fondosDetallados.fondosInfo
+        : {};
+      if (!fondosInfo.shiftDateStr) {
+        try {
+          if (window.BulaPayDB && typeof window.BulaPayDB.getDobleFuenteFondos === 'function') {
+            fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveRouteId, currentUser) || {};
+          }
+        } catch (_) {}
+      }
 
       let usoCapitalAutorizado = false;
+      let capitalDescontadoEnTransaccion = false;
       let capitalAsignadoAUsar = 0;
-      const saldoBaseCalc = (capitalAsignadoRemanente > 0) ? capitalAsignadoRemanente : saldoCajaReal;
-      let nuevoRemanente = Math.max(0, saldoBaseCalc - montoValidar);
+      const capitalActual = capitalAsignadoRemanente > 0 ? capitalAsignadoRemanente : saldoCajaReal;
+      let nuevoRemanente = Math.max(0, capitalActual - montoValidar);
 
-      // Si no se requiere desembolso físico de efectivo
+      // Si el monto de la operación es $0
       if (montoValidar <= 0) {
-        console.log(`[BulaPay] Préstamo / Renovación sin requerimiento de desembolso físico en caja: $0`);
+        console.log(`[BulaPay] Préstamo / Renovación sin requerimiento de desembolso en caja: $0`);
       }
       // PRIORIDAD 1: Fondo Base del Supervisor (Capital Asignado disponible en caja/bolsillo)
-      // Si el agente tiene capital asignado, este se descuenta en primer lugar para prestar o renovar.
-      else if (saldoCajaReal > 0) {
+      // En cada renovación/crédito se descuenta el monto completo (montoRenovacion) del capital asignado.
+      else if (capitalActual > 0) {
         usoCapitalAutorizado = true;
-        capitalAsignadoAUsar = Math.min(saldoCajaReal, montoValidar);
-        nuevoRemanente = Math.max(0, saldoBaseCalc - capitalAsignadoAUsar);
+        capitalAsignadoAUsar = Math.min(capitalActual, montoValidar);
+        nuevoRemanente = Math.max(0, capitalActual - capitalAsignadoAUsar);
 
-        const montoTotalFmt = montoPrestamo.toLocaleString('es-CO');
-        const desembolsoFmt = montoValidar.toLocaleString('es-CO');
+        const montoTotalFmt = montoRenovacion.toLocaleString('es-CO');
+        const desembolsoFisicoFmt = montoFisicoDesembolsar.toLocaleString('es-CO');
+        const recaudoRetencionesFmt = (saldoAnteriorRenov + retencionesRenov).toLocaleString('es-CO');
         const saldoRestanteFmt = nuevoRemanente.toLocaleString('es-CO');
 
         const modalText = isRenov
-          ? `Estás otorgando una renovación por $ ${montoTotalFmt} (desembolso físico en caja de $ ${desembolsoFmt}) utilizando fondos disponibles en caja ($ ${saldoCajaReal.toLocaleString('es-CO')} disponible). Te quedará un saldo en caja de $ ${saldoRestanteFmt}.`
-          : `Estás otorgando un nuevo crédito por $ ${montoTotalFmt} utilizando fondos disponibles en caja ($ ${saldoCajaReal.toLocaleString('es-CO')} disponible). Te quedará un saldo en caja de $ ${saldoRestanteFmt}.`;
+          ? `Estás otorgando una renovación por $ ${montoTotalFmt} (efectivo físico al cliente: $ ${desembolsoFisicoFmt} | recaudo y retenciones al supervisor: $ ${recaudoRetencionesFmt}). Se descontarán $ ${capitalAsignadoAUsar.toLocaleString('es-CO')} de tu capital asignado ($ ${capitalActual.toLocaleString('es-CO')} disponible). Te quedará un capital asignado de $ ${saldoRestanteFmt}.`
+          : `Estás otorgando un nuevo crédito por $ ${montoTotalFmt} utilizando fondos disponibles en caja ($ ${capitalActual.toLocaleString('es-CO')} disponible). Te quedará un saldo en caja de $ ${saldoRestanteFmt}.`;
 
         let isAccepted = false;
         if (typeof Swal !== 'undefined') {
@@ -4872,15 +4894,15 @@ const agentModule = {
           return;
         }
 
-        console.log(`[BulaPay] Desembolso autorizado desde caja: $${capitalAsignadoAUsar.toLocaleString('es-CO')}, remanente: $${nuevoRemanente.toLocaleString('es-CO')}`);
+        console.log(`[BulaPay] Desembolso autorizado desde capital asignado: $${capitalAsignadoAUsar.toLocaleString('es-CO')}, remanente: $${nuevoRemanente.toLocaleString('es-CO')}`);
       }
-      // PRIORIDAD 2: Recaudo del Día (si el capital asignado en caja está en $0 o para cubrir excedente)
-      else if (recaudoDisponibleHoy >= montoValidar) {
-        console.log(`[BulaPay] Préstamo cubierto 100% con Recaudo del Día: $${montoValidar.toLocaleString('es-CO')}`);
+      // PRIORIDAD 2: Recaudo del Día (si el capital asignado en caja está en $0)
+      else if (recaudoDisponibleHoy >= montoRequeridoRecaudo) {
+        console.log(`[BulaPay] Préstamo cubierto 100% con Recaudo del Día: $${montoRequeridoRecaudo.toLocaleString('es-CO')}`);
       }
-      // Caso 3 (Fondos Insuficientes Reales: saldo en caja es 0 y recaudo es 0):
+      // Caso 3 (Fondos Insuficientes Reales: saldo en caja es 0 y recaudo es insuficiente):
       else {
-        const msgBloqueo = `Tu saldo disponible en caja es de $0 y no cuentas con recaudo suficiente para desembolsar $${montoValidar.toLocaleString('es-CO')}. Por favor ingresa a 'Mi Negocio' para inyectar capital o comunícate con el supervisor.`;
+        const msgBloqueo = `Tu saldo disponible en caja es de $0 y no cuentas con recaudo suficiente para desembolsar $${montoRequeridoRecaudo.toLocaleString('es-CO')}. Por favor ingresa a 'Mi Negocio' para inyectar capital o comunícate con el supervisor.`;
 
         if (typeof Swal !== 'undefined') {
           await Swal.fire({
@@ -4951,8 +4973,9 @@ const agentModule = {
       console.log('Guardado exitoso:', savedResult);
       this.currentClient = { ...payload, ...(savedResult || {}) };
 
-      // Registrar el uso de Capital Asignado Remanente si fue autorizado por el agente
-      if (usoCapitalAutorizado && capitalAsignadoAUsar > 0) {
+      // Registrar el uso de Capital Asignado Remanente UNA SOLA VEZ por transacción
+      if (!capitalDescontadoEnTransaccion && usoCapitalAutorizado && capitalAsignadoAUsar > 0) {
+        capitalDescontadoEnTransaccion = true;
         try {
           await window.BulaPayDB.registrarUsoCapitalAsignado({
             routeId: effectiveRouteId,
@@ -4977,9 +5000,11 @@ const agentModule = {
         Swal.close();
       }
 
-      // Resetear estado de renovación tras guardado exitoso
+      // Resetear estado de renovación tras guardado exitoso (limpieza completa para ciclos posteriores)
       this.setRenewalMode(false);
       this.currentRenewalOutstanding = 0;
+      this.currentRenewalCartonId = null;
+      this.currentRenewalNumeroCarton = null;
 
       // Actualización de la Interfaz (Refetch) para el contador y métricas financieras
       if (typeof this.updateRouteTracking === 'function') {
