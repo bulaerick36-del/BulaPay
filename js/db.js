@@ -140,7 +140,7 @@ const db = {
     return clean.map(v => `${field}.eq."${v.replace(/"/g, '')}"`).join(',');
   },
 
-  async getSupervisorScope(forceRefresh = false) {
+  getSupervisorScope() {
     const currentUser = this.getCurrentUser();
     if (!currentUser) {
       return {
@@ -151,6 +151,11 @@ const db = {
         isSupervisor: false,
         supId: null,
         supIdLower: '',
+        supLower: '',
+        username: '',
+        userLower: '',
+        userId: null,
+        routeId: null,
         supVariants: [],
         allowedRouteIds: new Set(),
         allowedRouteIdsRaw: [],
@@ -161,8 +166,96 @@ const db = {
       };
     }
 
+    const uname = String(currentUser.username || currentUser.id || '').trim();
+    const userLower = uname.toLowerCase();
+    const cacheKey = `scope_${userLower || 'anon'}`;
+    const cached = this._memCache[cacheKey];
+    if (cached && cached.data && (Date.now() - cached.ts < 4000)) {
+      return cached.data;
+    }
+
+    const isMaster = this.isMasterUser(currentUser);
+    const isAgent = this.isAgentRole(currentUser);
+    const isIndependent = this.isIndependentRole(currentUser);
+    const isSupervisor = this.isSupervisorRole(currentUser);
+
+    let supId = null;
+    if (isMaster) {
+      supId = 'admin';
+    } else if (isSupervisor || isIndependent) {
+      supId = uname || null;
+    } else {
+      supId = String(currentUser.supervisor_id || currentUser.supervisor || '').trim() || null;
+    }
+
+    const supIdLower = String(supId || '').trim().toLowerCase();
+    const supVariants = supId
+      ? Array.from(new Set([supId, supIdLower].filter(Boolean)))
+      : [];
+
+    const allowedSupervisorIds = new Set();
+    if (supIdLower) allowedSupervisorIds.add(supIdLower);
+
+    const allowedRouteIds = new Set();
+    const allowedRouteIdsRaw = [];
+    const allowedAgentUsernames = new Set();
+    const allowedAgentUsernamesRaw = [];
+    const allowedAgentNames = new Set();
+
+    const ownRoute = currentUser.routeId || currentUser.route_id || null;
+    if (ownRoute) {
+      const rRaw = String(ownRoute).trim();
+      allowedRouteIds.add(rRaw.toLowerCase());
+      allowedRouteIdsRaw.push(rRaw);
+    }
+
+    if (isIndependent || isAgent) {
+      if (userLower) {
+        allowedAgentUsernames.add(userLower);
+        allowedAgentUsernamesRaw.push(uname);
+      }
+      if (currentUser.id) {
+        const idStr = String(currentUser.id).trim();
+        if (idStr && !allowedAgentUsernames.has(idStr.toLowerCase())) {
+          allowedAgentUsernames.add(idStr.toLowerCase());
+          allowedAgentUsernamesRaw.push(idStr);
+        }
+      }
+      if (currentUser.name) allowedAgentNames.add(String(currentUser.name).trim().toLowerCase());
+    }
+
+    return {
+      currentUser,
+      isMaster,
+      isAgent,
+      isIndependent,
+      isSupervisor,
+      supId,
+      supIdLower,
+      supLower: supIdLower,
+      username: uname,
+      userLower,
+      userId: currentUser.id || null,
+      routeId: ownRoute,
+      supVariants,
+      allowedRouteIds,
+      allowedRouteIdsRaw,
+      allowedAgentUsernames,
+      allowedAgentUsernamesRaw,
+      allowedAgentNames,
+      allowedSupervisorIds
+    };
+  },
+
+  async getSupervisorScopeAsync(forceRefresh = false) {
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) {
+      return this.getSupervisorScope();
+    }
+
     const uname = String(currentUser.username || currentUser.id || 'anon').trim();
-    const cacheKey = `scope_${uname.toLowerCase()}`;
+    const userLower = uname.toLowerCase();
+    const cacheKey = `scope_${userLower}`;
     if (forceRefresh) this.invalidateCache(cacheKey);
 
     return this._getCachedOrFetch(cacheKey, 2500, async () => {
@@ -193,6 +286,7 @@ const db = {
       const allowedAgentUsernames = new Set();
       const allowedAgentUsernamesRaw = [];
       const allowedAgentNames = new Set();
+      const ownRoute = currentUser.routeId || currentUser.route_id || null;
 
       if (isIndependent) {
         const uLow = String(currentUser.username || '').trim().toLowerCase();
@@ -268,7 +362,6 @@ const db = {
         } catch (_) {}
 
         if (isAgent) {
-          const ownRoute = currentUser.routeId || currentUser.route_id;
           if (ownRoute) {
             const sRaw = String(ownRoute).trim();
             if (!allowedRouteIds.has(sRaw.toLowerCase())) {
@@ -294,6 +387,11 @@ const db = {
         isSupervisor,
         supId,
         supIdLower,
+        supLower: supIdLower,
+        username: uname,
+        userLower,
+        userId: currentUser.id || null,
+        routeId: ownRoute,
         supVariants,
         allowedRouteIds,
         allowedRouteIdsRaw,
@@ -313,6 +411,11 @@ const db = {
     const rRoute = String(rec.route_id || rec.routeId || rec.ruta_id || '').trim().toLowerCase();
     const rAgent = String(rec.agent_id || rec.agentId || rec.agentUsername || rec.agent_username || rec.agente || '').trim().toLowerCase();
 
+    // Regla estricta anti-fuga: si el registro tiene supervisor_id explícito de OTRO supervisor, rechazar siempre
+    if (rSup && scope.allowedSupervisorIds && scope.allowedSupervisorIds.size > 0 && !scope.allowedSupervisorIds.has(rSup)) {
+      return false;
+    }
+
     if (scope.isIndependent) {
       const uLow = String(scope.currentUser.username || '').trim().toLowerCase();
       const idLow = String(scope.currentUser.id || '').trim().toLowerCase();
@@ -330,9 +433,9 @@ const db = {
     }
 
     // Supervisor / Comercio
-    if (rSup && scope.allowedSupervisorIds.has(rSup)) return true;
-    if (rRoute && scope.allowedRouteIds.has(rRoute)) return true;
-    if (rAgent && (scope.allowedAgentUsernames.has(rAgent) || (scope.supIdLower && rAgent === scope.supIdLower))) return true;
+    if (rSup && scope.allowedSupervisorIds && scope.allowedSupervisorIds.has(rSup)) return true;
+    if (rRoute && scope.allowedRouteIds && scope.allowedRouteIds.has(rRoute)) return true;
+    if (rAgent && ((scope.allowedAgentUsernames && scope.allowedAgentUsernames.has(rAgent)) || (scope.supIdLower && rAgent === scope.supIdLower))) return true;
     return false;
   },
 
@@ -612,7 +715,7 @@ const db = {
 
       return await this._getCachedOrFetch(cacheKey, 4000, async () => {
         const supabase = await initSupabase();
-        const scope = await this.getSupervisorScope(forceRefresh);
+        const scope = await this.getSupervisorScopeAsync(forceRefresh);
 
         let query = supabase.from('cartones').select('*').order('created_at', { ascending: false });
 
@@ -922,12 +1025,14 @@ const db = {
     const supabase = await initSupabase();
     console.log('💾 [BulaPay DB saveUser] Recibido usuario para inserción con rol:', user.role);
 
+    let supId = null;
     if (this.isSupervisorRole(user) || this.isIndependentRole(user)) {
       // Un nuevo Supervisor / Comercio / Independiente SIEMPRE es dueño único de su propio tenant
       user.supervisor_id = String(user.username || '').trim().toLowerCase();
       user.supervisor = user.supervisor_id;
+      supId = user.supervisor_id;
     } else {
-      const supId = this.getSupervisorId();
+      supId = this.getSupervisorId();
       if (supId && !user.supervisor_id) {
         user.supervisor_id = supId;
       }
@@ -3152,12 +3257,20 @@ const db = {
       'bulapay_routes', 'bulapay_clients', 'bulapay_cartones', 'bulapay_payments',
       'bulapay_cierres_jornada', 'bulapay_capital_autorizado_uso', 'bulapay_liquidaciones_atendidas',
       'bulapay_active_route', 'bulapay_capital_injections', 'bulapay_caja_movimientos',
-      'bulapay_users', 'credi_read_notif_ids'
+      'bulapay_users', 'credi_read_notif_ids', 'bulapay_blacklist_last_update',
+      'bulapay_cuentas', 'bulapay_whatsapp_recaudo'
     ];
     purgeKeys.forEach(k => {
       try { localStorage.removeItem(k); } catch(e) {}
       try { sessionStorage.removeItem(k); } catch(e) {}
     });
+    try {
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith('bulapay_liquidaciones_atendidas_')) {
+          localStorage.removeItem(k);
+        }
+      });
+    } catch(e) {}
 
     // 2. Limpieza total de memorias volátiles de BulaPayDB
     this.invalidateCache();
@@ -3605,7 +3718,7 @@ const db = {
     return await this._getCachedOrFetch(cacheKey, 4000, async () => {
       try {
         const supabase = await initSupabase();
-        const scope = this.getSupervisorScope();
+        const scope = await this.getSupervisorScopeAsync(!!(options && options.forceRefresh));
         if (!scope.isMaster && !scope.supId && !scope.username) return [];
 
         const [supIdResolved, resolvedRouteId, allCartones] = await Promise.all([
@@ -4423,7 +4536,7 @@ const db = {
   },
 
   async getCierreCajaDataForRoute(routeId = null, agentUserObj = null, targetDate = null) {
-    const scope = this.getSupervisorScope();
+    const scope = await this.getSupervisorScopeAsync();
     // Ejecutar consultas principales en paralelo desde caché en memoria para respuesta instantánea
     const [allRoutes, allClients, allPayments, allCartones] = await Promise.all([
       this.getRoutes(),
@@ -5293,7 +5406,7 @@ return {
   },
 
   async getHistorialCierres(routeId = null, agentId = null, dateFilter = null) {
-    const scope = this.getSupervisorScope();
+    const scope = await this.getSupervisorScopeAsync();
     if (!scope.isMaster && !scope.supId && !scope.username) return [];
     let records = [];
     let dbSuccess = false;
@@ -6602,7 +6715,7 @@ return {
       console.error("Error al obtener todos los compradores de comercio:", error);
       return [];
     }
-    return (data || []).filter(b => scope.isMaster || !b.supervisor_id || this.recordBelongsToScope(b, scope));
+    return (data || []).filter(b => scope.isMaster || this.recordBelongsToScope(b, scope));
   },
 
   async getCommerceBuyerByCedula(cedula) {
@@ -6973,7 +7086,7 @@ return {
   async getPayments(forceRefresh = false) {
     const currentUser = this.getCurrentUser();
     if (!currentUser) return [];
-    const scope = this.getSupervisorScope();
+    const scope = await this.getSupervisorScopeAsync(forceRefresh);
     const supId = (await this.getSupervisorIdForUser(currentUser)) || scope.supId;
     if (!scope.isMaster && !supId && !scope.username) return [];
     const cacheKey = `payments_${supId || currentUser.username || currentUser.id || 'anon'}`;
@@ -7925,18 +8038,31 @@ return {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
       if (!currentUser) return [];
-      const scope = this.getSupervisorScope();
+      const scope = await this.getSupervisorScopeAsync();
       if (!scope.isMaster && !scope.supId && !scope.username) return [];
 
       const userId = currentUser.username || currentUser.id;
       const supId = scope.supId || await this.getSupervisorIdForUser(currentUser) || userId;
       const cleanRouteId = (routeId && routeId !== 'ALL') ? String(routeId).trim() : null;
 
+      if (cleanRouteId && !scope.isMaster && scope.allowedRouteIds && !scope.allowedRouteIds.has(cleanRouteId.toLowerCase())) {
+        return [];
+      }
+
       let query = supabase.from('capital_injections').select('*');
       if (cleanRouteId) {
-        query = query.or(`routeId.eq.${cleanRouteId},route_id.eq.${cleanRouteId}`);
+        query = query.or(`routeId.eq."${cleanRouteId}",route_id.eq."${cleanRouteId}"`);
       } else if (!scope.isMaster) {
-        query = query.or(`supervisor_id.eq.${supId},agent_id.eq.${userId},agent_id.eq.${supId}`);
+        const clauses = [`supervisor_id.eq."${supId}"`, `agent_id.eq."${userId}"`, `agent_id.eq."${supId}"`];
+        if (scope.allowedRouteIdsRaw && scope.allowedRouteIdsRaw.length > 0) {
+          const rList = scope.allowedRouteIdsRaw.map(r => `"${r}"`).join(',');
+          clauses.push(`routeId.in.(${rList})`, `route_id.in.(${rList})`);
+        }
+        if (scope.allowedAgentUsernamesRaw && scope.allowedAgentUsernamesRaw.length > 0) {
+          const aList = scope.allowedAgentUsernamesRaw.map(a => `"${a}"`).join(',');
+          clauses.push(`agent_id.in.(${aList})`);
+        }
+        query = query.or(clauses.join(','));
       }
       const { data, error } = await query;
       if (error && error.code === '42P01') return [];
@@ -7947,10 +8073,7 @@ return {
         if (cleanRouteId) {
           return String(i.routeId || i.route_id || '') === cleanRouteId;
         }
-        return scope.isMaster ||
-               i.agent_id === userId || 
-               i.supervisor_id === userId || 
-               i.supervisor_id === supId;
+        return true;
       });
     } catch (err) {
       console.error('Error fetching capital injections:', err);
@@ -8874,7 +8997,7 @@ return {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
       if (!currentUser) return [];
-      const scope = this.getSupervisorScope();
+      const scope = await this.getSupervisorScopeAsync();
       const isMasterUser = scope.isMaster;
       const isSupervisor = !isMasterUser && scope.isSupervisor;
       const isIndependent = scope.isIndependent;
@@ -9647,7 +9770,7 @@ return {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
       if (!currentUser) return [];
-      const scope = this.getSupervisorScope();
+      const scope = await this.getSupervisorScopeAsync();
       if (!scope.isMaster && !scope.supId && !scope.username) return [];
 
       const userId = currentUser.username || currentUser.id;
@@ -9656,9 +9779,20 @@ return {
       let query = supabase.from('caja_movimientos').select('*');
       if (!scope.isMaster) {
         if (scope.isAgent) {
-          query = query.or(`agent_id.eq."${userId}",supervisor_id.eq."${supId}"`);
+          const clauses = [`agent_id.eq."${userId}"`, `supervisor_id.eq."${supId}"`];
+          if (scope.routeId) clauses.push(`route_id.eq."${scope.routeId}"`, `routeId.eq."${scope.routeId}"`);
+          query = query.or(clauses.join(','));
         } else {
-          query = query.or(`supervisor_id.eq."${supId}",agent_id.eq."${supId}",agent_id.eq."${userId}"`);
+          const clauses = [`supervisor_id.eq."${supId}"`, `agent_id.eq."${supId}"`, `agent_id.eq."${userId}"`];
+          if (scope.allowedRouteIdsRaw && scope.allowedRouteIdsRaw.length > 0) {
+            const rList = scope.allowedRouteIdsRaw.map(r => `"${r}"`).join(',');
+            clauses.push(`route_id.in.(${rList})`, `routeId.in.(${rList})`);
+          }
+          if (scope.allowedAgentUsernamesRaw && scope.allowedAgentUsernamesRaw.length > 0) {
+            const aList = scope.allowedAgentUsernamesRaw.map(a => `"${a}"`).join(',');
+            clauses.push(`agent_id.in.(${aList})`);
+          }
+          query = query.or(clauses.join(','));
         }
       }
       

@@ -3147,10 +3147,12 @@ const agentModule = {
           if (errNum) throw errNum;
         }
         if (cedulaStr) {
-          const { data: cDataCed, error: errCed } = await supabase
+          let qCed = supabase
             .from('cartones')
             .update(cartonUpdatePayload)
             .eq('cliente_id', cedulaStr);
+          if (targetSupervisorId) qCed = qCed.eq('supervisor_id', targetSupervisorId);
+          const { data: cDataCed, error: errCed } = await qCed;
           if (errCed) throw errCed;
         }
       } catch (errorCarton) {
@@ -3188,10 +3190,12 @@ const agentModule = {
         if (agentUsername) clientUpdatePayload.agent_id = agentUsername;
 
         try {
-          const { data: clientRes, error: errClient } = await supabase
+          let qUpCl = supabase
             .from('clients')
             .update(clientUpdatePayload)
             .eq('cedula', cedulaStr);
+          if (targetSupervisorId) qUpCl = qUpCl.eq('supervisor_id', targetSupervisorId);
+          const { data: clientRes, error: errClient } = await qUpCl;
           if (errClient) throw errClient;
         } catch (errorClient) {
           console.warn("Aviso al actualizar cliente en Supabase para liquidación por mora:", errorClient.message || errorClient);
@@ -3237,7 +3241,7 @@ const agentModule = {
 
         // Preservar estrictamente el saldo real perdido en cartones, clients y lista_negra
         if (saldoPendienteReal > 0) {
-          await supabase.from('cartones').update({
+          let qUpCartonPost = supabase.from('cartones').update({
             outstanding: saldoPendienteReal,
             saldo_pendiente: saldoPendienteReal,
             estado: 'liquidado_perdida',
@@ -3246,10 +3250,16 @@ const agentModule = {
             updated_at: new Date().toISOString(),
             fecha_cierre: new Date().toISOString()
           }).eq('cliente_id', cedulaStr);
-          await supabase.from('clients').update({
+          if (targetSupervisorId) qUpCartonPost = qUpCartonPost.eq('supervisor_id', targetSupervisorId);
+          await qUpCartonPost;
+
+          let qUpClientPost = supabase.from('clients').update({
             outstanding: saldoPendienteReal,
             risk: 'Rojo'
           }).eq('cedula', cedulaStr);
+          if (targetSupervisorId) qUpClientPost = qUpClientPost.eq('supervisor_id', targetSupervisorId);
+          await qUpClientPost;
+
           await supabase.from('lista_negra').upsert([{
             cliente_id: cedulaStr,
             cedula: cedulaStr,
@@ -3271,8 +3281,14 @@ const agentModule = {
 
       // INTEGRIDAD DE CAJA: Limpiar registros pendientes o vacíos en payments sin tocar abonos reales recibidos
       try {
-        await supabase.from('payments').delete().eq('clientCedula', cedulaStr).eq('status', 'Pendiente');
-        await supabase.from('payments').delete().eq('clientCedula', cedulaStr).eq('amount', 0);
+        let qDelPend = supabase.from('payments').delete().eq('clientCedula', cedulaStr).eq('status', 'Pendiente');
+        let qDelZero = supabase.from('payments').delete().eq('clientCedula', cedulaStr).eq('amount', 0);
+        if (targetSupervisorId) {
+          qDelPend = qDelPend.eq('supervisor_id', targetSupervisorId);
+          qDelZero = qDelZero.eq('supervisor_id', targetSupervisorId);
+        }
+        await qDelPend;
+        await qDelZero;
       } catch (eDel) {
         console.warn("Aviso al sanear tabla payments:", eDel?.message);
       }

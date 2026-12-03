@@ -1469,12 +1469,16 @@ const supervisorModule = {
       const supabase = await window.BulaPayDB.initSupabase();
 
       // 1. FORZAR REFRESCO DE DATOS (FETCH FRESCO DIRECTO A SUPABASE DE CLIENTE Y CARTÓN)
+      const auditScope = window.BulaPayDB.getSupervisorScope ? window.BulaPayDB.getSupervisorScope() : { isMaster: false, supId: null };
       let freshClientData = null;
       try {
         let clientQuery = supabase
           .from('clients')
           .select('*')
           .eq('cedula', cedStr);
+        if (!auditScope.isMaster && auditScope.supId) {
+          clientQuery = clientQuery.eq('supervisor_id', auditScope.supId);
+        }
         if (targetAgentId) {
           clientQuery = clientQuery.eq('agent_id', targetAgentId);
         }
@@ -1498,6 +1502,9 @@ const supervisorModule = {
           .in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'Activo', 'Activo_Por_Renovacion'])
           .order('created_at', { ascending: false });
 
+        if (!auditScope.isMaster && auditScope.supId) {
+          activeCartonQuery = activeCartonQuery.eq('supervisor_id', auditScope.supId);
+        }
         if (targetAgentId) {
           activeCartonQuery = activeCartonQuery.eq('agent_id', targetAgentId);
         }
@@ -1507,11 +1514,14 @@ const supervisorModule = {
         }
 
         if (!activeCarton && targetCartonId) {
-          const { data: cDataId } = await supabase
+          let qCartonById = supabase
             .from('cartones')
             .select('*')
-            .eq('id', targetCartonId)
-            .limit(1);
+            .eq('id', targetCartonId);
+          if (!auditScope.isMaster && auditScope.supId) {
+            qCartonById = qCartonById.eq('supervisor_id', auditScope.supId);
+          }
+          const { data: cDataId } = await qCartonById.limit(1);
           if (cDataId && cDataId.length > 0) {
             activeCarton = cDataId[0];
           }
@@ -2799,26 +2809,25 @@ const supervisorModule = {
       kpiBlacklistEl.textContent = (morosos || []).length;
     }
 
-    // Configurar y poblar el selector de ruta dentro del modal de Lista Negra
+    // Configurar y poblar el selector de ruta dentro del modal de Lista Negra (reconstruir siempre para el supervisor activo)
     const routeSelect = document.getElementById('modal-blacklist-route-select');
     if (routeSelect) {
-      if (routeSelect.options.length <= 1) {
-        routeSelect.innerHTML = '<option value="ALL">Todas las rutas asignadas</option>';
-        (routes || []).forEach(r => {
-          if (!r || !r.id) return;
-          const opt = document.createElement('option');
-          opt.value = r.id;
-          opt.textContent = r.name ? r.name : `Ruta ${r.id}`;
-          routeSelect.appendChild(opt);
-        });
-        routeSelect.onchange = async () => {
-          this.activeBlacklistRouteFilter = (routeSelect.value === 'ALL' || routeSelect.value === 'Todas') ? null : routeSelect.value;
-          await this.populateKpiBlacklistModal(this.activeBlacklistRouteFilter);
-        };
-      }
-      if (targetRoute) {
+      routeSelect.innerHTML = '<option value="ALL">Todas las rutas asignadas</option>';
+      (routes || []).forEach(r => {
+        if (!r || !r.id) return;
+        const opt = document.createElement('option');
+        opt.value = r.id;
+        opt.textContent = r.name ? r.name : `Ruta ${r.id}`;
+        routeSelect.appendChild(opt);
+      });
+      routeSelect.onchange = async () => {
+        this.activeBlacklistRouteFilter = (routeSelect.value === 'ALL' || routeSelect.value === 'Todas') ? null : routeSelect.value;
+        await this.populateKpiBlacklistModal(this.activeBlacklistRouteFilter);
+      };
+      if (targetRoute && (routes || []).some(r => String(r.id) === String(targetRoute))) {
         routeSelect.value = targetRoute;
-      } else if (!this.activeBlacklistRouteFilter) {
+      } else {
+        this.activeBlacklistRouteFilter = null;
         routeSelect.value = 'ALL';
       }
     }

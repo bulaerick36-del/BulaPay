@@ -388,7 +388,40 @@ const authModule = {
   },
 
   async loginUser(user) {
-    // 1. Limpieza de memoria caché previa para garantizar persistencia limpia por agente
+    // 1. Limpieza total de memoria caché y localStorage operativo previo para garantizar aislamiento limpio por usuario
+    const prevUser = window.BulaPayDB.getCurrentUser();
+    const prevUname = prevUser ? String(prevUser.username || '').trim().toLowerCase() : '';
+    const nextUname = user ? String(user.username || '').trim().toLowerCase() : '';
+    if (!prevUname || prevUname !== nextUname) {
+      [
+        'bulapay_routes', 'bulapay_clients', 'bulapay_cartones', 'bulapay_payments',
+        'bulapay_cierres_jornada', 'bulapay_capital_autorizado_uso', 'bulapay_active_route',
+        'bulapay_capital_injections', 'bulapay_caja_movimientos', 'bulapay_users',
+        'bulapay_blacklist_last_update'
+      ].forEach(k => {
+        try { localStorage.removeItem(k); } catch (_) {}
+      });
+      if (window.supervisorModule) {
+        try {
+          window.supervisorModule.cachedUsers = null;
+          window.supervisorModule._allArchivedJornadas = [];
+          window.supervisorModule.cajaGlobalCacheData = null;
+          window.supervisorModule.selectedCajaRouteId = '';
+          window.supervisorModule.activeBlacklistRouteFilter = null;
+          window.supervisorModule.selectedAuditAgentUsername = null;
+          window.supervisorModule.currentAuditAgentId = null;
+          window.supervisorModule.currentLiqAgentUsername = null;
+          window.supervisorModule.currentLiqRouteId = null;
+        } catch (_) {}
+      }
+      if (window.agentModule) {
+        try {
+          window.agentModule.currentClient = null;
+          window.agentModule.activeCarton = null;
+          window.agentModule.currentCashReportData = null;
+        } catch (_) {}
+      }
+    }
     window.BulaPayDB.invalidateCache();
     window.BulaPayDB._currentUserRouteCache = null;
     window.BulaPayDB._memCache = {};
