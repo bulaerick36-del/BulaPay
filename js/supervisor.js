@@ -5217,7 +5217,7 @@ const supervisorModule = {
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td style="font-weight: 600; color: white;">${gRoute.name}</td>
+        <td style="font-weight: 700; color: #0f172a;">${gRoute.name}</td>
         <td>👤 ${agentsDisplayHtml}</td>
         <td>$${Number(gRoute.capital).toLocaleString('es-CO')}</td>
         <td style="color: var(--accent); font-weight: 600;">$${totalRouteDisplayCollected.toLocaleString('es-CO')}</td>
