@@ -3746,6 +3746,7 @@ const supervisorModule = {
       }
 
       let nuevoCartonGenerado = 0;
+      const nuevoMontoPrestado = Math.round(Number(newCarton?.monto_prestado || newCarton?.amount || 0));
       if (newCarton) {
         nuevoCartonGenerado = Math.round(Number(newCarton.total_debt || newCarton.totalDebt || 0));
         if (nuevoCartonGenerado <= 0 && newCarton.monto_prestado) {
@@ -3768,10 +3769,10 @@ const supervisorModule = {
               <strong style="color: #ffffff; font-size: 0.9rem; display: block;">${horaLiqStr}</strong>
               <span style="color: #cbd5e1; font-size: 0.72rem;">Fecha: ${fechaLiqStr}</span>
             </div>
-            <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 8px; padding: 0.5rem 0.65rem;">
-              <span style="color: #fcd34d; display: block; font-size: 0.68rem; font-weight: 600;">⏳ Vencimiento del Cartón</span>
-              <strong style="color: #fbbf24; font-size: 0.9rem; display: block;">${fechaVencStr}</strong>
-              <span style="color: #94a3b8; font-size: 0.72rem;">Cartón anterior #${numeroCarton}</span>
+            <div style="background: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.35); border-radius: 8px; padding: 0.5rem 0.65rem;">
+              <span style="color: #d8b4fe; display: block; font-size: 0.68rem; font-weight: 600;">💰 Valor Nuevo Cartón</span>
+              <strong style="color: #c084fc; font-size: 0.92rem; display: block;">$${nuevoCartonGenerado.toLocaleString('es-CO')}</strong>
+              <span style="color: #cbd5e1; font-size: 0.72rem;">Cartón #${nuevoNumeroCartonStr}${nuevoMontoPrestado > 0 ? ` &bull; Capital: $${nuevoMontoPrestado.toLocaleString('es-CO')}` : ''}</span>
             </div>
             <div style="background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.25); border-radius: 8px; padding: 0.5rem 0.65rem;">
               <span style="color: #93c5fd; display: block; font-size: 0.68rem; font-weight: 600;">💵 Cartón antes de renovación</span>
