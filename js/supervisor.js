@@ -4657,7 +4657,7 @@ const supervisorModule = {
       });
 
     if (paymentsToday.length === 0) {
-      feedContent.innerHTML = `<div class="live-feed-log" style="color: var(--text-secondary); font-style: italic; text-align: center;">Sin actividad de cobros registrada hoy.</div>`;
+      feedContent.innerHTML = `<div class="live-feed-log" style="color: #475569; font-style: italic; text-align: center; border-left-color: #94a3b8;">Sin actividad de cobros registrada hoy.</div>`;
       if (feedTime) feedTime.textContent = 'Actualizado hace un momento';
       return;
     }
@@ -4674,18 +4674,24 @@ const supervisorModule = {
       
       if (p.payment_type === 'Renovacion' || String(p.status || '').toLowerCase().includes('renov')) {
         logEl.textContent = '📍 🔄 Agente ' + p.agentName + ' completó RENOVACIÓN / RETANQUEO: Liquidó $' + Number(p.amount).toLocaleString('es-CO') + ' del Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = '#60a5fa';
-        logEl.style.fontWeight = '600';
+        logEl.style.color = '#1d4ed8';
+        logEl.style.borderLeftColor = '#2563eb';
+        logEl.style.fontWeight = '700';
       } else if (p.payment_type === 'Liquidacion' || p.liquidado) {
         logEl.textContent = '📍 ✅ Agente ' + p.agentName + ' completó LIQUIDACIÓN de crédito ($' + Number(p.amount).toLocaleString('es-CO') + ') para Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = '#34d399';
-        logEl.style.fontWeight = '600';
+        logEl.style.color = '#047857';
+        logEl.style.borderLeftColor = '#059669';
+        logEl.style.fontWeight = '700';
       } else if (p.status === 'No Pago') {
         logEl.textContent = '📍 Agente ' + p.agentName + ' reportó NO PAGO del Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = 'var(--color-rojo)';
+        logEl.style.color = '#b91c1c';
+        logEl.style.borderLeftColor = '#dc2626';
+        logEl.style.fontWeight = '600';
       } else {
         logEl.textContent = '📍 Agente ' + p.agentName + ' registró un recaudo de $' + Number(p.amount).toLocaleString('es-CO') + ' para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = p.status === 'Abonado' ? 'var(--color-amarillo)' : 'var(--accent)';
+        logEl.style.color = p.status === 'Abonado' ? '#b45309' : '#0f172a';
+        logEl.style.borderLeftColor = p.status === 'Abonado' ? '#d97706' : '#059669';
+        logEl.style.fontWeight = '600';
       }
       
       feedContent.appendChild(logEl);
