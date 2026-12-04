@@ -1996,8 +1996,10 @@ const supervisorModule = {
     // Total a Entregar y desglose contable
     const entregarEl = document.getElementById('cierre-efectivo-entregar');
     if (!routeSelect) return;
+    const reqSeq = (this._cierreCalcSeq = (this._cierreCalcSeq || 0) + 1);
     const routeId = routeSelect.value || 'ALL';
     const data = await window.BulaPayDB.getCierreCajaDataForRoute(routeId);
+    if (reqSeq !== this._cierreCalcSeq) return;
 
     const efectivoInicial = Number(data.capitalAsignadoRemanente !== undefined && data.capitalAsignadoRemanente !== null ? data.capitalAsignadoRemanente : (data.efectivoInicial || 0));
     const recaudoTotal = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + (data.descuentosRetenidos || 0) + (data.liquidacionesMora || 0)));

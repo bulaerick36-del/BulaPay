@@ -4566,6 +4566,71 @@ const db = {
       if (route) targetRouteId = route.id;
     }
 
+    // Consolidado General (Todas las rutas):
+    // Cada ruta opera como una caja independiente (su propio capital en bolsillo,
+    // su propia ventana de cierre y sus propios movimientos de capital asignado).
+    // Consolidar sumando cada ruta individualmente evita que el uso de capital o el último log
+    // de una ruta se descuente o sobrescriba el capital remanente de las demás rutas.
+    if (targetRouteId === 'ALL' && !route && !agentUserObj) {
+      const seenRouteIds = new Set();
+      const validRoutes = (allRoutes || []).filter(r => {
+        if (!r || !r.id) return false;
+        const rIdStr = String(r.id).trim();
+        if (!rIdStr || rIdStr === 'ALL' || seenRouteIds.has(rIdStr)) return false;
+        seenRouteIds.add(rIdStr);
+        return true;
+      });
+      if (validRoutes.length > 0) {
+        const shiftWindow = await this.getRouteOperationalShiftWindow('ALL', targetDate, null);
+        const perRouteData = await Promise.all(
+          validRoutes.map(r => this.getCierreCajaDataForRoute(r.id, null, targetDate))
+        );
+        const sumField = (key) => perRouteData.reduce((acc, item) => acc + Math.round(Number(item?.[key] || 0)), 0);
+        const totalRecaudadoSum = sumField('totalRecaudado');
+        const totalDesembolsadoSum = sumField('totalDesembolsado');
+        const capitalAsignadoRemanenteSum = sumField('capitalAsignadoRemanente');
+        const agentNamesList = validRoutes.map(r => r.agentName).filter(Boolean).join(', ');
+        return {
+          routeId: 'ALL',
+          routeName: 'Consolidado General (Todas las rutas)',
+          agentName: agentNamesList || 'Agente de Ruta',
+          agentUsername: '',
+          dateStr: shiftWindow.shiftDateStr,
+          openingTime: shiftWindow.openingTime,
+          shiftStart: shiftWindow.shiftStart.toISOString(),
+          shiftEnd: shiftWindow.shiftEnd.toISOString(),
+          effectiveStart: shiftWindow.effectiveStart.toISOString(),
+          fechaUltimoCierre: shiftWindow.fechaUltimoCierre ? shiftWindow.fechaUltimoCierre.toISOString() : null,
+          capitalBase: sumField('capitalBase'),
+          enCalle: sumField('enCalle'),
+          enCalleInicio: sumField('enCalleInicio'),
+          efectivoInicial: capitalAsignadoRemanenteSum,
+          capitalAsignadoInicial: sumField('capitalAsignadoInicial'),
+          capitalAsignadoRemanente: capitalAsignadoRemanenteSum,
+          totalRecaudado: totalRecaudadoSum,
+          recaudoDisponible: sumField('recaudoDisponible'),
+          capitalAsignadoUtilizado: sumField('capitalAsignadoUtilizado'),
+          cuotasNormales: sumField('cuotasNormales'),
+          totalCobrado: sumField('totalCobrado'),
+          pagosMasivos: sumField('pagosMasivos'),
+          entradasRenovacion: sumField('entradasRenovacion'),
+          liquidacionesMora: sumField('liquidacionesMora'),
+          descuentosRetenidos: sumField('descuentosRetenidos'),
+          prestamosNuevos: sumField('prestamosNuevos'),
+          totalPrestado: sumField('totalPrestado'),
+          desembolsosRenovacion: sumField('desembolsosRenovacion'),
+          totalDesembolsado: totalDesembolsadoSum,
+          prestadoCapitalAsignado: sumField('prestadoCapitalAsignado'),
+          salidaCapitalAsignadoRenovacion: sumField('salidaCapitalAsignadoRenovacion'),
+          prestamosNuevosRecaudo: sumField('prestamosNuevosRecaudo'),
+          desembolsosNetosRenovacion: sumField('desembolsosNetosRenovacion'),
+          dineroEnCalleNuevos: sumField('dineroEnCalleNuevos'),
+          flujoNetoDia: totalRecaudadoSum - totalDesembolsadoSum,
+          totalEntregar: sumField('totalEntregar')
+        };
+      }
+    }
+
     // Obtener ventana estricta de la jornada operativa según Regla de las 6:00 AM (06:00:00 AM hoy a 05:59:59.999 AM mañana)
     const shiftWindow = await this.getRouteOperationalShiftWindow(route || targetRouteId, targetDate, agentUserObj?.username);
     const todayStr = shiftWindow.shiftDateStr;
@@ -5083,7 +5148,6 @@ return {
       totalRecaudado: Math.round(totalRecaudado),
       recaudoDisponible: Math.round(recaudoDisponible),
       capitalAsignadoUtilizado: capitalAsignadoUtilizadoFinal,
-      capitalAsignadoRemanente: capitalAsignadoRemanenteFinal,
       cuotasNormales: Math.round(cuotasNormales),
       totalCobrado: Math.round(totalCobrado),
       pagosMasivos: Math.round(pagosMasivos),
