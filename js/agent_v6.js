@@ -3515,24 +3515,67 @@ const agentModule = {
         .eq('cliente_id', cedulaClean)
         .order('created_at', { ascending: false });
 
-      const clientExistsInSystem = !!dbClientGlobal || (dbCartonesGlobal && dbCartonesGlobal.length > 0);
+      let dbListaNegraRows = [];
+      try {
+        const { data: lnRows } = await supabase
+          .from('lista_negra')
+          .select('*')
+          .or(`cliente_id.eq.${cedulaClean},cedula.eq.${cedulaClean}`);
+        if (Array.isArray(lnRows)) dbListaNegraRows = lnRows;
+      } catch (_) {}
+
+      const clientExistsInSystem = !!dbClientGlobal || (dbCartonesGlobal && dbCartonesGlobal.length > 0) || dbListaNegraRows.length > 0;
 
       if (!clientExistsInSystem) {
         alert('❌ Cliente no registrado en el sistema BulaPay.');
-        if (this.cobroActionContainer) this.cobroActionContainer.style.display = 'none';
+        if (this.cobroActionContainer) this.cobroActionContainer.style.setProperty('display', 'none', 'important');
         if (this.searchPlaceholder) this.searchPlaceholder.style.display = 'block';
         if (this.searchError) this.searchError.style.display = 'none';
         this.currentClient = null;
         return;
       }
 
+      const showSearchBlockNotice = (message, isBlacklistNotice = false) => {
+        if (this.cobroActionContainer) this.cobroActionContainer.style.setProperty('display', 'none', 'important');
+        if (this.searchPlaceholder) this.searchPlaceholder.style.display = 'none';
+        if (this.searchError) {
+          this.searchError.style.display = 'block';
+          this.searchError.textContent = message;
+          if (isBlacklistNotice) {
+            this.searchError.style.backgroundColor = 'rgba(239, 68, 68, 0.14)';
+            this.searchError.style.borderColor = '#ef4444';
+            this.searchError.style.color = '#b91c1c';
+          } else {
+            this.searchError.style.backgroundColor = 'rgba(245, 158, 11, 0.14)';
+            this.searchError.style.borderColor = '#f59e0b';
+            this.searchError.style.color = '#b45309';
+          }
+        }
+        this.currentClient = null;
+        if (!isInternalRefresh) {
+          alert(message);
+        }
+      };
+
+      const isLossOrBlacklistStatus = (raw) => {
+        const st = String(raw || '').trim().toLowerCase();
+        return st === 'liquidado_perdida' ||
+               st === 'liquidado_mora' ||
+               st === 'castigado' ||
+               st === 'blacklisted' ||
+               st === 'lista_negra' ||
+               st === 'lista negra' ||
+               st.includes('perdida') ||
+               st.includes('negra');
+      };
+
       // 2. REGLA DE ACCESIBILIDAD TOTAL: Cartones operables sin importar antigüedad o si están vencidos
-      // Un cartón vencido por meses NUNCA debe decir "Sin créditos activos"
+      // Un cartón vencido por meses NUNCA debe decir "Sin créditos activos" (excepto si está en lista negra)
       const isCartonOperable = (c) => {
         if (!c) return false;
         const st = String(c.estado || c.status || '').trim().toLowerCase();
-        // Solo excluir si fue expresamente liquidado por pérdida o mora en lista negra
-        if (st === 'liquidado_perdida' || st === 'liquidado_mora' || st === 'castigado' || st.includes('negra')) return false;
+        // Excluir si fue expresamente liquidado por pérdida o mora en lista negra
+        if (isLossOrBlacklistStatus(st)) return false;
         // Si está marcado como cancelado, liquidado o renovado y ya no tiene deuda restante
         const remDebt = Number(c.outstanding ?? c.saldo_restante ?? c.total_debt ?? c.totalDebt ?? 0);
         if ((st.includes('renovad') || st.includes('liquid') || st === 'cancelado' || st === 'cerrado' || st === 'pagado') && remDebt <= 0) {
@@ -3542,24 +3585,103 @@ const agentModule = {
         return true;
       };
 
-      let allActiveGlobalCartones = (dbCartonesGlobal || []).filter(isCartonOperable);
-      allActiveGlobalCartones.sort((a, b) => {
+      let effectiveRouteId = currentUser?.routeId || currentUser?.route_id;
+      if (!effectiveRouteId && currentUser && typeof window.BulaPayDB.getActiveRouteIdForUser === 'function') {
+        effectiveRouteId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
+      }
+      const effectiveAgentId = currentUser?.username || currentUser?.id;
+      const isMaster = currentUser?.username === 'admin' || currentUser?.role === 'Superadministrador' || currentUser?.role === 'Superadmin';
+      const isIndependent = currentUser?.role === 'Agente Independiente';
+
+      const effRoute = String(effectiveRouteId || '').trim().toLowerCase();
+      const effAgent = String(effectiveAgentId || '').trim().toLowerCase();
+      const effUser = String(currentUser?.username || '').trim().toLowerCase();
+      const clientRouteId = String(dbClientGlobal?.routeId || dbClientGlobal?.route_id || '').trim().toLowerCase();
+      const clientAgentId = String(dbClientGlobal?.agent_id || dbClientGlobal?.agentId || '').trim().toLowerCase();
+
+      const isCartonMine = (cartonObj) => {
+        if (!cartonObj) return false;
+        if (isMaster) return true;
+        const cartonRouteId = String(cartonObj.route_id || cartonObj.routeId || '').trim().toLowerCase();
+        const cartonAgentId = String(cartonObj.agent_id || cartonObj.agentId || '').trim().toLowerCase();
+        if (isIndependent) {
+          return !cartonAgentId || cartonAgentId === effAgent || cartonAgentId === effUser;
+        }
+        if (effRoute && cartonRouteId) {
+          return cartonRouteId === effRoute;
+        }
+        if (effAgent && cartonAgentId) {
+          return cartonAgentId === effAgent || cartonAgentId === effUser;
+        }
+        if (effRoute && clientRouteId) {
+          return clientRouteId === effRoute;
+        }
+        return !cartonRouteId && !clientRouteId;
+      };
+
+      const sortedGlobalCartones = [...(dbCartonesGlobal || [])].sort((a, b) => {
         const tA = new Date(a.created_at || a.fecha_apertura || 0).getTime();
         const tB = new Date(b.created_at || b.fecha_apertura || 0).getTime();
         return tB - tA;
       });
-      if (allActiveGlobalCartones.length === 0 && dbCartonesGlobal && dbCartonesGlobal.length > 0) {
-        // Fallback: Tomar el cartón más reciente del cliente si no está liquidado por mora
-        const nonLossCartones = dbCartonesGlobal.filter(c => {
-          const st = String(c.estado || c.status || '').trim().toLowerCase();
-          return st !== 'liquidado_perdida' && st !== 'liquidado_mora' && st !== 'castigado';
-        });
-        allActiveGlobalCartones = nonLossCartones.length > 0 ? [nonLossCartones[0]] : [dbCartonesGlobal[0]];
+
+      const myAllCartones = sortedGlobalCartones.filter(isCartonMine);
+      const myOperableCartones = myAllCartones.filter(isCartonOperable);
+      const myListaNegraRows = dbListaNegraRows.filter(isCartonMine);
+
+      const clientRecordIsMine = isMaster
+        ? true
+        : (isIndependent
+            ? (!clientAgentId || clientAgentId === effAgent || clientAgentId === effUser)
+            : (effRoute && clientRouteId
+                ? clientRouteId === effRoute
+                : (effAgent && clientAgentId && (clientAgentId === effAgent || clientAgentId === effUser))));
+
+      const belongsToCurrentRoute = isMaster || myAllCartones.length > 0 || myListaNegraRows.length > 0 || clientRecordIsMine;
+
+      // VALIDACIÓN 1: Cliente en LISTA NEGRA -> bloquear cobro y mostrar aviso claro (NO mostrar como "CARTÓN VENCIDO POR MORA")
+      const myNewestCarton = myAllCartones[0] || null;
+      const myLatestIsLoss = !!(myNewestCarton && isLossOrBlacklistStatus(myNewestCarton.estado || myNewestCarton.status));
+      const myAnyLossWithoutOperable = myOperableCartones.length === 0 && (
+        myAllCartones.some(c => isLossOrBlacklistStatus(c.estado || c.status)) ||
+        myListaNegraRows.length > 0 ||
+        (clientRecordIsMine && isLossOrBlacklistStatus(dbClientGlobal?.status || dbClientGlobal?.estado))
+      );
+
+      let isRouteBlacklisted = myLatestIsLoss || myAnyLossWithoutOperable;
+      if (!isRouteBlacklisted && belongsToCurrentRoute && myOperableCartones.length === 0 && typeof window.BulaPayDB?.isClientBlacklisted === 'function') {
+        try {
+          isRouteBlacklisted = await window.BulaPayDB.isClientBlacklisted(cedulaClean, effectiveRouteId);
+        } catch (_) {}
       }
 
-      // Si no hay cartones registrados en la tabla cartones pero el cliente existe en clients:
-      if (allActiveGlobalCartones.length === 0 && dbClientGlobal) {
-        const synthCarton = {
+      if (belongsToCurrentRoute && isRouteBlacklisted) {
+        showSearchBlockNotice('⛔ Ojo: este cliente fue enviado a lista negra. El cobro de cuotas está bloqueado desde este buscador.', true);
+        return;
+      }
+
+      // VALIDACIÓN 2: Cliente existente en el sistema que NO pertenece a la ruta actual del agente
+      if (!belongsToCurrentRoute) {
+        const globalHasOperable = sortedGlobalCartones.some(isCartonOperable);
+        const globalIsBlacklisted = !globalHasOperable && (
+          dbListaNegraRows.length > 0 ||
+          sortedGlobalCartones.some(c => isLossOrBlacklistStatus(c.estado || c.status)) ||
+          isLossOrBlacklistStatus(dbClientGlobal?.status || dbClientGlobal?.estado)
+        );
+        if (globalIsBlacklisted) {
+          showSearchBlockNotice('⛔ Ojo: este cliente fue enviado a lista negra y no pertenece a esta ruta. Dirígete a "Verificar historial" para consultar su estado.', true);
+        } else {
+          showSearchBlockNotice('⚠️ Este cliente no pertenece a esta ruta. Dirígete a "Verificar historial" para consultar su estado.', false);
+        }
+        return;
+      }
+
+      // Seleccionar únicamente cartones válidos (no en lista negra) pertenecientes a la ruta actual del agente
+      const myNonLossCartones = myAllCartones.filter(c => !isLossOrBlacklistStatus(c.estado || c.status));
+
+      let mySynthCarton = null;
+      if (myAllCartones.length === 0 && dbClientGlobal && clientRecordIsMine && !isLossOrBlacklistStatus(dbClientGlobal.status || dbClientGlobal.estado)) {
+        mySynthCarton = {
           id: dbClientGlobal.carton_id || dbClientGlobal.id || `carton_synth_${cedulaClean}`,
           cliente_id: cedulaClean,
           monto_prestado: Number(dbClientGlobal.amount || dbClientGlobal.monto_prestado || 0),
@@ -3577,40 +3699,17 @@ const agentModule = {
           fecha_apertura: dbClientGlobal.fecha_apertura || dbClientGlobal.created_at || new Date().toISOString(),
           created_at: dbClientGlobal.created_at || dbClientGlobal.fecha_apertura || new Date().toISOString()
         };
-        allActiveGlobalCartones = [synthCarton];
       }
 
-      let effectiveRouteId = currentUser?.routeId || currentUser?.route_id;
-      if (!effectiveRouteId && currentUser && typeof window.BulaPayDB.getActiveRouteIdForUser === 'function') {
-        effectiveRouteId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
-      }
-      const effectiveAgentId = currentUser?.username || currentUser?.id;
-      const isMaster = currentUser?.username === 'admin' || currentUser?.role === 'Superadministrador' || currentUser?.role === 'Superadmin';
-
-      const isCartonMine = (cartonObj) => {
-        if (!cartonObj) return false;
-        if (isMaster) return true;
-        const cartonRouteId = String(cartonObj.route_id || cartonObj.routeId || '').trim().toLowerCase();
-        const cartonAgentId = String(cartonObj.agent_id || cartonObj.agentId || '').trim().toLowerCase();
-        const effRoute = String(effectiveRouteId || '').trim().toLowerCase();
-        const effAgent = String(effectiveAgentId || '').trim().toLowerCase();
-        const effUser = String(currentUser?.username || '').trim().toLowerCase();
-        if (currentUser?.role === 'Agente Independiente') {
-          return !cartonAgentId || cartonAgentId === effAgent || cartonAgentId === effUser;
-        }
-        return (effRoute && cartonRouteId && cartonRouteId === effRoute) ||
-               (effAgent && cartonAgentId && (cartonAgentId === effAgent || cartonAgentId === effUser)) ||
-               (!cartonRouteId && (!cartonAgentId || cartonAgentId === effAgent || cartonAgentId === effUser));
-      };
-
-      const myActiveCarton = allActiveGlobalCartones.find(isCartonMine) || null;
-
-      // También verificar en la lista precargada de créditos activos del agente
+      // También verificar en la lista precargada de créditos activos del agente (acotada a esta ruta)
       const activeCredits = await window.BulaPayDB.loadActiveCredits();
-      const activeCreditLocal = activeCredits.find(c => String(c.cedula).trim() === cedulaClean);
+      const activeCreditLocal = (activeCredits || []).find(c =>
+        String(c.cedula).trim() === cedulaClean &&
+        isCartonMine(c) &&
+        !isLossOrBlacklistStatus(c.estado || c.status)
+      ) || null;
 
-      // Priorizar el cartón asignado al agente, o permitir el cartón disponible para cobro y gestión de mora
-      const activeCarton = myActiveCarton || (allActiveGlobalCartones.length > 0 ? allActiveGlobalCartones[0] : null) || activeCreditLocal;
+      const activeCarton = myOperableCartones[0] || activeCreditLocal || myNonLossCartones[0] || mySynthCarton;
 
       if (!activeCarton) {
         const errorMsg = 'No se encontró un crédito o cartón disponible para este cliente.';
