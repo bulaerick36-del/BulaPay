@@ -738,10 +738,16 @@ const supervisorModule = {
       } catch (_) {}
     }
 
-    // Mapeo consolidado de agentes activos (idéntico a la tarjeta principal de KPIs)
-    const agentMap = new Map();
+    const routeById = new Map();
+    (routes || []).forEach(r => {
+      if (r && r.id) routeById.set(String(r.id).trim().toLowerCase(), r);
+    });
 
-    // 1. Agentes en users con rol de campo
+    // Mapeo consolidado de agentes ACTIVOS vinculados a una ruta vigente (sin duplicados ni concatenados)
+    const agentMap = new Map();
+    const routesWithActiveUsers = new Set();
+
+    // 1. Fuente principal: usuarios activos con rol de campo vinculados actualmente a una ruta
     (allUsers || []).forEach(u => {
       if (!u) return;
       const roleLower = String(u.role || u.rol || '').trim().toLowerCase();
@@ -751,61 +757,61 @@ const supervisorModule = {
       const rawStatus = String(u.estado || u.status || '').trim().toLowerCase();
       if (rawStatus === 'inactivo' || rawStatus === 'suspendido' || rawStatus === 'eliminado') return;
 
+      const uRouteId = u.routeId || u.route_id || u.ruta_id || null;
+      const uRouteKey = uRouteId ? String(uRouteId).trim().toLowerCase() : null;
+      if (!uRouteKey || !routeById.has(uRouteKey)) return;
+
+      const matchedRoute = routeById.get(uRouteKey);
       const userKey = String(u.username || u.id || u.name).trim().toLowerCase();
+      if (!userKey) return;
+
+      routesWithActiveUsers.add(uRouteKey);
       agentMap.set(userKey, {
         ...u,
         username: u.username || u.id || u.name,
         name: u.name || u.nombre || u.username,
         role: 'Agente de Ruta',
-        routeId: u.routeId || u.route_id || u.ruta_id || null
+        routeId: matchedRoute.id,
+        route_id: matchedRoute.id,
+        routeName: matchedRoute.name || matchedRoute.nombre || 'Ruta sin nombre'
       });
     });
 
-    // 2. Agentes asignados en las rutas
+    // 2. Fallback únicamente para rutas que no tengan usuarios vinculados en la tabla users (evita tarjetas concatenadas o duplicadas)
     (routes || []).forEach(r => {
       if (!r) return;
       const rRouteId = r.id || r.routeId || r.route_id;
+      const rRouteKey = rRouteId ? String(rRouteId).trim().toLowerCase() : null;
+      if (!rRouteKey || routesWithActiveUsers.has(rRouteKey)) return;
+
       const rRouteName = r.name || r.nombre || 'Ruta sin nombre';
-      const uName = r.agentUsername ? String(r.agentUsername).trim() : null;
-      const aName = r.agentName ? String(r.agentName).trim() : null;
-      const aId = r.agent_id ? String(r.agent_id).trim() : null;
+      const rawUsernames = r.agentUsername ? String(r.agentUsername).split(',').map(s => s.trim()).filter(Boolean) : [];
+      const rawNames = r.agentName ? String(r.agentName).split(',').map(s => s.trim()).filter(Boolean) : [];
+      const uName = rawUsernames.length > 0 ? rawUsernames[0] : (r.agent_id ? String(r.agent_id).trim() : null);
+      const aName = rawNames.length > 0 ? rawNames[0] : uName;
 
-      const key = (uName || aId || aName || '').toLowerCase();
-      if (!key) return;
+      const key = (uName || aName || '').toLowerCase();
+      if (!key || agentMap.has(key)) return;
 
-      if (agentMap.has(key)) {
-        const ag = agentMap.get(key);
-        ag.routeId = ag.routeId || rRouteId;
-        ag.routeName = rRouteName;
-      } else {
-        const matchedUser = (allUsers || []).find(u => 
-          (uName && String(u.username || '').toLowerCase() === uName.toLowerCase()) ||
-          (aName && String(u.name || '').toLowerCase() === aName.toLowerCase()) ||
-          (aId && String(u.id || '').toLowerCase() === aId.toLowerCase())
-        );
+      const matchedUser = (allUsers || []).find(u =>
+        (uName && String(u.username || '').trim().toLowerCase() === uName.toLowerCase()) ||
+        (aName && String(u.name || '').trim().toLowerCase() === aName.toLowerCase())
+      );
 
-        if (matchedUser) {
-          const mKey = String(matchedUser.username || matchedUser.id || matchedUser.name).toLowerCase();
-          const ag = {
-            ...matchedUser,
-            username: matchedUser.username || uName || matchedUser.id,
-            name: matchedUser.name || aName || matchedUser.username,
-            role: 'Agente de Ruta',
-            routeId: matchedUser.routeId || matchedUser.route_id || rRouteId,
-            routeName: rRouteName
-          };
-          agentMap.set(mKey, ag);
-        } else {
-          agentMap.set(key, {
-            username: uName || aId || aName,
-            name: aName || uName || 'Agente de Ruta',
-            role: 'Agente de Ruta',
-            routeId: rRouteId,
-            route_id: rRouteId,
-            routeName: rRouteName
-          });
-        }
+      // Si el usuario existe en BD pero fue desvinculado explícitamente (routeId null), no mostrarlo activo
+      if (matchedUser && !matchedUser.routeId && !matchedUser.route_id && !matchedUser.ruta_id) {
+        return;
       }
+
+      agentMap.set(key, {
+        ...(matchedUser || {}),
+        username: (matchedUser && matchedUser.username) || uName || aName,
+        name: (matchedUser && matchedUser.name) || aName || uName || 'Agente de Ruta',
+        role: 'Agente de Ruta',
+        routeId: rRouteId,
+        route_id: rRouteId,
+        routeName: rRouteName
+      });
     });
 
     let agents = Array.from(agentMap.values());
@@ -4491,7 +4497,16 @@ const supervisorModule = {
     }
 
     const activeRouteIds = new Set(activeRoutes.map(r => r.id));
-    const agents = allUsers.filter(u => u.role === 'Agente de Ruta' && u.routeId && activeRouteIds.has(u.routeId));
+    const seenMapAgents = new Set();
+    const agents = (allUsers || []).filter(u => {
+      if (!u) return false;
+      const isAgent = u.role === 'Agente de Ruta' || u.role === 'agent';
+      const uRoute = u.routeId || u.route_id || null;
+      const uKey = String(u.username || '').trim().toLowerCase();
+      if (!isAgent || !uRoute || !activeRouteIds.has(uRoute) || !uKey || seenMapAgents.has(uKey)) return false;
+      seenMapAgents.add(uKey);
+      return true;
+    });
 
     const markerGroup = [];
 
@@ -4896,21 +4911,35 @@ const supervisorModule = {
 
     const routes = await window.BulaPayDB.getRoutes();
     const allUsers = await window.BulaPayDB.getUsers();
-    const agents = (allUsers || []).filter(u => u && (u.role === 'Agente de Ruta' || u.role === 'agent'));
+    const activeRouteIdSet = new Set((routes || []).map(r => String(r.id || '').trim()).filter(Boolean));
+    const seenActiveAgents = new Set();
+    const routesWithUserAgents = new Set();
+    const agents = (allUsers || []).filter(u => {
+      if (!u) return false;
+      const isAgent = u.role === 'Agente de Ruta' || u.role === 'agent';
+      const uRoute = String(u.routeId || u.route_id || u.ruta_id || '').trim();
+      const uKey = String(u.username || '').trim().toLowerCase();
+      if (!isAgent || !uRoute || !activeRouteIdSet.has(uRoute) || !uKey || seenActiveAgents.has(uKey)) return false;
+      seenActiveAgents.add(uKey);
+      routesWithUserAgents.add(uRoute);
+      return true;
+    });
 
-    const routeAgentKeys = new Set();
+    const routeAgentKeys = new Set(seenActiveAgents);
     (routes || []).forEach(r => {
-      if (!r) return;
-      if (r.agentUsername) routeAgentKeys.add(String(r.agentUsername).trim().toLowerCase());
-      else if (r.agentName) {
-        String(r.agentName).split(',').forEach(n => {
-          if (n.trim()) routeAgentKeys.add(n.trim().toLowerCase());
-        });
-      }
+      if (!r || routesWithUserAgents.has(String(r.id || '').trim())) return;
+      const firstUser = r.agentUsername ? String(r.agentUsername).split(',')[0].trim().toLowerCase() : '';
+      const firstName = r.agentName ? String(r.agentName).split(',')[0].trim().toLowerCase() : '';
+      const fallbackKey = firstUser || firstName;
+      if (!fallbackKey) return;
+      const matchedUnlinked = (allUsers || []).find(u =>
+        u && String(u.username || '').trim().toLowerCase() === fallbackKey && !u.routeId && !u.route_id
+      );
+      if (!matchedUnlinked) routeAgentKeys.add(fallbackKey);
     });
 
     // Calcular KPIs consolidados permanentes de todas las rutas activas
-    const totalAgentsCount = Math.max(agents.length, routeAgentKeys.size);
+    const totalAgentsCount = routeAgentKeys.size;
     const totalCapital = (routes || []).reduce((acc, curr) => acc + Number(curr.capital || curr.capital_asignado || 0), 0);
 
     if (this.kpiActiveAgents) this.kpiActiveAgents.textContent = totalAgentsCount;
@@ -5256,11 +5285,16 @@ const supervisorModule = {
       }
 
       const allRouteUsers = await this.getCachedUsers();
-      const routeAgents = (allRouteUsers || []).filter(u => 
-        (u.routeId && gRoute.routeIds.includes(u.routeId)) ||
-        (u.route_id && gRoute.routeIds.includes(u.route_id)) ||
-        (u.name && gRoute.agentNames.has(u.name))
-      );
+      const seenTableAgents = new Set();
+      const routeAgents = (allRouteUsers || []).filter(u => {
+        if (!u) return false;
+        const isAgent = u.role === 'Agente de Ruta' || u.role === 'agent';
+        const uRoute = u.routeId || u.route_id || u.ruta_id;
+        const uKey = String(u.username || '').trim().toLowerCase();
+        if (!isAgent || !uRoute || !gRoute.routeIds.includes(uRoute) || !uKey || seenTableAgents.has(uKey)) return false;
+        seenTableAgents.add(uKey);
+        return true;
+      });
 
       let agentsHtmlParts = [];
       if (routeAgents.length > 0) {
@@ -5279,7 +5313,11 @@ const supervisorModule = {
           agentsHtmlParts.push('<span>' + ag.name + '</span>' + bell);
         }
       } else {
-        agentsHtmlParts = Array.from(gRoute.agentNames).map(n => '<span>' + n + '</span>');
+        const fallbackNames = Array.from(gRoute.agentNames).filter(n => {
+          const nLow = String(n || '').trim().toLowerCase();
+          return nLow && !(allRouteUsers || []).some(u => u && String(u.name || '').trim().toLowerCase() === nLow && !u.routeId && !u.route_id);
+        });
+        agentsHtmlParts = fallbackNames.slice(0, 1).map(n => '<span>' + n + '</span>');
       }
       const agentsDisplayHtml = agentsHtmlParts.join(', ') || 'Sin Agente';
 
@@ -5559,17 +5597,25 @@ const supervisorModule = {
       }
 
       routes.forEach(route => {
-        // Encontrar agentes asociados con mapeo seguro multi-campo
-        const routeAgents = allUsers.filter(u => 
-          (u.routeId === route.id || u.route_id === route.id || u.ruta_id === route.id) &&
-          (u.role === 'Agente de Ruta' || u.role === 'agent')
-        );
+        // Encontrar agentes activos asociados sin duplicados
+        const seenCardAgents = new Set();
+        const routeAgents = (allUsers || []).filter(u => {
+          if (!u) return false;
+          const uRoute = u.routeId || u.route_id || u.ruta_id;
+          const isAgent = u.role === 'Agente de Ruta' || u.role === 'agent';
+          const uKey = String(u.username || '').trim().toLowerCase();
+          if (!isAgent || String(uRoute || '') !== String(route.id) || !uKey || seenCardAgents.has(uKey)) return false;
+          seenCardAgents.add(uKey);
+          return true;
+        });
 
         let agentsText = '';
         if (routeAgents.length > 0) {
           agentsText = routeAgents.map(a => `${a.name || a.username || 'Agente'} (${a.documentNumber || a.document_number || a.cedula || 'Sin Cédula'})`).join(', ');
         } else if (route.agentName || route.agent_name) {
-          agentsText = route.agentName || route.agent_name;
+          const firstFallbackName = String(route.agentName || route.agent_name).split(',')[0].trim();
+          const isUnlinkedUser = (allUsers || []).some(u => u && String(u.name || '').trim().toLowerCase() === firstFallbackName.toLowerCase() && !u.routeId && !u.route_id);
+          agentsText = (!isUnlinkedUser && firstFallbackName) ? firstFallbackName : 'Sin agentes asignados';
         } else {
           agentsText = 'Sin agentes asignados';
         }
@@ -5830,7 +5876,8 @@ const supervisorModule = {
     `;
 
     try {
-      const route = await window.BulaPayDB.getRouteById(routeId);
+      const routes = await window.BulaPayDB.getRoutes(true);
+      const route = (routes || []).find(r => String(r.id) === String(routeId)) || await window.BulaPayDB.getRouteById(routeId);
       if (!route) {
         alert('❌ No se encontró la ruta especificada.');
         this.closeEditRouteModal();
@@ -5841,8 +5888,35 @@ const supervisorModule = {
         subtitle.textContent = `Gestión de agentes para la ruta: ${route.name}`;
       }
 
-      const allUsers = await this.getCachedUsers();
-      const routeAgents = allUsers.filter(u => u.routeId === routeId && u.role === 'Agente de Ruta');
+      const allUsers = await this.getCachedUsers(true);
+      const seenEditAgents = new Set();
+      const routeAgents = (allUsers || []).filter(u => {
+        if (!u) return false;
+        const isAgent = u.role === 'Agente de Ruta' || u.role === 'agent';
+        const uRoute = String(u.routeId || u.route_id || u.ruta_id || '').trim();
+        const uKey = String(u.username || '').trim().toLowerCase();
+        if (!isAgent || uRoute !== String(routeId) || !uKey || seenEditAgents.has(uKey)) return false;
+        seenEditAgents.add(uKey);
+        return true;
+      });
+
+      // Si no hay filas activas en users pero routes aún conserva un username legado, mostrarlo individualmente para permitir desvincularlo
+      if (routeAgents.length === 0 && route.agentUsername) {
+        const rawUsers = String(route.agentUsername).split(',').map(s => s.trim()).filter(Boolean);
+        const rawNames = route.agentName ? String(route.agentName).split(',').map(s => s.trim()) : [];
+        rawUsers.forEach((uName, idx) => {
+          const uKey = uName.toLowerCase();
+          if (!uKey || seenEditAgents.has(uKey)) return;
+          const matchedInDb = (allUsers || []).find(u => u && String(u.username || '').trim().toLowerCase() === uKey);
+          if (matchedInDb && !matchedInDb.routeId && !matchedInDb.route_id) return;
+          seenEditAgents.add(uKey);
+          routeAgents.push({
+            username: uName,
+            name: rawNames[idx] || uName,
+            documentNumber: (matchedInDb && matchedInDb.documentNumber) || 'Sin Cédula'
+          });
+        });
+      }
 
       container.innerHTML = '';
       if (routeAgents.length === 0) {
@@ -5891,27 +5965,31 @@ const supervisorModule = {
   },
 
   async removeAgentFromRoute(username, routeId) {
-    if (!(await window.showCrediConfirm(`¿Está seguro de que desea desvincular y eliminar al agente "${username}" de esta ruta?`, "BulaPay"))) {
+    if (!(await window.showCrediConfirm(`¿Está seguro de que desea desvincular al agente "${username}" de esta ruta?\nSu historial de cobros y cartones anteriores se conservará intacto.`, "BulaPay"))) {
       return;
     }
 
     try {
-      await window.BulaPayDB.deleteUser(username);
-      
-      // Sincronizar campos concatenados en la tabla routes
-      const allUsers = await this.getCachedUsers(true); // Force refresh cache!
-      const remainingAgents = allUsers.filter(u => u.routeId === routeId && u.role === 'Agente de Ruta');
-      
-      const usernames = remainingAgents.map(a => a.username).join(', ');
-      const names = remainingAgents.map(a => a.name).join(', ');
-      
-      await window.BulaPayDB.updateRouteAgents(routeId, usernames, names);
-      
-      // Actualizar modal, listado de rutas y dashboard
+      await window.BulaPayDB.unlinkAgentFromRoute(username, routeId);
+
+      // Limpiar cachés en memoria y selección si apuntaba al agente desvinculado
+      this.cachedUsers = null;
+      if (this.selectedAuditAgentUsername && String(this.selectedAuditAgentUsername).trim().toLowerCase() === String(username || '').trim().toLowerCase()) {
+        this.selectedAuditAgentUsername = null;
+        const detailSection = document.getElementById('modal-agent-detail-section');
+        if (detailSection) detailSection.style.display = 'none';
+      }
+
+      await this.getCachedUsers(true);
+      await window.BulaPayDB.getRoutes(true);
+
+      // Refrescar de inmediato modal de personal, tarjetas, progreso en vivo, mapa y modal de agentes activos
       await this.openEditRouteModal(routeId);
       await this.renderManageRoutesList();
       await this.renderDashboard();
       await this.initMapRouteFilter();
+      await this.updateMapMarkers();
+      await this.filterModalAgents();
     } catch (err) {
       console.error(err);
       const errorMsg = err.message || err.details || JSON.stringify(err);
@@ -5936,8 +6014,8 @@ const supervisorModule = {
     const password = passwordInput.value;
 
     try {
-      // Validar si el usuario ya existe
-      const existingUser = await window.BulaPayDB.getUserByUsername(username);
+      // Validar si el usuario ya existe en Supabase
+      const existingUser = await window.BulaPayDB.getUserByUsername(username, true);
       if (existingUser) {
         alert(`❌ El nombre de usuario "${username}" ya está registrado.`);
         return;
@@ -5948,8 +6026,11 @@ const supervisorModule = {
         alert('❌ Sesión de supervisor no válida. Inicie sesión nuevamente.');
         return;
       }
-      
-      // Guardar agente
+
+      // Desvincular al responsable anterior de la ruta (conservando su historial) para evitar duplicados y nombres concatenados
+      await window.BulaPayDB.clearRouteCurrentAgents(routeId, username);
+
+      // Guardar nuevo agente responsable de la ruta
       const newAgent = {
         username: username,
         password: password,
@@ -5966,25 +6047,25 @@ const supervisorModule = {
 
       await window.BulaPayDB.saveUser(newAgent);
 
-      // Sincronizar campos concatenados en la tabla routes
-      const allUsers = await this.getCachedUsers(true); // Force refresh cache!
-      const allRouteAgents = allUsers.filter(u => u.routeId === routeId && u.role === 'Agente de Ruta');
-      
-      const usernames = allRouteAgents.map(a => a.username).join(', ');
-      const names = allRouteAgents.map(a => a.name).join(', ');
+      // Registrar únicamente al nuevo agente como responsable activo en la tabla routes (sin concatenar anteriores)
+      await window.BulaPayDB.updateRouteAgents(routeId, username, name);
 
-      await window.BulaPayDB.updateRouteAgents(routeId, usernames, names);
+      this.cachedUsers = null;
+      await this.getCachedUsers(true);
+      await window.BulaPayDB.getRoutes(true);
 
-      alert(`✅ Agente "${name}" registrado y asignado con éxito.`);
+      alert(`✅ Agente "${name}" registrado y asignado como responsable activo de la ruta.`);
       
       // Limpiar formulario del modal
       document.getElementById('form-modal-add-agent').reset();
 
-      // Recargar modal, listado de rutas y dashboard
+      // Refrescar todas las vistas: modal de personal, tarjetas, progreso en vivo, mapa y modal de agentes activos
       await this.openEditRouteModal(routeId);
       await this.renderManageRoutesList();
       await this.renderDashboard();
       await this.initMapRouteFilter();
+      await this.updateMapMarkers();
+      await this.filterModalAgents();
     } catch (err) {
       console.error(err);
       const errorMsg = err.message || err.details || JSON.stringify(err);

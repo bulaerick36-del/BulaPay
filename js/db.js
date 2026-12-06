@@ -992,29 +992,6 @@ const db = {
         supervisor: u.supervisor_id || u.supervisor || null
       }));
 
-      // Solo para el supervisor heredado 'erick26' (o Superadmin) asegurar agentes legacy si faltan en BD
-      const activeSupLower = String((this.isSupervisorRole(currentUser) ? currentUser.username : (currentUser.supervisor_id || currentUser.supervisor)) || '').trim().toLowerCase();
-      if (this.isMasterUser(currentUser) || activeSupLower === 'erick26') {
-        const systemAgents = [
-          { username: 'carlos26', password: '123', name: 'Carlo Mario Galindo', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1790996024915', route_id: 'route_1790996024915' },
-          { username: 'cesar26', password: '123', name: 'Cesar baleta', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1791162272449', route_id: 'route_1791162272449' },
-          { username: 'jesus26', password: '123', name: 'Jesús Alberto galindo', role: 'Agente de Ruta', supervisor: 'erick26', supervisor_id: 'erick26', routeId: 'route_1791163029766', route_id: 'route_1791163029766' }
-        ];
-
-        systemAgents.forEach(sa => {
-          const exists = userList.some(u => String(u.username || '').toLowerCase() === sa.username.toLowerCase());
-          if (!exists) {
-            userList.push(sa);
-          } else {
-            const target = userList.find(u => String(u.username || '').toLowerCase() === sa.username.toLowerCase());
-            if (target && !target.routeId) {
-              target.routeId = sa.routeId;
-              target.route_id = sa.route_id;
-            }
-          }
-        });
-      }
-
       return userList;
     });
   },
@@ -3575,9 +3552,12 @@ const db = {
     const scope = this.getSupervisorScope();
     if (!scope.isMaster && !scope.supId) throw new Error('Sin supervisor autenticado');
 
+    const cleanUsername = (agentUsernames && String(agentUsernames).trim()) ? String(agentUsernames).trim() : null;
+    const cleanName = (agentNames && String(agentNames).trim()) ? String(agentNames).trim() : null;
+
     let q = supabase
       .from('routes')
-      .update({ agentUsername: agentUsernames, agentName: agentNames })
+      .update({ agentUsername: cleanUsername, agentName: cleanName })
       .eq('id', routeId);
     if (!scope.isMaster && scope.supId) {
       q = q.eq('supervisor_id', scope.supId);
@@ -3588,6 +3568,166 @@ const db = {
       console.error(`Error al actualizar agentes de la ruta "${routeId}" en Supabase:`, error);
       throw error;
     }
+  },
+
+  async clearRouteCurrentAgents(routeId, exceptUsername = null) {
+    const cleanRouteId = routeId ? String(routeId).trim() : null;
+    if (!cleanRouteId) return;
+    const exceptLower = exceptUsername ? String(exceptUsername).trim().toLowerCase() : null;
+
+    const supabase = await initSupabase();
+    const scope = this.getSupervisorScope();
+    if (!scope.isMaster && !scope.supId) throw new Error('Sin supervisor autenticado');
+
+    // Desvincular sin eliminar registros ni historial de cobros/cartones
+    const currentUsers = await this.getUsers(true);
+    const toUnlink = (currentUsers || []).filter(u => {
+      if (!u) return false;
+      const uRoute = String(u.routeId || u.route_id || u.ruta_id || '').trim();
+      const roleLower = String(u.role || u.rol || '').trim().toLowerCase();
+      const isAgent = roleLower === 'agente de ruta' || roleLower === 'agent';
+      const uLower = String(u.username || '').trim().toLowerCase();
+      return isAgent && uRoute === cleanRouteId && (!exceptLower || uLower !== exceptLower);
+    });
+
+    for (const ag of toUnlink) {
+      const agUser = String(ag.username || '').trim();
+      if (!agUser) continue;
+
+      let qUser = supabase
+        .from('users')
+        .update({ routeId: null })
+        .eq('username', agUser);
+      if (!scope.isMaster && scope.supId) {
+        qUser = qUser.or(`supervisor_id.eq."${scope.supId}",supervisor.eq."${scope.supId}"`);
+      }
+      const { error: uErr } = await qUser;
+      if (uErr) {
+        await supabase.from('users').update({ routeId: null }).ilike('username', agUser);
+      }
+
+      try {
+        let qAg = supabase
+          .from('agentes_ruta')
+          .update({ ruta_id: null, estado: 'inactivo' })
+          .ilike('username', agUser);
+        if (!scope.isMaster && scope.supId) qAg = qAg.eq('supervisor_id', scope.supId);
+        await qAg;
+      } catch (_) {}
+    }
+
+    // Limpiar respaldo local para evitar caché obsoleta
+    try {
+      const unlinkedSet = new Set(toUnlink.map(u => String(u.username || '').trim().toLowerCase()));
+      const localUsers = JSON.parse(localStorage.getItem('bulapay_users') || '[]');
+      if (Array.isArray(localUsers) && unlinkedSet.size > 0) {
+        let changed = false;
+        localUsers.forEach(u => {
+          if (u && unlinkedSet.has(String(u.username || '').trim().toLowerCase())) {
+            u.routeId = null;
+            u.route_id = null;
+            changed = true;
+          }
+        });
+        if (changed) localStorage.setItem('bulapay_users', JSON.stringify(localUsers));
+      }
+    } catch (_) {}
+
+    this.invalidateCache('users_');
+    this.invalidateCache('routes_');
+    this.invalidateCache('scope_');
+  },
+
+  async unlinkAgentFromRoute(username, routeId) {
+    const cleanUser = String(username || '').trim();
+    const lowerUser = cleanUser.toLowerCase();
+    const cleanRouteId = routeId ? String(routeId).trim() : null;
+    if (!cleanUser) throw new Error('Usuario de agente inválido.');
+
+    const supabase = await initSupabase();
+    const scope = this.getSupervisorScope();
+    if (!scope.isMaster && !scope.supId) throw new Error('Sin supervisor autenticado');
+
+    // 1. Limpiar asignación de ruta en 'users' conservando el usuario y todo su historial de cobros/cartones
+    let qUser = supabase
+      .from('users')
+      .update({ routeId: null })
+      .ilike('username', cleanUser);
+    if (!scope.isMaster && scope.supId) {
+      qUser = qUser.or(`supervisor_id.eq."${scope.supId}",supervisor.eq."${scope.supId}"`);
+    }
+    const { error: userErr } = await qUser;
+    if (userErr) {
+      const { error: fbErr } = await supabase
+        .from('users')
+        .update({ routeId: null })
+        .eq('username', lowerUser);
+      if (fbErr) {
+        console.error(`Error al desvincular agente "${cleanUser}" en Supabase:`, fbErr);
+        throw fbErr;
+      }
+    }
+
+    // 2. Limpiar asignación en 'agentes_ruta' si existe registro
+    try {
+      let qAg = supabase
+        .from('agentes_ruta')
+        .update({ ruta_id: null, estado: 'inactivo' })
+        .ilike('username', cleanUser);
+      if (!scope.isMaster && scope.supId) {
+        qAg = qAg.eq('supervisor_id', scope.supId);
+      }
+      await qAg;
+    } catch (_) {}
+
+    // 3. Limpiar referencia en caché local 'bulapay_users'
+    try {
+      const localUsers = JSON.parse(localStorage.getItem('bulapay_users') || '[]');
+      if (Array.isArray(localUsers)) {
+        let changed = false;
+        localUsers.forEach(u => {
+          if (u && String(u.username || '').trim().toLowerCase() === lowerUser) {
+            u.routeId = null;
+            u.route_id = null;
+            changed = true;
+          }
+        });
+        if (changed) localStorage.setItem('bulapay_users', JSON.stringify(localUsers));
+      }
+    } catch (_) {}
+
+    this.invalidateCache('users_');
+    this.invalidateCache('routes_');
+    this.invalidateCache('scope_');
+
+    // 4. Actualizar el registro de la ruta en 'routes' con el único responsable activo restante (o null)
+    if (cleanRouteId) {
+      const freshUsers = await this.getUsers(true);
+      const remainingAgents = [];
+      const seen = new Set();
+      (freshUsers || []).forEach(u => {
+        if (!u) return;
+        const rId = String(u.routeId || u.route_id || u.ruta_id || '').trim();
+        const roleLower = String(u.role || u.rol || '').trim().toLowerCase();
+        const isAgent = roleLower === 'agente de ruta' || roleLower === 'agent';
+        const uKey = String(u.username || '').trim().toLowerCase();
+        if (isAgent && uKey && uKey !== lowerUser && rId === cleanRouteId && !seen.has(uKey)) {
+          seen.add(uKey);
+          remainingAgents.push(u);
+        }
+      });
+
+      const activeAgent = remainingAgents.length > 0 ? remainingAgents[remainingAgents.length - 1] : null;
+      await this.updateRouteAgents(
+        cleanRouteId,
+        activeAgent ? activeAgent.username : null,
+        activeAgent ? activeAgent.name : null
+      );
+    }
+
+    this.invalidateCache('users_');
+    this.invalidateCache('routes_');
+    this.invalidateCache('scope_');
   },
 
   async updateRoutesSchedule(openingTime, closingTime, startDay, endDay) {
