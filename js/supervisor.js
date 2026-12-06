@@ -5635,20 +5635,20 @@ const supervisorModule = {
         card.innerHTML = `
           <div style="display: flex; justify-content: space-between; align-items: start;">
             <div>
-              <h4 style="color: white; margin: 0; font-size: 1rem;">${route.name}</h4>
-              <p style="font-size: 0.75rem; color: var(--text-secondary); margin: 0.25rem 0 0 0;">ID: ${route.id}</p>
+              <h4 style="color: #0f172a; font-weight: 700; margin: 0; font-size: 1rem;">${route.name}</h4>
+              <p style="font-size: 0.75rem; color: #334155; margin: 0.25rem 0 0 0;">ID: ${route.id}</p>
             </div>
             <span style="font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.5rem; border-radius: 4px; background: rgba(0, 245, 212, 0.1); color: var(--accent); border: 1px solid rgba(0, 245, 212, 0.2);">${route.status || 'En Ruta'}</span>
           </div>
           
           <div style="font-size: 0.8rem; display: flex; flex-direction: column; gap: 0.25rem;">
             <div>
-              <span style="color: var(--text-secondary);">Capital Base:</span>
-              <strong style="color: white;">$${capBaseVal.toLocaleString('es-CO')}</strong>
+              <span style="color: #334155; font-weight: 600;">Capital Base:</span>
+              <strong style="color: #334155; font-weight: 700;">$${capBaseVal.toLocaleString('es-CO')}</strong>
             </div>
             <div>
-              <span style="color: var(--text-secondary);">Agentes:</span>
-              <span style="color: white;">${agentsText}</span>
+              <span style="color: #334155; font-weight: 600;">Agentes:</span>
+              <span style="color: #1e293b; font-weight: 700;">${agentsText}</span>
             </div>
           </div>
 
