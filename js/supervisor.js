@@ -4636,14 +4636,20 @@ const supervisorModule = {
     feedContent.innerHTML = '';
 
     const shiftWindowFeed = window.BulaPayDB.getRouteOperationalShiftWindowSync();
+    this._lastOperationalShiftDate = shiftWindowFeed.shiftDateStr;
     const payments = await window.BulaPayDB.getPayments();
     const clients = await window.BulaPayDB.getClients();
     const routes = await window.BulaPayDB.getRoutes();
 
     // Filtra los pagos del ciclo operativo actual (6:00 AM a 5:59 AM)
-    const paymentsToday = payments
+    const paymentsToday = (payments || [])
       .filter(p => {
         if (!p) return false;
+        const pId = String(p.id || '');
+        if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
+        if (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function') {
+          return window.BulaPayDB.isRecordInOperationalShift(p, shiftWindowFeed, false);
+        }
         if (p.created_at) {
           const ms = new Date(p.created_at).getTime();
           return ms >= shiftWindowFeed.shiftStart.getTime() && ms < shiftWindowFeed.shiftEnd.getTime();
@@ -4662,20 +4668,83 @@ const supervisorModule = {
       return;
     }
 
+    const isRenovPayment = (p) => p.payment_type === 'Renovacion' || String(p.status || '').toLowerCase().includes('renov');
+    const isMassPayment = (p) => {
+      if (!p || isRenovPayment(p) || p.status === 'No Pago' || Number(p.amount || 0) <= 0) return false;
+      const pStatus = String(p.status || '').toLowerCase();
+      const pType = String(p.payment_type || p.type || '').toLowerCase();
+      const pNotes = String(p.notes || p.nota || '').toLowerCase();
+      return p.is_mass_payment === true || p.is_mass_payment === 'true' ||
+             pStatus.includes('masivo') || pType.includes('masivo') || pNotes.includes('masivo');
+    };
+
+    // Agrupar cuotas de un mismo PAGO MASIVO en un solo evento consolidado
+    const MASS_BATCH_GAP_MS = 90 * 1000;
+    const feedItems = [];
+    const activeMassBatchByKey = new Map();
+
     paymentsToday.forEach(p => {
+      if (isMassPayment(p)) {
+        const pTime = p.created_at ? new Date(p.created_at).getTime() : 0;
+        const batchKey = [
+          String(p.clientCedula || '').trim(),
+          String(p.carton_id || '').trim(),
+          String(p.agent_id || p.agentName || '').trim().toLowerCase()
+        ].join('|');
+        const existing = activeMassBatchByKey.get(batchKey);
+        const sameBatch = existing && (
+          (pTime > 0 && existing.lastTime > 0 && Math.abs(pTime - existing.lastTime) <= MASS_BATCH_GAP_MS) ||
+          (pTime === 0 && existing.lastTime === 0 && String(p.date || '') === String(existing.payment.date || ''))
+        );
+
+        if (sameBatch) {
+          const pKey = p.id ? String(p.id) : `${p.installmentNumber}_${p.amount}_${pTime}`;
+          if (!existing.seenIds.has(pKey)) {
+            existing.seenIds.add(pKey);
+            existing.count += 1;
+            existing.totalAmount += Math.round(Number(p.amount || 0));
+            if (pTime > existing.lastTime) existing.lastTime = pTime;
+          }
+        } else {
+          const pKey = p.id ? String(p.id) : `${p.installmentNumber}_${p.amount}_${pTime}`;
+          const batch = {
+            isMassGroup: true,
+            payment: p,
+            count: 1,
+            totalAmount: Math.round(Number(p.amount || 0)),
+            lastTime: pTime,
+            seenIds: new Set([pKey])
+          };
+          feedItems.push(batch);
+          activeMassBatchByKey.set(batchKey, batch);
+        }
+      } else {
+        feedItems.push({ isMassGroup: false, payment: p });
+      }
+    });
+
+    feedItems.forEach(item => {
+      const p = item.payment;
       const client = clients.find(c => c.cedula === p.clientCedula);
       const clientName = client ? client.name : `Cliente (${p.clientCedula})`;
       
-      const route = client && client.routeId ? routes.find(r => r.id === client.routeId) : null;
+      const resolvedRouteId = (client && (client.routeId || client.route_id)) || p.routeId || p.route_id || null;
+      const route = resolvedRouteId ? routes.find(r => r.id === resolvedRouteId) : null;
       const routeName = route ? route.name : 'Ruta Desconocida';
 
       const logEl = document.createElement('div');
       logEl.className = 'live-feed-log';
       
-      if (p.payment_type === 'Renovacion' || String(p.status || '').toLowerCase().includes('renov')) {
+      if (isRenovPayment(p)) {
         logEl.textContent = '📍 🔄 Agente ' + p.agentName + ' completó RENOVACIÓN / RETANQUEO: Liquidó $' + Number(p.amount).toLocaleString('es-CO') + ' del Cliente ' + clientName + ' en la ruta ' + routeName + '.';
         logEl.style.color = '#1d4ed8';
         logEl.style.borderLeftColor = '#2563eb';
+        logEl.style.fontWeight = '700';
+      } else if (item.isMassGroup) {
+        const cuotasLabel = item.count === 1 ? '1 cuota' : `${item.count} cuotas`;
+        logEl.textContent = '📍 Agente ' + p.agentName + ' realizó un pago masivo de ' + cuotasLabel + ' ($' + Number(item.totalAmount).toLocaleString('es-CO') + ') para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+        logEl.style.color = '#6d28d9';
+        logEl.style.borderLeftColor = '#7c3aed';
         logEl.style.fontWeight = '700';
       } else if (p.payment_type === 'Liquidacion' || p.liquidado) {
         logEl.textContent = '📍 ✅ Agente ' + p.agentName + ' completó LIQUIDACIÓN de crédito ($' + Number(p.amount).toLocaleString('es-CO') + ') para Cliente ' + clientName + ' en la ruta ' + routeName + '.';
@@ -4870,14 +4939,13 @@ const supervisorModule = {
 
     const now = new Date();
     const shiftWindowGlobal = window.BulaPayDB.getRouteOperationalShiftWindowSync();
+    this._lastOperationalShiftDate = shiftWindowGlobal.shiftDateStr;
     const start6AM = shiftWindowGlobal.shiftStart;
     const end6AM = shiftWindowGlobal.shiftEnd;
     const todayOpStr = shiftWindowGlobal.shiftDateStr;
 
     const seenMainPaymentIds = new Set();
-    const seenConsolidatedPaymentIds = new Set();
     const paymentsToday = [];
-    const consolidatedRoutePayments = [];
 
     (payments || []).forEach(p => {
       if (!p) return;
@@ -4903,13 +4971,10 @@ const supervisorModule = {
 
       if (!belongsToActiveRoutes) return;
 
-      if (!seenConsolidatedPaymentIds.has(pId)) {
-        seenConsolidatedPaymentIds.add(pId);
-        consolidatedRoutePayments.push(p);
-      }
-
       let isWindow = false;
-      if (p.created_at) {
+      if (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function') {
+        isWindow = window.BulaPayDB.isRecordInOperationalShift(p, shiftWindowGlobal, false);
+      } else if (p.created_at) {
         const pDate = new Date(p.created_at);
         isWindow = !isNaN(pDate.getTime()) && pDate >= start6AM && pDate < end6AM;
       } else {
@@ -4924,9 +4989,6 @@ const supervisorModule = {
     });
 
     const totalCollectedToday = paymentsToday.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
-    const consolidatedPaymentsSum = consolidatedRoutePayments.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
-    const routesCollectedFieldSum = (routes || []).reduce((sum, r) => sum + Math.round(Number(r.collected || 0)), 0);
-    const consolidatedTotalCollected = Math.max(consolidatedPaymentsSum, routesCollectedFieldSum, totalCollectedToday);
 
     const expectedClients = (clients || []).filter(c => {
       if (!c) return false;
@@ -4945,8 +5007,8 @@ const supervisorModule = {
     let progressPercent = 0;
     if (totalExpectedToday > 0 && totalCollectedToday > 0) {
       progressPercent = Math.round((totalCollectedToday / totalExpectedToday) * 100);
-    } else if (totalCapital > 0) {
-      progressPercent = Math.round((consolidatedTotalCollected / totalCapital) * 100);
+    } else if (totalCapital > 0 && totalCollectedToday > 0) {
+      progressPercent = Math.round((totalCollectedToday / totalCapital) * 100);
     }
 
     // Inyectar KPIs globales consolidados permanentemente
@@ -5011,7 +5073,6 @@ const supervisorModule = {
         });
       }
       groupedRoutes[name].capital += Number(route.capital || 0);
-      groupedRoutes[name].collected += Number(route.collected || 0);
       if (route.status === 'En Ruta') {
         groupedRoutes[name].status = 'En Ruta';
       } else if (route.status === 'Incidencia' && groupedRoutes[name].status !== 'En Ruta') {
@@ -5035,6 +5096,8 @@ const supervisorModule = {
     };
 
     const now = new Date();
+    const globalShiftRef = window.BulaPayDB.getRouteOperationalShiftWindowSync();
+    this._lastOperationalShiftDate = globalShiftRef.shiftDateStr;
 
     for (const name in groupedRoutes) {
       const gRoute = groupedRoutes[name];
@@ -5061,9 +5124,7 @@ const supervisorModule = {
       });
       
       const seenRouteTodayIds = new Set();
-      const seenRouteConsolidatedIds = new Set();
       const routePaymentsToday = [];
-      const routePaymentsConsolidated = [];
 
       (payments || []).forEach(p => {
         if (!p) return;
@@ -5103,23 +5164,23 @@ const supervisorModule = {
         }
         if (!belongsToThisRoute) return;
 
-        if (!seenRouteConsolidatedIds.has(pId)) {
-          seenRouteConsolidatedIds.add(pId);
-          routePaymentsConsolidated.push(p);
+        // Validar estrictamente si el pago pertenece al día operativo actual [6:00 AM, 5:59 AM)
+        let inWindow = false;
+        if (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function') {
+          inWindow = window.BulaPayDB.isRecordInOperationalShift(p, shiftWindow, false);
+        } else {
+          const hasExactTimestamp = !!(p.created_at || p.fecha_pago || p.fecha);
+          inWindow = hasExactTimestamp
+            ? (isTimestampInShiftWindow(p.created_at, shiftWindow) || isTimestampInShiftWindow(p.fecha_pago, shiftWindow) || isTimestampInShiftWindow(p.fecha, shiftWindow))
+            : isTimestampInShiftWindow(p.date, shiftWindow);
         }
-
-        // Validar si el pago cae dentro de la jornada operativa [6:00 AM, 5:59 AM)
-        const hasExactTimestamp = !!(p.created_at || p.fecha_pago || p.fecha);
-        const inWindow = hasExactTimestamp
-          ? (isTimestampInShiftWindow(p.created_at, shiftWindow) || isTimestampInShiftWindow(p.fecha_pago, shiftWindow) || isTimestampInShiftWindow(p.fecha, shiftWindow))
-          : isTimestampInShiftWindow(p.date, shiftWindow);
         if (inWindow && !seenRouteTodayIds.has(pId)) {
           seenRouteTodayIds.add(pId);
           routePaymentsToday.push(p);
         }
       });
 
-      // Contabilizar renovaciones virtuales (rollover de cartones) que pertenezcan a esta ruta en la jornada operativa
+      // Contabilizar renovaciones virtuales (rollover de cartones) que pertenezcan a esta ruta en la jornada operativa actual
       let routeRenewalRollovers = 0;
       const routeHandledRenewalCartons = new Set();
       routePaymentsToday.forEach(p => {
@@ -5144,17 +5205,18 @@ const supervisorModule = {
         if (rollover <= 0 && cEstado !== 'activo_por_renovacion') return;
         if (rollover <= 0) return;
 
-        const inWindow = isTimestampInShiftWindow(c.created_at, shiftWindow) || isTimestampInShiftWindow(c.fecha_apertura, shiftWindow);
+        const inWindow = (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function')
+          ? window.BulaPayDB.isRecordInOperationalShift(c, shiftWindow, false)
+          : (isTimestampInShiftWindow(c.created_at, shiftWindow) || isTimestampInShiftWindow(c.fecha_apertura, shiftWindow));
         if (!inWindow) return;
 
         if (cId) routeHandledRenewalCartons.add(cId);
         routeRenewalRollovers += rollover;
       });
 
+      // RECAUDO RECIBIDO: estrictamente el recaudo del día operativo actual (inicia en $0 cada nueva jornada)
       const totalCollectedToday = routePaymentsToday.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0) + routeRenewalRollovers;
-      const routeConsolidatedSum = routePaymentsConsolidated.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
-      // El panel global del Supervisor muestra permanentemente el flujo consolidado de cada ruta activa (Jesús, Cesar y Carlo Mario)
-      const totalRouteDisplayCollected = Math.max(routeConsolidatedSum, Math.round(Number(gRoute.collected || 0)), totalCollectedToday);
+      const totalRouteDisplayCollected = totalCollectedToday;
 
       const expectedClients = routeClients.filter(c => {
         const hasPaymentToday = routePaymentsToday.some(p => p.clientCedula === c.cedula);
@@ -5170,8 +5232,8 @@ const supervisorModule = {
       let progress = 0;
       if (totalExpectedToday > 0 && totalCollectedToday > 0) {
         progress = Math.round((totalCollectedToday / totalExpectedToday) * 100);
-      } else if (gRoute.capital > 0) {
-        progress = Math.round((totalRouteDisplayCollected / gRoute.capital) * 100);
+      } else if (gRoute.capital > 0 && totalCollectedToday > 0) {
+        progress = Math.round((totalCollectedToday / gRoute.capital) * 100);
       }
 
       let statusClass = 'en-ruta';
@@ -5254,6 +5316,20 @@ const supervisorModule = {
   },
 
   updateOperatingTimes() {
+    // Reinicio automático diario al cambiar de jornada operativa (ej. 6:00 a. m.)
+    if (window.BulaPayDB && typeof window.BulaPayDB.getRouteOperationalShiftWindowSync === 'function') {
+      const currentShiftDate = window.BulaPayDB.getRouteOperationalShiftWindowSync().shiftDateStr;
+      if (this._lastOperationalShiftDate && currentShiftDate && currentShiftDate !== this._lastOperationalShiftDate) {
+        this._lastOperationalShiftDate = currentShiftDate;
+        if (typeof window.BulaPayDB.invalidateCache === 'function') {
+          window.BulaPayDB.invalidateCache();
+        }
+        this.renderDashboard().catch(() => {});
+        this.renderLiveFeed().catch(() => {});
+        return;
+      }
+    }
+
     const cells = document.querySelectorAll('.operating-time-cell');
     if (cells.length === 0) return;
 
