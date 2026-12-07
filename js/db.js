@@ -3415,6 +3415,7 @@ const db = {
       throw error;
     }
     this.invalidateCache('routes_');
+    this.invalidateCache('scope_');
 
     const savedRoute = (data && data[0]) ? data[0] : route;
 
@@ -5103,24 +5104,59 @@ const db = {
         const baseDayMs = new Date(`${todayStr}T12:00:00-05:00`).getTime();
         const prevDayStr = new Date(baseDayMs - 86400000).toISOString().split('T')[0];
         const nextDayStr = new Date(baseDayMs + 86400000).toISOString().split('T')[0];
-        let q = supabase.from('caja_movimientos')
-          .select('*')
-          .eq('type', 'egreso_capital_asignado')
-          .gte('date', prevDayStr)
-          .lte('date', nextDayStr);
-        if (targetRouteId && targetRouteId !== 'ALL') {
-          q = q.eq('route_id', targetRouteId);
-        } else if (!scope.isMaster && activeRouteIds.size > 0) {
-          const ownedIds = (allRoutes || []).map(r => r.id).filter(Boolean);
-          if (ownedIds.length > 0) q = q.in('route_id', ownedIds);
-        } else if (!scope.isMaster && !scope.isIndependent && activeRouteIds.size === 0) {
-          q = null;
+        const buildMovQuery = (routeFilterMode = 'both') => {
+          let q = supabase.from('caja_movimientos')
+            .select('*')
+            .eq('type', 'egreso_capital_asignado')
+            .gte('date', prevDayStr)
+            .lte('date', nextDayStr);
+          if (targetRouteId && targetRouteId !== 'ALL') {
+            if (routeFilterMode === 'both') {
+              q = q.or(`route_id.eq."${targetRouteId}",routeId.eq."${targetRouteId}"`);
+            } else if (routeFilterMode === 'route_id') {
+              q = q.eq('route_id', targetRouteId);
+            } else if (routeFilterMode === 'routeId') {
+              q = q.eq('routeId', targetRouteId);
+            }
+          } else if (!scope.isMaster && activeRouteIds.size > 0) {
+            const ownedIds = (allRoutes || []).map(r => r.id).filter(Boolean);
+            if (ownedIds.length > 0 && routeFilterMode !== 'none') {
+              q = q.in(routeFilterMode === 'routeId' ? 'routeId' : 'route_id', ownedIds);
+            }
+          } else if (!scope.isMaster && !scope.isIndependent && activeRouteIds.size === 0) {
+            q = null;
+          }
+          return q;
+        };
+
+        let dbMovs = [];
+        let errMovs = null;
+        for (const mode of (targetRouteId && targetRouteId !== 'ALL' ? ['both', 'route_id', 'routeId', 'none'] : ['route_id', 'routeId', 'none'])) {
+          const qAttempt = buildMovQuery(mode);
+          if (!qAttempt) break;
+          const res = await qAttempt;
+          if (!res.error) {
+            dbMovs = res.data || [];
+            errMovs = null;
+            break;
+          }
+          errMovs = res.error;
         }
-        const { data: dbMovs, error: errMovs } = q ? await q : { data: [], error: null };
+
         if (!errMovs && dbMovs && dbMovs.length > 0) {
           const routeCapRef = Math.max(0, Math.round(Number(route?.capital || 0)));
+          const targetRouteLower = (targetRouteId && targetRouteId !== 'ALL') ? String(targetRouteId).trim().toLowerCase() : '';
+          const routeSupLower = String(route?.supervisor_id || '').trim().toLowerCase();
           dbMovs.forEach(m => {
-            if (!scope.isMaster && !this.recordBelongsToScope(m, scope)) return;
+            const mRouteLower = String(m.route_id || m.routeId || '').trim().toLowerCase();
+            if (targetRouteLower && mRouteLower && mRouteLower !== targetRouteLower) return;
+            const mSupLower = String(m.supervisor_id || m.supervisorId || '').trim().toLowerCase();
+            const mAgentLower = String(m.agent_id || m.agentId || '').trim().toLowerCase();
+            const belongsToOwnedRoute = Boolean(
+              route && targetRouteLower && mRouteLower === targetRouteLower &&
+              (!mSupLower || mSupLower === routeSupLower || (mAgentLower && activeAgentUsernames.has(mAgentLower)))
+            );
+            if (!scope.isMaster && !this.recordBelongsToScope(m, scope) && !belongsToOwnedRoute) return;
             if (m.created_at) {
               if (!this.isRecordInOperationalShift(m, shiftWindow, false)) return;
             } else if (String(m.date || '').trim().split('T')[0] !== todayStr) {
@@ -5141,7 +5177,7 @@ const db = {
               }
               todayAuditLogs.push({
                 id: m.id,
-                routeId: m.route_id,
+                routeId: m.route_id || m.routeId,
                 agentUsername: m.agent_id,
                 shiftDateStr: m.date,
                 timestamp: m.created_at || null,
@@ -5280,8 +5316,60 @@ const db = {
           : Math.max(0, Math.round(capitalAsignadoInicialFinal - capitalAsignadoUtilizadoFinal));
       }
     } else if (capitalAsignadoInicialFinal > 0) {
-      // Sin logs de auditoría: descontar siempre el capital asignado utilizado hoy del capital base
-      capitalAsignadoRemanenteFinal = Math.max(0, Math.round(capitalAsignadoInicialFinal - capitalAsignadoUtilizadoFinal));
+      // Sin logs de auditoría: verificar si routes.capital en BD ya refleja el descuento de hoy
+      // (ej. otro supervisor consultando desde otro navegador si el log aún no coincidió) para no descontar doble.
+      let handledWithoutDoubleDeduct = false;
+      if (route && targetRouteId && targetRouteId !== 'ALL' && capitalAsignadoUtilizadoFinal > 0) {
+        try {
+          const [injList, cierresList] = await Promise.all([
+            this.getCapitalInjections(targetRouteId),
+            this.getHistorialCierres(targetRouteId)
+          ]);
+          const effectiveMs = shiftWindow.effectiveStart.getTime();
+          const prevCierre = (cierresList || []).find(c => {
+            const cMs = c && (c.fecha_cierre || c.created_at) ? new Date(c.fecha_cierre || c.created_at).getTime() : 0;
+            return cMs > 0 && cMs < effectiveMs;
+          });
+          let capitalInicioJornada = 0;
+          if (prevCierre) {
+            const prevMs = new Date(prevCierre.fecha_cierre || prevCierre.created_at).getTime();
+            const prevRem = Math.max(0, Math.round(Number(
+              prevCierre.detalles?.capital_asignado_remanente ??
+              prevCierre.efectivo_inicial ??
+              0
+            )));
+            const injAfterPrev = (injList || [])
+              .filter(i => {
+                const st = String(i?.status || '').toLowerCase();
+                if (st.includes('rechaz') || st.includes('cancel')) return false;
+                const iMs = i?.created_at ? new Date(i.created_at).getTime() : (i?.date ? new Date(`${String(i.date).split('T')[0]}T12:00:00-05:00`).getTime() : 0);
+                return iMs > prevMs;
+              })
+              .reduce((s, i) => s + Math.round(Number(i?.amount || 0)), 0);
+            capitalInicioJornada = Math.max(0, prevRem + injAfterPrev);
+          } else if (Array.isArray(injList) && injList.length > 0) {
+            capitalInicioJornada = Math.max(0, injList
+              .filter(i => {
+                const st = String(i?.status || '').toLowerCase();
+                return !st.includes('rechaz') && !st.includes('cancel');
+              })
+              .reduce((s, i) => s + Math.round(Number(i?.amount || 0)), 0));
+          }
+
+          if (capitalInicioJornada > 0) {
+            if (routeCapitalBD <= Math.max(0, capitalInicioJornada - capitalAsignadoUtilizadoFinal)) {
+              // routes.capital ya fue rebajado en BD por registrarUsoCapitalAsignado
+              capitalAsignadoRemanenteFinal = routeCapitalBD;
+            } else {
+              capitalAsignadoRemanenteFinal = Math.max(0, Math.round(capitalInicioJornada - capitalAsignadoUtilizadoFinal));
+            }
+            handledWithoutDoubleDeduct = true;
+          }
+        } catch (_) {}
+      }
+      if (!handledWithoutDoubleDeduct) {
+        capitalAsignadoRemanenteFinal = Math.max(0, Math.round(capitalAsignadoInicialFinal - capitalAsignadoUtilizadoFinal));
+      }
     } else {
       capitalAsignadoRemanenteFinal = 0;
     }
@@ -5376,7 +5464,14 @@ return {
   async registrarUsoCapitalAsignado({ routeId, agentUsername, shiftDateStr, montoPrestamo, recaudoDisponible, capitalAsignadoUtilizado, capitalRemanenteNuevo, isRenewal = false }) {
     try {
       const currentUser = this.getCurrentUser();
-      const supId = this.getSupervisorId() || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
+      let routeSupId = null;
+      if (routeId) {
+        try {
+          const rObj = await this.getRouteById(routeId);
+          if (rObj && rObj.supervisor_id) routeSupId = rObj.supervisor_id;
+        } catch (_) {}
+      }
+      const supId = routeSupId || this.getSupervisorId() || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
       const cleanMontoPrestamo = Math.max(0, Math.round(Number(montoPrestamo) || 0));
       const cleanRecaudoDisponible = Math.max(0, Math.round(Number(recaudoDisponible) || 0));
       const cleanCapitalUtilizado = Math.max(0, Math.round(Number(capitalAsignadoUtilizado) || 0));
@@ -5461,6 +5556,7 @@ return {
             amount: record.capitalAsignadoUtilizado,
             agent_id: record.agentUsername,
             route_id: record.routeId,
+            routeId: record.routeId,
             supervisor_id: supId || null,
             concept: baseConcept,
             notes: `[REM:${cleanCapitalRemanente}]`,
@@ -5469,7 +5565,7 @@ return {
             capital_remanente_nuevo: cleanCapitalRemanente,
             is_renewal: record.isRenewal ? true : false
           };
-          const optionalCols = ['supervisor_id', 'is_renewal', 'capital_remanente_nuevo', 'notes', 'route_id'];
+          const optionalCols = ['supervisor_id', 'is_renewal', 'capital_remanente_nuevo', 'notes', 'route_id', 'routeId'];
           let payloadAttempt = { ...movPayload };
           for (let attempt = 0; attempt <= optionalCols.length; attempt++) {
             const { error: movErr } = await supabase.from('caja_movimientos').insert([payloadAttempt]);
