@@ -2657,15 +2657,18 @@ const agentModule = {
     // Si aún no hay fecha fin, usar startDate o today
     if (!fechaFinPlazo) {
       fechaFinPlazo = startDate ? new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate()) : todayZero;
+    } else {
+      fechaFinPlazo = new Date(fechaFinPlazo.getFullYear(), fechaFinPlazo.getMonth(), fechaFinPlazo.getDate());
     }
 
     // REGLA DE NEGOCIO: PLAZO DE 30 CUOTAS + 5 DÍAS DE GABELA
     // Fecha límite de vencimiento considerando exactamente el plazo del cartón + 5 días de gabela
     const fechaLimiteGabela = new Date(fechaFinPlazo.getFullYear(), fechaFinPlazo.getMonth(), fechaFinPlazo.getDate() + gabelaDias);
 
-    // Antigüedad dinámica en días desde la fecha_apertura real
+    // Antigüedad dinámica en días desde la fecha_apertura real (normalizada a medianoche local)
     const refStart = startDate || fechaFinPlazo;
-    const antiguedadDias = Math.max(0, Math.floor((todayZero.getTime() - refStart.getTime()) / (1000 * 60 * 60 * 24)));
+    const refStartZero = new Date(refStart.getFullYear(), refStart.getMonth(), refStart.getDate());
+    const antiguedadDias = Math.max(0, Math.floor((todayZero.getTime() - refStartZero.getTime()) / (1000 * 60 * 60 * 24)));
 
     // Chequeo de deuda pendiente real
     const outstanding = Number(client.outstanding ?? client.saldo_restante ?? client.totalDebt ?? client.total_debt ?? 0);
@@ -2738,11 +2741,14 @@ const agentModule = {
     const startDate = cartonDateStr ? this.parseLocalDate(cartonDateStr) : null;
     const explicitDueDate = client.fecha_vencimiento ? this.parseLocalDate(client.fecha_vencimiento) : null;
 
+    const startZero = startDate ? new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate()) : null;
+    const explicitDueZero = explicitDueDate ? new Date(explicitDueDate.getFullYear(), explicitDueDate.getMonth(), explicitDueDate.getDate()) : null;
+
     // CASO 1: Tenemos fecha de inicio / apertura del crédito (fecha contractual original)
-    if (startDate) {
+    if (startZero) {
       // Regla de negocio: El límite máximo de vencimiento que dispara el aviso automático es a los 2 meses y 10 días
-      const limite2Meses10Dias = new Date(startDate.getFullYear(), startDate.getMonth() + 2, startDate.getDate() + 10);
-      const diffDaysSinceStart = Math.floor((todayZero.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+      const limite2Meses10Dias = new Date(startZero.getFullYear(), startZero.getMonth() + 2, startZero.getDate() + 10);
+      const diffDaysSinceStart = Math.floor((todayZero.getTime() - startZero.getTime()) / (1000 * 60 * 60 * 24));
 
       // Solo se dispara si hoy es mayor o igual a esa fecha y han transcurrido al menos 70 días calendario desde startDate.
       // Esto blinda el sistema para que JAMÁS se dispare al mes (30-35 días) ni a los 2 meses sin los 10 días de prórroga.
@@ -2752,15 +2758,15 @@ const agentModule = {
     }
 
     // CASO 2: Cartones con fecha_vencimiento explícita (p. ej. registros alterados en pruebas o sin startDate)
-    if (explicitDueDate) {
+    if (explicitDueZero) {
       // Como el plazo ordinario con prórroga es de 1 mes + 5 días, el límite de 2 meses y 10 días se cumple
       // cuando transcurre 1 mes y 5 días adicionales de mora tras dicha fecha de vencimiento:
-      const limiteDesdeVencimiento = new Date(explicitDueDate.getFullYear(), explicitDueDate.getMonth() + 1, explicitDueDate.getDate() + 5);
-      const diffDaysAfterDue = Math.floor((todayZero.getTime() - explicitDueDate.getTime()) / (1000 * 60 * 60 * 24));
+      const limiteDesdeVencimiento = new Date(explicitDueZero.getFullYear(), explicitDueZero.getMonth() + 1, explicitDueZero.getDate() + 5);
+      const diffDaysAfterDue = Math.floor((todayZero.getTime() - explicitDueZero.getTime()) / (1000 * 60 * 60 * 24));
 
       if (todayZero >= limiteDesdeVencimiento && diffDaysAfterDue >= 35) {
-        if (startDate) {
-          const diffDaysSinceStart = Math.floor((todayZero.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+        if (startZero) {
+          const diffDaysSinceStart = Math.floor((todayZero.getTime() - startZero.getTime()) / (1000 * 60 * 60 * 24));
           if (diffDaysSinceStart >= 70) return true;
         } else {
           return true;
@@ -2768,7 +2774,7 @@ const agentModule = {
       }
 
       // Si la fecha de vencimiento en sí misma fue alterada con más de 2 meses y 10 días en el pasado:
-      const duePlus2M10D = new Date(explicitDueDate.getFullYear(), explicitDueDate.getMonth() + 2, explicitDueDate.getDate() + 10);
+      const duePlus2M10D = new Date(explicitDueZero.getFullYear(), explicitDueZero.getMonth() + 2, explicitDueZero.getDate() + 10);
       if (todayZero >= duePlus2M10D && diffDaysAfterDue >= 70) {
         return true;
       }
@@ -3779,7 +3785,8 @@ const agentModule = {
       let realStatus = 'Activo';
       let realEstado = 'activo';
 
-      const effectiveFechaApertura = activeCarton.fecha_apertura || dbClientGlobal?.fecha_apertura || activeCarton.fecha_inicio || dbClientGlobal?.fecha_inicio || activeCarton.created_at || dbClientGlobal?.created_at;
+      const effectiveFechaApertura = activeCarton.fecha_apertura || activeCarton.fecha_inicio || activeCarton.created_at || dbClientGlobal?.fecha_apertura || dbClientGlobal?.fecha_inicio || dbClientGlobal?.created_at;
+      const effectiveCreatedAt = activeCarton.created_at || activeCarton.fecha_apertura || effectiveFechaApertura || dbClientGlobal?.created_at;
 
       if (isFullyPaidByRecords) {
         realOutstanding = 0;
@@ -3795,7 +3802,9 @@ const agentModule = {
           outstanding: realOutstanding,
           totalDebt: totalDebt,
           installmentsCount: installmentsCount,
-          fecha_apertura: effectiveFechaApertura
+          fecha_apertura: effectiveFechaApertura,
+          created_at: effectiveCreatedAt,
+          fecha_vencimiento: activeCarton.fecha_vencimiento || null
         };
         const initialVenc = this.calculateCartonVencimiento(tempCartonForCheck);
         if (initialVenc.isOverdue) {
@@ -3824,7 +3833,9 @@ const agentModule = {
         totalPagado: totalPagadoReal,
         totalPagadoReal: totalPagadoReal,
         isFullyPaid: isFullyPaidByRecords,
-        fecha_apertura: effectiveFechaApertura
+        fecha_apertura: effectiveFechaApertura,
+        created_at: effectiveCreatedAt,
+        fecha_vencimiento: activeCarton.fecha_vencimiento || null
       };
 
       if (this.searchError) this.searchError.style.display = 'none';
@@ -4395,7 +4406,7 @@ const agentModule = {
     const isNewCartonWithoutPayments = realPaidCount === 0 && Number(client.outstanding) > 0;
 
     if (Number(client.outstanding) === 0) statusText = 'Crédito Cancelado';
-    else if (isNewCartonWithoutPayments && (isDayZeroCarton || String(client.estado || client.status || '').toLowerCase().includes('renov'))) statusText = 'Nuevo Crédito (Sin Abonos)';
+    else if (isNewCartonWithoutPayments && isDayZeroCarton) statusText = 'Nuevo Crédito (Sin Abonos)';
     else if (isDayZeroCarton && !isDbBlacklistedDetail) statusText = 'Al Día';
     else if (client.risk === 'Amarillo') statusText = 'Atrasado';
     else if (client.risk === 'Rojo') statusText = 'Mora Severa';

@@ -4032,7 +4032,7 @@ const db = {
           } else {
             outstanding = isNaN(outVal) ? 0 : Math.max(0, Math.round(outVal));
           }
-          const installmentsCount = Number(carton.installments_count || 1);
+          const installmentsCount = Number(carton.installments_count || carton.installmentsCount || joinedClient.installmentsCount || joinedClient.installments_count || 30);
           const installmentAmount = Number(carton.installment_amount || (installmentsCount ? Math.round(totalDebt / installmentsCount) : 0));
           const discountAmount = Number(carton.discount_amount || 0);
           const netCash = Number(carton.net_cash || (montoPrestado - discountAmount));
@@ -6653,15 +6653,23 @@ return {
           rpcSucceeded = true;
           if (rpcRes.new_carton_id) newCartonUuid = rpcRes.new_carton_id;
           if (rpcRes.new_numero_carton) newNumeroCarton = rpcRes.new_numero_carton;
+          const rpcInstallmentsCount = safeInt(payload.installmentsCount || 30, 30);
+          const rpcInstallmentAmount = safeNum(payload.installmentAmount || Math.round(newTotalDebt / rpcInstallmentsCount), 0);
           insertedCartonRecord = {
             id: newCartonUuid,
             cliente_id: String(clientId).trim(),
             numero_carton: newNumeroCarton,
+            fecha_apertura: nowIso,
+            created_at: nowIso,
             estado: 'activo_por_renovacion',
             status: 'activo_por_renovacion',
             monto_prestado: newMontoPrestado,
             total_debt: newTotalDebt,
             outstanding: newTotalDebt,
+            installments_count: rpcInstallmentsCount,
+            installmentsCount: rpcInstallmentsCount,
+            installment_amount: rpcInstallmentAmount,
+            installmentAmount: rpcInstallmentAmount,
             saldo_anterior: rolloverVal,
             rollover_amount: rolloverVal,
             route_id: routeId,
@@ -8264,14 +8272,17 @@ return {
     // Si aún no hay fecha fin, usar startDate o today
     if (!fechaFinPlazo) {
       fechaFinPlazo = startDate ? new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate()) : todayZero;
+    } else {
+      fechaFinPlazo = new Date(fechaFinPlazo.getFullYear(), fechaFinPlazo.getMonth(), fechaFinPlazo.getDate());
     }
 
     // Fecha límite de vencimiento considerando exactamente el plazo del cartón + 5 días de gabela
     const fechaLimiteGabela = new Date(fechaFinPlazo.getFullYear(), fechaFinPlazo.getMonth(), fechaFinPlazo.getDate() + gabelaDias);
 
-    // Antigüedad dinámica en días desde la fecha_apertura real
+    // Antigüedad dinámica en días desde la fecha_apertura real (normalizada a medianoche local)
     const refStart = startDate || fechaFinPlazo;
-    const antiguedadDias = Math.max(0, Math.floor((todayZero.getTime() - refStart.getTime()) / (1000 * 60 * 60 * 24)));
+    const refStartZero = new Date(refStart.getFullYear(), refStart.getMonth(), refStart.getDate());
+    const antiguedadDias = Math.max(0, Math.floor((todayZero.getTime() - refStartZero.getTime()) / (1000 * 60 * 60 * 24)));
 
     // Chequeo de deuda pendiente real
     const outstanding = Number(client.outstanding ?? client.saldo_restante ?? client.totalDebt ?? client.total_debt ?? 0);
@@ -8382,13 +8393,27 @@ return {
           }
         }
         if (rawStatus === 'pendiente' && belongsToCurrentCarton && !isLiquidationRecord) {
-          pendingRecordsMap.set(Number(p.installmentNumber), p.date);
+          // Ignorar placeholders iniciales sin reprogramar ('pay_init_*' con fecha igual a su fecha de creación)
+          // para no enmascarar el cálculo estándar de 35 días cuando el cartón envejece o tiene fecha_apertura previa.
+          const pDateStr = String(p.date || '').trim();
+          const pCreatedIsoDate = p.created_at ? String(p.created_at).split('T')[0] : '';
+          const pCreatedColDate = (p.created_at && typeof this.getColombiaOperationalDateStr === 'function')
+            ? this.getColombiaOperationalDateStr(new Date(p.created_at))
+            : '';
+          const isUnmodifiedInitPlaceholder = pId.startsWith('pay_init_') && (
+            !pCreatedIsoDate ||
+            pDateStr === pCreatedIsoDate ||
+            (pCreatedColDate && pDateStr === pCreatedColDate)
+          );
+          if (!isUnmodifiedInitPlaceholder) {
+            pendingRecordsMap.set(Number(p.installmentNumber), p.date);
+          }
         }
       });
     }
 
     const dailyStatus = [];
-    const totalInstallments = Number(client?.installmentsCount || client?.installments_count || 30); // Mostrar todo el cartón
+    const totalInstallments = Math.max(1, Number(client?.installmentsCount || client?.installments_count || 30)); // Mostrar todo el cartón
     
     // Regla de negocio "Gota a Gota":
     // El primer cobro (Cuota 1) se realiza a partir de fecha_creacion + 1 día (Día 0 tiene 0 cuotas esperadas).
