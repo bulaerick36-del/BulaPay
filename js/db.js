@@ -3864,10 +3864,11 @@ const db = {
         const scope = await this.getSupervisorScopeAsync(!!(options && options.forceRefresh));
         if (!scope.isMaster && !scope.supId && !scope.username) return [];
 
-        const [supIdResolved, resolvedRouteId, allCartones] = await Promise.all([
+        const [supIdResolved, resolvedRouteId, allCartones, listaNegraRes] = await Promise.all([
           this.getSupervisorIdForUser(currentUser),
           currentUser.routeId || currentUser.route_id ? Promise.resolve(currentUser.routeId || currentUser.route_id) : this.getActiveRouteIdForUser(currentUser),
-          this.getCartones(!!(options && options.forceRefresh))
+          this.getCartones(!!(options && options.forceRefresh)),
+          supabase.from('lista_negra').select('*').then(r => r, () => ({ data: [], error: null }))
         ]);
         const supId = supIdResolved || scope.supId;
 
@@ -3898,12 +3899,29 @@ const db = {
         }
         const rawClientsRes = await clientsQ;
 
+        const isCartonClosedOrLoss = (c) => {
+          if (!c) return true;
+          const est = String(c.estado || '').trim().toLowerCase();
+          const st = String(c.status || '').trim().toLowerCase();
+          const reason = String(c.liquidation_reason || c.motivo || '').trim().toLowerCase();
+          const checkClosedToken = (val) => (
+            val.includes('liquidado') ||
+            val.includes('cancelad') ||
+            val.includes('perdida') ||
+            val.includes('negra') ||
+            val.includes('castigado') ||
+            val.includes('renovad') ||
+            val === 'cerrado'
+          );
+          if (checkClosedToken(est) || checkClosedToken(st)) return true;
+          if (reason.includes('mora') || reason.includes('perdida') || reason.includes('venc') || reason.includes('negra') || reason.includes('castig')) return true;
+          return false;
+        };
+
         const activeStates = new Set(['activo', 'activo_por_renovacion', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
         const cartonesData = (allCartones || []).filter(c => {
-          if (!c) return false;
+          if (!c || isCartonClosedOrLoss(c)) return false;
           const st = String(c.estado || c.status || '').trim().toLowerCase();
-          const isClosed = st.includes('liquidado') || st.includes('cancelad') || st.includes('perdida') || st.includes('renovad') || st === 'cerrado';
-          if (isClosed) return false;
           const out = Number(c.outstanding != null ? c.outstanding : (c.saldo_restante != null ? c.saldo_restante : 1));
           if (activeStates.has(st)) return out > 0;
           return Number(c.outstanding || c.saldo_restante || 0) > 0;
@@ -3915,10 +3933,6 @@ const db = {
         allRawClients.forEach(c => {
           if (c && c.cedula) clientsMap.set(String(c.cedula).trim(), c);
         });
-
-        const activeCedulasInCartones = new Set(
-          (cartonesData || []).map(c => String(c.cliente_id || '').trim()).filter(Boolean)
-        );
 
         const activeCreditsList = [];
         const cartones = (cartonesData || []).slice().sort((a, b) => {
@@ -3952,24 +3966,47 @@ const db = {
         };
 
         // Pre-cargar cédulas en Lista Negra reutilizando los arrays ya obtenidos en memoria (AISLAMIENTO ESTRICTO POR RUTA/SUPERVISOR)
+        const newestActiveTimeByCedula = new Map();
+        cartones.forEach(c => {
+          if (!matchesCurrentUserScope(c.supervisor_id, c.agent_id, c.route_id || c.routeId)) return;
+          const ced = String(c.cliente_id || '').trim();
+          if (!ced) return;
+          const t = new Date(c.created_at || c.fecha_apertura || 0).getTime();
+          if (!newestActiveTimeByCedula.has(ced) || t > newestActiveTimeByCedula.get(ced)) {
+            newestActiveTimeByCedula.set(ced, t);
+          }
+        });
+
         const blacklistedCedulas = new Set();
         allRawClients.forEach(c => {
           if (!matchesCurrentUserScope(c.supervisor_id, c.agent_id, c.routeId || c.route_id)) return;
-          const st = String(c.status || c.estado || '').trim().toUpperCase();
-          const isLoss = st === 'LIQUIDADO_PERDIDA' || st === 'LIQUIDADO_MORA' || st === 'LISTA NEGRA' || st === 'CASTIGADO' || st === 'PERDIDA' || (st.includes('PERDIDA') || st.includes('NEGRA') || st.includes('LIQUIDADO_MORA') || st.includes('CASTIGADO'));
-          if (isLoss) {
+          if (this.isBlacklistedClient(c)) {
             const ced = String(c.cedula || '').trim();
-            if (ced && !activeCedulasInCartones.has(ced)) blacklistedCedulas.add(ced);
+            if (ced) blacklistedCedulas.add(ced);
           }
+        });
+        const listaNegraRows = (listaNegraRes && !listaNegraRes.error && Array.isArray(listaNegraRes.data)) ? listaNegraRes.data : [];
+        listaNegraRows.forEach(ln => {
+          if (!ln) return;
+          if (!matchesCurrentUserScope(ln.supervisor_id || ln.supervisorId, ln.agent_id || ln.agente, ln.route_id || ln.routeId)) return;
+          const ced = String(ln.cliente_id || ln.cedula || '').trim();
+          if (ced) blacklistedCedulas.add(ced);
         });
         (allCartones || []).forEach(c => {
           if (!matchesCurrentUserScope(c.supervisor_id, c.agent_id, c.route_id || c.routeId)) return;
-          const st = String(c.status || c.estado || '').trim().toUpperCase();
+          const st = String(c.status || '').trim().toUpperCase();
           const rawEst = String(c.estado || '').trim().toLowerCase();
-          const isLoss = st === 'LIQUIDADO_PERDIDA' || st === 'LIQUIDADO_MORA' || st === 'LISTA NEGRA' || st === 'CASTIGADO' || st === 'PERDIDA' || rawEst === 'liquidado_perdida' || rawEst === 'liquidado_mora';
+          const reason = String(c.liquidation_reason || c.motivo || '').trim().toLowerCase();
+          const isLoss = st === 'LIQUIDADO_PERDIDA' || st === 'LIQUIDADO_MORA' || st === 'LISTA NEGRA' || st === 'CASTIGADO' || st === 'PERDIDA' ||
+                         rawEst === 'liquidado_perdida' || rawEst === 'liquidado_mora' || rawEst === 'lista negra' || rawEst === 'castigado' ||
+                         reason.includes('mora') || reason.includes('perdida');
           if (isLoss && c.cliente_id) {
             const ced = String(c.cliente_id).trim();
-            if (ced && !activeCedulasInCartones.has(ced)) blacklistedCedulas.add(ced);
+            const lossTime = new Date(c.fecha_liquidacion || c.fecha_cierre || c.updated_at || c.created_at || 0).getTime();
+            const activeTime = newestActiveTimeByCedula.get(ced);
+            if (ced && (activeTime === undefined || lossTime >= activeTime)) {
+              blacklistedCedulas.add(ced);
+            }
           }
         });
 
@@ -9042,6 +9079,23 @@ return {
     }
   },
 
+  async _updateCartonesSafe(buildQueryFn, payload) {
+    const supabase = await initSupabase();
+    if (!supabase) return { error: null };
+    const optionalCols = ['saldo_pendiente', 'fecha_liquidacion', 'liquidation_reason', 'supervisor_atendido', 'status', 'fecha_cierre', 'updated_at', 'route_id', 'agent_id', 'supervisor_id'];
+    let attemptPayload = { ...payload };
+    for (let i = 0; i <= optionalCols.length; i++) {
+      const q = buildQueryFn(supabase.from('cartones').update(attemptPayload));
+      const { error } = await q;
+      if (!error) return { error: null };
+      const msg = String(error.message || '').toLowerCase();
+      const col = optionalCols.find(c => c in attemptPayload && msg.includes(c));
+      if (!col) return { error };
+      delete attemptPayload[col];
+    }
+    return { error: null };
+  },
+
   async liquidateCredit({ cedula, status, outstanding, totalDebt, cartonId, numeroCarton }) {
     const supabase = await initSupabase();
     const currentUser = this.getCurrentUser();
@@ -9201,6 +9255,8 @@ return {
       cartonEstadoTarget = this.determineCartonLiquidationStatus(targetCarton || clientData);
     }
 
+    const scope = this.getSupervisorScope();
+    const supIdForScope = scope.supId || clientData?.supervisor_id || currentUser?.supervisor_id || currentUser?.supervisor || null;
     try {
       const cedStr = String(cedula || '').trim();
       const moraOutstanding = isMora ? ((outstanding !== undefined && outstanding !== null && outstanding !== 0) ? Math.round(Number(outstanding)) : Math.round(Number(clientData?.outstanding || 0))) : 0;
@@ -9257,25 +9313,29 @@ return {
       } catch (eNotifSup) {
         console.warn("Aviso al notificar liquidación:", eNotifSup);
       }
-      const scope = this.getSupervisorScope();
-      const supIdForScope = scope.supId || clientData?.supervisor_id || currentUser?.supervisor_id || currentUser?.supervisor || null;
       try {
         if (cartonId) {
-          let qId = supabase.from('cartones').update(cartonUpdatePayload).eq('id', String(cartonId));
-          if (!scope.isMaster && supIdForScope) qId = qId.eq('supervisor_id', supIdForScope);
-          const { error: errCId } = await qId;
+          const { error: errCId } = await this._updateCartonesSafe((q) => {
+            let qry = q.eq('id', String(cartonId));
+            if (!scope.isMaster && supIdForScope) qry = qry.eq('supervisor_id', supIdForScope);
+            return qry;
+          }, cartonUpdatePayload);
           if (errCId) console.warn("Aviso al actualizar cartón por id en liquidateCredit:", errCId.message);
         }
         if (numeroCarton && !isNaN(Number(numeroCarton)) && supIdForScope) {
-          let qNum = supabase.from('cartones').update(cartonUpdatePayload).eq('numero_carton', Number(numeroCarton));
-          if (!scope.isMaster && supIdForScope) qNum = qNum.eq('supervisor_id', supIdForScope);
-          const { error: errCNum } = await qNum;
+          const { error: errCNum } = await this._updateCartonesSafe((q) => {
+            let qry = q.eq('numero_carton', Number(numeroCarton));
+            if (!scope.isMaster && supIdForScope) qry = qry.eq('supervisor_id', supIdForScope);
+            return qry;
+          }, cartonUpdatePayload);
           if (errCNum) console.warn("Aviso al actualizar cartón por numero_carton en liquidateCredit:", errCNum.message);
         }
         if (cedStr) {
-          let qCed = supabase.from('cartones').update(cartonUpdatePayload).eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
-          if (!scope.isMaster && supIdForScope) qCed = qCed.eq('supervisor_id', supIdForScope);
-          const { error: errCCed } = await qCed;
+          const { error: errCCed } = await this._updateCartonesSafe((q) => {
+            let qry = q.eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+            if (!scope.isMaster && supIdForScope) qry = qry.eq('supervisor_id', supIdForScope);
+            return qry;
+          }, cartonUpdatePayload);
           if (errCCed) console.warn("Aviso al actualizar cartón por cliente_id en liquidateCredit:", errCCed.message);
         }
       } catch (errDbCarton) {
@@ -9314,7 +9374,13 @@ return {
         // Preservar estrictamente el saldo real perdido y estado liquidado_perdida en cartones y clients tras el RPC (aislado por supervisor)
         if (moraOutstanding > 0) {
           try {
-            let qPresCarton = supabase.from('cartones').update({
+            await this._updateCartonesSafe((q) => {
+              let qry = cartonId
+                ? q.eq('id', String(cartonId))
+                : q.eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+              if (!scope.isMaster && supIdForScope) qry = qry.eq('supervisor_id', supIdForScope);
+              return qry;
+            }, {
               outstanding: moraOutstanding,
               saldo_pendiente: moraOutstanding,
               estado: 'liquidado_perdida',
@@ -9323,9 +9389,6 @@ return {
               updated_at: new Date().toISOString(),
               fecha_cierre: new Date().toISOString()
             });
-            qPresCarton = cartonId ? qPresCarton.eq('id', String(cartonId)) : qPresCarton.eq('cliente_id', cedStr);
-            if (!scope.isMaster && supIdForScope) qPresCarton = qPresCarton.eq('supervisor_id', supIdForScope);
-            await qPresCarton;
 
             let qPresCli = supabase.from('clients').update({
               outstanding: moraOutstanding,
@@ -9370,7 +9433,7 @@ return {
     try {
       const modusOp = await this.evaluateClientModusOperandi(cedula);
       const clientUpdatePayload = {
-        risk: modusOp ? modusOp.risk : (isMora ? 'Rojo' : 'Verde')
+        risk: isMora ? 'Rojo' : (modusOp ? modusOp.risk : 'Verde')
       };
 
       if (isPaid) {
@@ -9379,7 +9442,7 @@ return {
       } else if (isMora) {
         const currentUser = this.getCurrentUser();
         let targetRouteId = currentUser?.routeId || currentUser?.route_id || clientData?.routeId || clientData?.route_id || null;
-        let targetSupId = (currentUser && currentUser.username) ? currentUser.username : null;
+        let targetSupId = clientData?.supervisor_id || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null) || this.getSupervisorId();
         const agentUsername = currentUser?.username || clientData?.agent_id || null;
 
         if (targetRouteId) clientUpdatePayload.routeId = targetRouteId;
@@ -9436,7 +9499,9 @@ return {
         console.warn("Aviso al sanealizar tabla payments en liquidación por mora:", eMoraPay);
       }
     }
-    
+
+    this.invalidateCache('active_credits_');
+    this.invalidateCache('cartones_');
     return true;
   },
 

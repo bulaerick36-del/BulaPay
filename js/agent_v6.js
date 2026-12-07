@@ -686,7 +686,7 @@ const agentModule = {
             // Preservar saldo y estado en cartones, clients y lista_negra tras ejecución de RPC
             if (saldoRestante > 0) {
               try {
-                await supabase.from('cartones').update({
+                const postPayload = {
                   outstanding: saldoRestante,
                   saldo_pendiente: saldoRestante,
                   estado: 'liquidado_perdida',
@@ -695,7 +695,16 @@ const agentModule = {
                   updated_at: new Date().toISOString(),
                   fecha_cierre: new Date().toISOString(),
                   fecha_liquidacion: new Date().toISOString()
-                }).eq('cliente_id', cedulaStr);
+                };
+                if (window.BulaPayDB && typeof window.BulaPayDB._updateCartonesSafe === 'function') {
+                  await window.BulaPayDB._updateCartonesSafe((q) => (
+                    cartonId
+                      ? q.eq('id', String(cartonId))
+                      : q.eq('cliente_id', cedulaStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'])
+                  ), postPayload);
+                } else {
+                  await supabase.from('cartones').update(postPayload).eq('cliente_id', cedulaStr);
+                }
                 await supabase.from('clients').update({
                   outstanding: saldoRestante,
                   risk: 'Rojo'
@@ -714,12 +723,15 @@ const agentModule = {
           }
 
           // Fuerza una recarga inmediata de la interfaz (loadActiveCredits() y resumen de caja v124)
-          await window.BulaPayDB.loadActiveCredits();
+          if (typeof window.BulaPayDB.invalidateCache === 'function') {
+            window.BulaPayDB.invalidateCache();
+          }
+          await window.BulaPayDB.loadActiveCredits({ forceRefresh: true });
 
           // Actualizar inmediatamente las métricas financieras del Dashboard de forma síncrona en vivo (v124)
           await Promise.all([
             this.renderFinancialDashboard(),
-            this.updateRouteTracking(),
+            this.updateRouteTracking(true),
             typeof this.renderPaymentCardGrid === 'function' ? this.renderPaymentCardGrid() : Promise.resolve()
           ]);
 
@@ -3123,33 +3135,33 @@ const agentModule = {
       if (agentUsername) cartonUpdatePayload.agent_id = agentUsername;
 
       // Actualizar 'cartones' con el saldo pendiente real, estado 'liquidado_perdida' y vínculos obligatorios
+      const activeStatesForLiq = ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'];
+      const updateCartonSafe = async (buildQ) => {
+        if (window.BulaPayDB && typeof window.BulaPayDB._updateCartonesSafe === 'function') {
+          return await window.BulaPayDB._updateCartonesSafe(buildQ, cartonUpdatePayload);
+        }
+        return await buildQ(supabase.from('cartones').update(cartonUpdatePayload));
+      };
       try {
         if (rawTargetCartonId) {
-          const { data: cDataId, error: errId } = await supabase
-            .from('cartones')
-            .update(cartonUpdatePayload)
-            .eq('id', String(rawTargetCartonId));
-          if (errId) throw errId;
+          const { error: errId } = await updateCartonSafe((q) => q.eq('id', String(rawTargetCartonId)));
+          if (errId) console.warn("Aviso update carton por id:", errId.message || errId);
 
           if (window.BulaPayDB && window.BulaPayDB.removeLiquidacionAtendidaSync) {
             window.BulaPayDB.removeLiquidacionAtendidaSync(rawTargetCartonId);
           }
         }
         if (!isNaN(numCartonVal) && numCartonVal > 0) {
-          const { data: cDataNum, error: errNum } = await supabase
-            .from('cartones')
-            .update(cartonUpdatePayload)
-            .eq('numero_carton', numCartonVal);
-          if (errNum) throw errNum;
+          const { error: errNum } = await updateCartonSafe((q) => q.eq('numero_carton', numCartonVal));
+          if (errNum) console.warn("Aviso update carton por numero_carton:", errNum.message || errNum);
         }
         if (cedulaStr) {
-          let qCed = supabase
-            .from('cartones')
-            .update(cartonUpdatePayload)
-            .eq('cliente_id', cedulaStr);
-          if (targetSupervisorId) qCed = qCed.eq('supervisor_id', targetSupervisorId);
-          const { data: cDataCed, error: errCed } = await qCed;
-          if (errCed) throw errCed;
+          const { error: errCed } = await updateCartonSafe((q) => {
+            let qry = q.eq('cliente_id', cedulaStr).in('estado', activeStatesForLiq);
+            if (targetSupervisorId) qry = qry.eq('supervisor_id', targetSupervisorId);
+            return qry;
+          });
+          if (errCed) console.warn("Aviso update carton por cliente_id:", errCed.message || errCed);
         }
       } catch (errorCarton) {
         console.warn("Aviso al actualizar cartón en Supabase para liquidación por mora:", errorCarton.message || errorCarton);
@@ -3237,7 +3249,7 @@ const agentModule = {
 
         // Preservar estrictamente el saldo real perdido en cartones, clients y lista_negra
         if (saldoPendienteReal > 0) {
-          let qUpCartonPost = supabase.from('cartones').update({
+          const postLossPayload = {
             outstanding: saldoPendienteReal,
             saldo_pendiente: saldoPendienteReal,
             estado: 'liquidado_perdida',
@@ -3245,9 +3257,20 @@ const agentModule = {
             supervisor_atendido: false,
             updated_at: new Date().toISOString(),
             fecha_cierre: new Date().toISOString()
-          }).eq('cliente_id', cedulaStr);
-          if (targetSupervisorId) qUpCartonPost = qUpCartonPost.eq('supervisor_id', targetSupervisorId);
-          await qUpCartonPost;
+          };
+          const activeStatesPost = ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'];
+          const buildPostQ = (q) => {
+            let qry = rawTargetCartonId
+              ? q.eq('id', String(rawTargetCartonId))
+              : q.eq('cliente_id', cedulaStr).in('estado', activeStatesPost);
+            if (targetSupervisorId) qry = qry.eq('supervisor_id', targetSupervisorId);
+            return qry;
+          };
+          if (window.BulaPayDB && typeof window.BulaPayDB._updateCartonesSafe === 'function') {
+            await window.BulaPayDB._updateCartonesSafe(buildPostQ, postLossPayload);
+          } else {
+            await buildPostQ(supabase.from('cartones').update(postLossPayload));
+          }
 
           let qUpClientPost = supabase.from('clients').update({
             outstanding: saldoPendienteReal,
@@ -3348,7 +3371,7 @@ const agentModule = {
       console.log("🔄 [RECARGA INTERFAZ] Recargando cartones activos y métricas financieras...");
       await window.BulaPayDB.loadActiveCredits({ forceRefresh: true });
       await Promise.all([
-        this.updateRouteTracking(),
+        this.updateRouteTracking(true),
         this.renderFinancialDashboard()
       ]);
 
@@ -5986,34 +6009,47 @@ const agentModule = {
   // Si su estado es 'activo' o status es 'ACTIVO', se considera cliente activo.
   isClientActiveAndValid(c) {
     if (!c) return false;
-    const rawStatus = String(c.status || c.estado || '').trim().toUpperCase();
+    const rawStatus = String(c.status || '').trim().toUpperCase();
     const rawEstado = String(c.estado || '').trim().toLowerCase();
+    const rawRisk = String(c.risk || '').trim().toLowerCase();
+    const rawReason = String(c.liquidation_reason || c.motivo || '').trim().toLowerCase();
 
-    // Exclusión categórica: estados formales de liquidación definitiva o pérdida en lista negra
-    const isExcluded = rawStatus.includes('LIQUIDADO') || 
-                       rawStatus.includes('CANCELAD') || 
-                       rawStatus.includes('PERDIDA') || 
-                       rawStatus.includes('NEGRA') || 
-                       rawStatus.includes('CASTIGADO') ||
-                       rawStatus === 'SIN DEUDA ACTIVA' ||
-                       rawEstado === 'liquidado_perdida' ||
-                       rawEstado === 'liquidado_mora';
+    if (rawRisk === 'rojo' || rawRisk === 'lista negra') return false;
+    if (window.BulaPayDB && typeof window.BulaPayDB.isBlacklistedClient === 'function' && window.BulaPayDB.isBlacklistedClient(c)) {
+      return false;
+    }
 
-    if (isExcluded) return false;
+    const hasClosedKeyword = (val) => (
+      val.includes('LIQUIDADO') ||
+      val.includes('CANCELAD') ||
+      val.includes('PERDIDA') ||
+      val.includes('NEGRA') ||
+      val.includes('CASTIGADO') ||
+      val.includes('RENOVAD') ||
+      val === 'CERRADO' ||
+      val === 'SIN DEUDA ACTIVA'
+    );
+
+    if (hasClosedKeyword(rawStatus) || hasClosedKeyword(rawEstado.toUpperCase())) return false;
+    if (rawReason.includes('mora') || rawReason.includes('perdida') || rawReason.includes('venc') || rawReason.includes('negra') || rawReason.includes('castig')) {
+      return false;
+    }
+
+    const outstanding = Number(c.outstanding ?? c.saldo_restante ?? 0);
+    if (outstanding <= 0) return false;
 
     // Cartones activos, renovados, vencidos o en mora con deuda vigente
     if (rawEstado === 'activo' || rawEstado === 'activo_por_renovacion' || rawEstado === 'vencido' || rawEstado === 'en mora' || rawEstado === 'mora' || rawEstado === 'atrasado' || rawStatus === 'ACTIVO' || rawStatus === 'ACTIVO_POR_RENOVACION' || rawStatus === 'VENCIDO') {
       return true;
     }
 
-    const outstanding = Number(c.outstanding || c.saldo_restante || 0);
     const amount = Number(c.amount || c.capital_prestado || c.monto_prestado || 0);
     const totalDebt = Number(c.totalDebt || c.total_debt || c.monto_total || 0);
 
     return (outstanding > 0 || amount > 0 || totalDebt > 0);
   },
 
-  async updateRouteTracking() {
+  async updateRouteTracking(forceRefresh = false) {
     const currentUser = window.BulaPayDB.getCurrentUser();
     if (!currentUser || (currentUser.role !== 'Agente de Ruta' && currentUser.role !== 'agent' && currentUser.role !== 'Agente Independiente')) {
       const btn = document.getElementById('btn-agent-route-tracking');
@@ -6030,7 +6066,9 @@ const agentModule = {
       const currentAgentId = currentUser ? (currentUser.username || currentUser.id) : null;
       const userRouteId = currentUser ? (currentUser.routeId || currentUser.route_id) : null;
 
-      const allClients = await window.BulaPayDB.getClients();
+      const allClients = forceRefresh && typeof window.BulaPayDB.loadActiveCredits === 'function'
+        ? await window.BulaPayDB.loadActiveCredits({ forceRefresh: true })
+        : await window.BulaPayDB.getClients();
       const todayStr = this.getLocalDateString();
       const allPayments = await window.BulaPayDB.getPayments();
       
@@ -6246,7 +6284,9 @@ const agentModule = {
       const currentAgentId = currentUser ? (currentUser.username || currentUser.id) : null;
       const userRouteId = currentUser ? (currentUser.routeId || currentUser.route_id) : null;
 
-      const allClients = await window.BulaPayDB.getClients();
+      const allClients = typeof window.BulaPayDB.loadActiveCredits === 'function'
+        ? await window.BulaPayDB.loadActiveCredits({ forceRefresh: true })
+        : await window.BulaPayDB.getClients();
       const todayStr = this.getLocalDateString();
       const allPayments = await window.BulaPayDB.getPayments();
       
