@@ -870,10 +870,6 @@ const agentModule = {
         if (modal) modal.style.display = 'none';
       });
     }
-    const btnConfirmAgentCierre = document.getElementById('btn-confirm-agent-cierre');
-    if (btnConfirmAgentCierre) {
-      btnConfirmAgentCierre.addEventListener('click', () => this.confirmarCierreJornadaAgente());
-    }
 
     // Cartón de Pagos
     if (this.btnOpenPaymentCard) {
@@ -6659,89 +6655,6 @@ const agentModule = {
       });
     } else {
       alert(mensajeTexto);
-    }
-  },
-
-  async confirmarCierreJornadaAgente() {
-    const currentUser = window.BulaPayDB.getCurrentUser();
-    if (!currentUser) return;
-
-    const activeRouteId = currentUser.routeId || currentUser.route_id || (await window.BulaPayDB.getActiveRouteIdForUser(currentUser));
-    const data = this.currentCashReportData || (await window.BulaPayDB.getCierreCajaDataForRoute(activeRouteId, currentUser));
-    const recaudo = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + (data.descuentosRetenidos || 0) + (data.liquidacionesMora || 0)));
-    const prestado = Number(data.totalDesembolsado !== undefined ? data.totalDesembolsado : (data.totalPrestado + (data.desembolsosRenovacion || 0)));
-
-    let confirmRes = false;
-    if (typeof Swal !== 'undefined') {
-      const res = await Swal.fire({
-        title: '¿Confirmar Cierre de Caja?',
-        html: `Se registrará el cierre de tu jornada actual.<br><br>
-               <div style="text-align: left; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.85rem; line-height: 1.6;">
-                 <div>💼 <strong>Efectivo en Bolsillo:</strong> $${Number(data.capitalAsignadoRemanente !== undefined && data.capitalAsignadoRemanente !== null ? data.capitalAsignadoRemanente : (data.efectivoInicial || 0)).toLocaleString('es-CO')}</div>
-                 <div>💰 <strong>Total Recaudado Hoy:</strong> <span style="color:#10b981; font-weight:bold;">+$${recaudo.toLocaleString('es-CO')}</span></div>
-                 <div>📤 <strong>Total Prestado (Queda en la calle):</strong> <span style="color:#f87171; font-weight:bold;">-$${prestado.toLocaleString('es-CO')}</span></div>
-                 <div style="border-top: 1px dashed rgba(255,255,255,0.2); margin-top: 0.4rem; padding-top: 0.4rem;">
-                   🏛️ <strong>Total Efectivo Físico a Entregar:</strong> <span style="color:#38bdf8; font-weight:bold; font-size: 1.05rem;">$${data.totalEntregar.toLocaleString('es-CO')}</span>
-                 </div>
-               </div><br>
-               <span style="color:#f59e0b; font-size:0.8rem;">⚠️ Al confirmar, el contador de 'Recaudado Hoy' reiniciará inmediatamente a $0 para tu nueva jornada.</span>`,
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonText: 'Sí, Confirmar Cierre',
-        cancelButtonText: 'Cancelar',
-        confirmButtonColor: '#10b981',
-        cancelButtonColor: '#64748b',
-        background: '#0f172a',
-        color: '#fff'
-      });
-      confirmRes = res.isConfirmed;
-    } else {
-      confirmRes = confirm(`¿Confirmar cierre de caja?\nRecaudo a archivar: $${recaudo.toLocaleString('es-CO')}\nEfectivo a entregar: $${data.totalEntregar.toLocaleString('es-CO')}\nTu contador de Recaudado Hoy reiniciará a $0.`);
-    }
-
-    if (!confirmRes) return;
-
-    try {
-      await window.BulaPayDB.realizarCierreJornada({
-        routeId: activeRouteId,
-        agentId: currentUser.username,
-        tipoCierre: 'manual',
-        detalles: {
-          cerrado_por: currentUser.name || currentUser.username,
-          fecha_operativa: data.dateStr,
-          efectivo_inicial: data.efectivoInicial,
-          total_cobrado: data.totalCobrado,
-          total_prestado: data.totalPrestado,
-          efectivo_entregar: data.totalEntregar
-        }
-      });
-
-      if (typeof Swal !== 'undefined') {
-        Swal.fire({
-          title: '¡Cierre de Caja Exitoso!',
-          text: 'Tu jornada fue archivada y el recaudo de hoy se ha reiniciado a $0.',
-          icon: 'success',
-          confirmButtonColor: '#10b981',
-          background: '#0f172a',
-          color: '#fff'
-        });
-      } else {
-        alert('✅ Cierre de caja realizado con éxito. Contador de hoy reiniciado a $0.');
-      }
-
-      const modal = document.getElementById('agent-cash-report-modal');
-      if (modal) modal.style.display = 'none';
-
-      // Actualizar contadores y dashboard financiero del agente
-      if (typeof this.renderFinancialDashboard === 'function') {
-        await this.renderFinancialDashboard();
-      }
-      if (typeof this.updateCashViews === 'function') {
-        await this.updateCashViews();
-      }
-    } catch (e) {
-      console.error("Error al registrar cierre de caja del agente:", e);
-      alert('❌ Error al registrar el cierre: ' + e.message);
     }
   },
 
