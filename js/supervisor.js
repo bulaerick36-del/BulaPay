@@ -98,6 +98,18 @@ const supervisorModule = {
           if (await isAlertForCurrentSupervisor(ev.data)) {
             this.showSupervisorCierreAlert(ev.data);
           }
+        } else if (ev.data.type === 'capital-updated') {
+          if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+            window.BulaPayDB.invalidateCache('routes_');
+          }
+          const cierreModal = document.getElementById('modal-kpi-cierre-caja');
+          if (cierreModal && cierreModal.classList.contains('active')) {
+            await this.calculateCierreCaja();
+          }
+          const agentsModal = document.getElementById('modal-kpi-agents');
+          if (agentsModal && agentsModal.classList.contains('active') && this.selectedAuditAgentUsername) {
+            await this.showModalAgentDetail(this.selectedAuditAgentUsername);
+          }
         } else if (ev.data.type === 'live-feed-event' || ev.data.type === 'payment-registered' || ev.data.type === 'credit-created' || ev.data.type === 'client-updated') {
           if (!ev.data.supervisorId || await isAlertForCurrentSupervisor(ev.data)) {
             this.scheduleLiveFeedRefresh(true);
@@ -2063,6 +2075,9 @@ const supervisorModule = {
     if (!routeSelect) return;
     const reqSeq = (this._cierreCalcSeq = (this._cierreCalcSeq || 0) + 1);
     const routeId = routeSelect.value || 'ALL';
+    if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+      window.BulaPayDB.invalidateCache('routes_');
+    }
     const data = await window.BulaPayDB.getCierreCajaDataForRoute(routeId);
     if (reqSeq !== this._cierreCalcSeq) return;
 

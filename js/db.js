@@ -5100,13 +5100,14 @@ const db = {
     try {
       const supabase = await initSupabase();
       if (supabase && (scope.isMaster || scope.supId || (targetRouteId && targetRouteId !== 'ALL'))) {
+        const baseDayMs = new Date(`${todayStr}T12:00:00-05:00`).getTime();
+        const prevDayStr = new Date(baseDayMs - 86400000).toISOString().split('T')[0];
+        const nextDayStr = new Date(baseDayMs + 86400000).toISOString().split('T')[0];
         let q = supabase.from('caja_movimientos')
           .select('*')
           .eq('type', 'egreso_capital_asignado')
-          .eq('date', todayStr);
-        if (!scope.isMaster && scope.supId) {
-          q = q.eq('supervisor_id', scope.supId);
-        }
+          .gte('date', prevDayStr)
+          .lte('date', nextDayStr);
         if (targetRouteId && targetRouteId !== 'ALL') {
           q = q.eq('route_id', targetRouteId);
         } else if (!scope.isMaster && activeRouteIds.size > 0) {
@@ -5117,14 +5118,27 @@ const db = {
         }
         const { data: dbMovs, error: errMovs } = q ? await q : { data: [], error: null };
         if (!errMovs && dbMovs && dbMovs.length > 0) {
+          const routeCapRef = Math.max(0, Math.round(Number(route?.capital || 0)));
           dbMovs.forEach(m => {
             if (!scope.isMaster && !this.recordBelongsToScope(m, scope)) return;
+            if (m.created_at) {
+              if (!this.isRecordInOperationalShift(m, shiftWindow, false)) return;
+            } else if (String(m.date || '').trim().split('T')[0] !== todayStr) {
+              return;
+            }
             if (hasClosedToday) {
               const movMs = m.created_at ? new Date(m.created_at).getTime() : 0;
               if (!movMs || movMs < effectiveStartMs) return;
             }
             if (!todayAuditLogs.some(l => l.id === m.id)) {
               const isRenovDB = m.is_renewal === true || m.is_renewal === 'true' || String(m.concept || '').toLowerCase().includes('renov');
+              let parsedRem = (m.capital_remanente_nuevo !== undefined && m.capital_remanente_nuevo !== null && !isNaN(Number(m.capital_remanente_nuevo)))
+                ? Number(m.capital_remanente_nuevo)
+                : undefined;
+              if (parsedRem === undefined || (parsedRem === 0 && routeCapRef > 0)) {
+                const remMatch = String(m.notes || m.concept || '').match(/\[REM:(\d+)\]/i);
+                if (remMatch) parsedRem = Number(remMatch[1]);
+              }
               todayAuditLogs.push({
                 id: m.id,
                 routeId: m.route_id,
@@ -5134,9 +5148,7 @@ const db = {
                 capitalAsignadoUtilizado: Number(m.amount || 0),
                 montoPrestamo: Number(m.amount || 0),
                 // capital_remanente_nuevo guardado en Supabase por registrarUsoCapitalAsignado
-                capitalRemanenteNuevo: m.capital_remanente_nuevo !== undefined && m.capital_remanente_nuevo !== null
-                  ? Number(m.capital_remanente_nuevo)
-                  : undefined,
+                capitalRemanenteNuevo: parsedRem,
                 isRenewal: isRenovDB,
                 is_renewal: isRenovDB
               });
@@ -5187,8 +5199,17 @@ const db = {
 
     if (capUsadoNuevosAudit > 0 || capUsadoRenovAudit > 0) {
       // Uso nominal registrado explícitamente en auditoría / movimientos
+      const capUsadoTotalAudit = capUsadoNuevosAudit + capUsadoRenovAudit;
       prestadoCapitalFinal = Math.min(totalPrestado, capUsadoNuevosAudit);
       salidaCapitalRenovacionFinal = Math.min(desembolsosRenovacion, capUsadoRenovAudit);
+      let auditRestante = Math.max(0, capUsadoTotalAudit - prestadoCapitalFinal - salidaCapitalRenovacionFinal);
+      if (auditRestante > 0) {
+        const addNuevo = Math.min(Math.max(0, totalPrestado - prestadoCapitalFinal), auditRestante);
+        prestadoCapitalFinal += addNuevo;
+        auditRestante -= addNuevo;
+        const addRenov = Math.min(Math.max(0, desembolsosRenovacion - salidaCapitalRenovacionFinal), auditRestante);
+        salidaCapitalRenovacionFinal += addRenov;
+      }
       prestamosNuevosRecaudoFinal = Math.max(0, totalPrestado - prestadoCapitalFinal);
       desembolsosNetosRenovacionFinal = Math.max(0, desembolsosRenovacion - salidaCapitalRenovacionFinal);
     } else if (totalDesembolsado > 0) {
@@ -5227,26 +5248,36 @@ const db = {
     }
 
     // Sincronización del Capital Asignado Remanente (Efectivo en Bolsillo Real del Agente)
+    const routeCapitalBD = Math.max(0, Math.round(
+      route && route.capital !== undefined && route.capital !== null
+        ? Number(route.capital)
+        : Number(capitalBase || 0)
+    ));
     const capitalAsignadoInicialFinal = Math.round(capitalBase > 0 ? capitalBase : Number(route?.capital || 0));
 
     // El Capital Asignado Remanente (Bolsillo Actual):
-    // PRIORIDAD 1: Si hay logs del día con capitalRemanenteNuevo >= 0 → remanente explícito y exacto
-    //              (registros nuevos post-migración donde registrarUsoCapitalAsignado lo guardó)
-    // PRIORIDAD 2: Logs del día sin remanente o anteriores
-    //              → siempre calcular: capitalBase - sum(capitalAsignadoUtilizado)
-    // PRIORIDAD 3: Sin logs → descontar igualmente el capital asignado utilizado del capital base
+    // PRIORIDAD 1: Si hay logs del día con capitalRemanenteNuevo > 0 → remanente explícito y exacto
+    //              (registros donde registrarUsoCapitalAsignado lo guardó)
+    // PRIORIDAD 2: Si el log tiene capitalRemanenteNuevo === 0:
+    //              validar contra route.capital en BD para evitar que un DEFAULT 0 de columna omitida tumbe el saldo a $0
+    // PRIORIDAD 3: Si hay log sin remanente válido, registrarUsoCapitalAsignado ya actualizó routes.capital en BD
+    // PRIORIDAD 4: Sin logs → descontar el capital asignado utilizado hoy del capital base
     let capitalAsignadoRemanenteFinal = 0;
     if (todayAuditLogs.length > 0) {
       const lastLog = todayAuditLogs[todayAuditLogs.length - 1];
-      const remLog = (lastLog && lastLog.capitalRemanenteNuevo !== undefined && lastLog.capitalRemanenteNuevo !== null)
+      const remLog = (lastLog && lastLog.capitalRemanenteNuevo !== undefined && lastLog.capitalRemanenteNuevo !== null && !isNaN(Number(lastLog.capitalRemanenteNuevo)))
         ? Number(lastLog.capitalRemanenteNuevo)
         : -1;
-      if (remLog >= 0) {
-        // Remanente explícito del log (registro nuevo post-migración) → fuente de verdad
+      if (remLog > 0) {
+        // Remanente explícito positivo del log → fuente de verdad
         capitalAsignadoRemanenteFinal = Math.round(remLog);
+      } else if (remLog === 0) {
+        capitalAsignadoRemanenteFinal = routeCapitalBD > 0 ? routeCapitalBD : 0;
       } else {
-        // Log existe pero sin capitalRemanenteNuevo válido → calcular siempre desde capitalBase - capitalUtilizado
-        capitalAsignadoRemanenteFinal = Math.max(0, Math.round(capitalAsignadoInicialFinal - capitalAsignadoUtilizadoFinal));
+        // Log existe pero sin capitalRemanenteNuevo válido → routes.capital en BD ya refleja el descuento de registrarUsoCapitalAsignado
+        capitalAsignadoRemanenteFinal = routeCapitalBD > 0
+          ? routeCapitalBD
+          : Math.max(0, Math.round(capitalAsignadoInicialFinal - capitalAsignadoUtilizadoFinal));
       }
     } else if (capitalAsignadoInicialFinal > 0) {
       // Sin logs de auditoría: descontar siempre el capital asignado utilizado hoy del capital base
@@ -5351,12 +5382,14 @@ return {
       const cleanCapitalUtilizado = Math.max(0, Math.round(Number(capitalAsignadoUtilizado) || 0));
       const cleanCapitalRemanente = Math.max(0, Math.round(Number(capitalRemanenteNuevo) || 0));
 
+      const effectiveShiftDate = String(shiftDateStr || this.getColombiaOperationalDateStr(new Date()));
+
       const record = {
         id: 'cap_uso_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
         supervisorId: supId || null,
         routeId: String(routeId || ''),
         agentUsername: String(agentUsername || ''),
-        shiftDateStr: String(shiftDateStr || ''),
+        shiftDateStr: effectiveShiftDate,
         montoPrestamo: cleanMontoPrestamo,
         recaudoDisponible: cleanRecaudoDisponible,
         capitalAsignadoUtilizado: cleanCapitalUtilizado,
@@ -5376,9 +5409,13 @@ return {
         try {
           const supabase = await initSupabase();
           if (supabase) {
-            let qUp = supabase.from('routes').update({ capital: cleanCapitalRemanente }).eq('id', routeId);
-            if (supId) qUp = qUp.eq('supervisor_id', supId);
-            await qUp;
+            const { error: errUpRoute } = await supabase
+              .from('routes')
+              .update({ capital: cleanCapitalRemanente })
+              .eq('id', routeId);
+            if (errUpRoute) {
+              console.warn("Aviso al actualizar capital de ruta en Supabase:", errUpRoute);
+            }
           }
         } catch (eUpRoute) {
           console.warn("Aviso al actualizar capital de ruta en Supabase:", eUpRoute);
@@ -5387,6 +5424,14 @@ return {
           const cachedRoute = this.routesCache.find(r => String(r.id) === String(routeId));
           if (cachedRoute) cachedRoute.capital = cleanCapitalRemanente;
         }
+        try {
+          const localRoutes = JSON.parse(localStorage.getItem('bulapay_routes') || '[]');
+          const lrIdx = Array.isArray(localRoutes) ? localRoutes.findIndex(r => String(r.id) === String(routeId)) : -1;
+          if (lrIdx !== -1) {
+            localRoutes[lrIdx].capital = cleanCapitalRemanente;
+            localStorage.setItem('bulapay_routes', JSON.stringify(localRoutes));
+          }
+        } catch (_) {}
         try {
           const cachedActive = JSON.parse(localStorage.getItem('bulapay_active_route') || 'null');
           if (cachedActive && String(cachedActive.id) === String(routeId)) {
@@ -5407,6 +5452,9 @@ return {
       try {
         const supabase = await initSupabase();
         if (supabase) {
+          const baseConcept = record.isRenewal
+            ? `Uso de Capital Asignado por Renovación ($${record.capitalAsignadoUtilizado})`
+            : `Uso de Capital Asignado Autorizado por Agente ($${record.capitalAsignadoUtilizado})`;
           const movPayload = {
             id: record.id,
             type: 'egreso_capital_asignado',
@@ -5414,22 +5462,28 @@ return {
             agent_id: record.agentUsername,
             route_id: record.routeId,
             supervisor_id: supId || null,
-            concept: record.isRenewal
-              ? `Uso de Capital Asignado por Renovación ($${record.capitalAsignadoUtilizado})`
-              : `Uso de Capital Asignado Autorizado por Agente ($${record.capitalAsignadoUtilizado})`,
+            concept: baseConcept,
+            notes: `[REM:${cleanCapitalRemanente}]`,
             date: record.shiftDateStr,
             created_at: record.timestamp,
             capital_remanente_nuevo: cleanCapitalRemanente,
             is_renewal: record.isRenewal ? true : false
           };
-          let { error: movErr } = await supabase.from('caja_movimientos').insert([movPayload]);
-          if (movErr) {
+          const optionalCols = ['supervisor_id', 'is_renewal', 'capital_remanente_nuevo', 'notes', 'route_id'];
+          let payloadAttempt = { ...movPayload };
+          for (let attempt = 0; attempt <= optionalCols.length; attempt++) {
+            const { error: movErr } = await supabase.from('caja_movimientos').insert([payloadAttempt]);
+            if (!movErr) break;
             const msg = String(movErr.message || '').toLowerCase();
-            const fallbackMov = { ...movPayload };
-            if (msg.includes('supervisor_id')) delete fallbackMov.supervisor_id;
-            if (msg.includes('is_renewal')) delete fallbackMov.is_renewal;
-            if (msg.includes('capital_remanente_nuevo')) delete fallbackMov.capital_remanente_nuevo;
-            await supabase.from('caja_movimientos').insert([fallbackMov]);
+            const colToStrip = optionalCols.find(col => col in payloadAttempt && msg.includes(col));
+            if (!colToStrip) {
+              console.warn("Aviso al insertar egreso_capital_asignado en caja_movimientos:", movErr.message);
+              break;
+            }
+            delete payloadAttempt[colToStrip];
+            if (!('capital_remanente_nuevo' in payloadAttempt) && !('notes' in payloadAttempt)) {
+              payloadAttempt.concept = `${baseConcept} [REM:${cleanCapitalRemanente}]`;
+            }
           }
         }
       } catch (eDb) {

@@ -5075,7 +5075,7 @@ const agentModule = {
           await window.BulaPayDB.registrarUsoCapitalAsignado({
             routeId: effectiveRouteId,
             agentUsername: currentUser.username,
-            shiftDateStr: fondosInfo.shiftDateStr || new Date().toISOString().split('T')[0],
+            shiftDateStr: fondosInfo.shiftDateStr || (typeof window.BulaPayDB.getColombiaOperationalDateStr === 'function' ? window.BulaPayDB.getColombiaOperationalDateStr(new Date()) : new Date().toISOString().split('T')[0]),
             montoPrestamo: montoValidar,
             recaudoDisponible: recaudoDisponibleHoy,
             capitalAsignadoUtilizado: capitalAsignadoAUsar,
