@@ -435,7 +435,9 @@ const db = {
     // Supervisor / Comercio
     if (rSup && scope.allowedSupervisorIds && scope.allowedSupervisorIds.has(rSup)) return true;
     if (rRoute && scope.allowedRouteIds && scope.allowedRouteIds.has(rRoute)) return true;
-    if (rAgent && ((scope.allowedAgentUsernames && scope.allowedAgentUsernames.has(rAgent)) || (scope.supIdLower && rAgent === scope.supIdLower))) return true;
+    if (rAgent && ((scope.allowedAgentUsernames && scope.allowedAgentUsernames.has(rAgent)) || (scope.allowedAgentNames && scope.allowedAgentNames.has(rAgent)) || (scope.supIdLower && rAgent === scope.supIdLower))) return true;
+    const rAgentName = String(rec.agentName || '').trim().toLowerCase();
+    if (rAgentName && scope.allowedAgentNames && scope.allowedAgentNames.has(rAgentName)) return true;
     return false;
   },
 
@@ -6284,6 +6286,33 @@ return {
       console.warn("Excepción al registrar cuotas pendientes iniciales:", ePay?.message);
     }
 
+    this.invalidateCache();
+
+    // Notificar en tiempo real al panel del supervisor y vistas activas (Préstamo / Crédito Nuevo)
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('bulapay-credit-created', {
+          detail: { clientId: cedulaStr, clientName: client.name, amount: montoPrestado, routeId, agentId, supervisorId, timestamp: nowIso }
+        }));
+        window.dispatchEvent(new CustomEvent('bulapay-client-updated', { detail: { clientId: cedulaStr } }));
+      } catch (_) {}
+      try {
+        const bc = new BroadcastChannel('bulapay_sync');
+        bc.postMessage({
+          type: 'live-feed-event',
+          eventType: 'prestamo',
+          supervisorId: supervisorId || null,
+          routeId: routeId || null,
+          agentId: agentId || null,
+          clientCedula: cedulaStr,
+          clientName: client.name || cedulaStr,
+          amount: montoPrestado,
+          timestamp: nowIso
+        });
+        bc.close();
+      } catch (_) {}
+    }
+
     return {
       ...(clientDbRecord || clientPayload),
       amount: montoPrestado,
@@ -6876,6 +6905,21 @@ return {
         window.dispatchEvent(new CustomEvent('bulapay-payment-registered', { detail: { clientId, amount: rolloverVal, type: isRenov ? 'renovacion' : 'credito' } }));
         window.dispatchEvent(new CustomEvent('bulapay-client-updated', { detail: { clientId } }));
       } catch (eEvt) {}
+      try {
+        const bc = new BroadcastChannel('bulapay_sync');
+        bc.postMessage({
+          type: 'live-feed-event',
+          eventType: isRenov ? 'renovacion' : 'prestamo',
+          supervisorId: supervisorId || null,
+          routeId: routeId || null,
+          agentId: agentId || null,
+          clientCedula: clientId,
+          clientName: payload.name || clientId,
+          amount: newMontoPrestado,
+          timestamp: nowIso
+        });
+        bc.close();
+      } catch (_) {}
     }
 
     // Notificar al supervisor de renovación / retanqueo exitoso
@@ -7329,13 +7373,30 @@ return {
             return [];
           }
         } else if (supId) {
-          query = query.eq('supervisor_id', supId);
+          const clauses = [];
+          if (scope.supVariants && scope.supVariants.length > 0) {
+            scope.supVariants.forEach(s => clauses.push(`supervisor_id.eq."${s}"`));
+          } else {
+            clauses.push(`supervisor_id.eq."${supId}"`);
+          }
+          if (scope.allowedRouteIdsRaw && scope.allowedRouteIdsRaw.length > 0) {
+            clauses.push(`route_id.in.(${scope.allowedRouteIdsRaw.map(x => `"${x}"`).join(',')})`);
+          }
+          if (scope.allowedAgentUsernamesRaw && scope.allowedAgentUsernamesRaw.length > 0) {
+            clauses.push(`agent_id.in.(${scope.allowedAgentUsernamesRaw.map(x => `"${x}"`).join(',')})`);
+          }
+          query = query.or(clauses.join(','));
         } else {
           return [];
         }
       }
       
-      const { data, error } = await query;
+      let { data, error } = await query;
+      if (error && !scope.isMaster && supId) {
+        const fbRes = await supabase.from('payments').select('*').eq('supervisor_id', supId);
+        data = fbRes.data;
+        error = fbRes.error;
+      }
       if (error) {
         console.error("Error al obtener pagos en Supabase:", error);
         return [];
@@ -7608,8 +7669,23 @@ return {
 
     this.invalidateCache();
     
-    // Dispatch custom event to notify supervisor SPA & agent UI in real-time
+    // Dispatch custom event & BroadcastChannel to notify supervisor SPA & agent UI in real-time
     window.dispatchEvent(new CustomEvent('bulapay-payment-registered', { detail: newPayment }));
+    try {
+      const bc = new BroadcastChannel('bulapay_sync');
+      bc.postMessage({
+        type: 'live-feed-event',
+        eventType: newPayment.is_mass_payment ? 'pago_masivo' : 'recaudo',
+        supervisorId: supId || null,
+        routeId: resolvedRouteId || null,
+        agentId: agentId || null,
+        agentName: agentName || null,
+        clientCedula: newPayment.clientCedula,
+        amount: amountPaid,
+        timestamp: newPayment.created_at
+      });
+      bc.close();
+    } catch (_) {}
 
     return newPayment;
   },

@@ -79,8 +79,13 @@ const supervisorModule = {
       return false;
     };
 
+    if (this._syncBroadcastChannel) {
+      try { this._syncBroadcastChannel.close(); } catch (_) {}
+      this._syncBroadcastChannel = null;
+    }
     try {
       const bc = new BroadcastChannel('bulapay_sync');
+      this._syncBroadcastChannel = bc;
       bc.onmessage = async (ev) => {
         if (!ev.data) return;
         if (ev.data.type === 'blacklist-updated') {
@@ -92,6 +97,10 @@ const supervisorModule = {
         } else if (ev.data.type === 'cierre-jornada-campo') {
           if (await isAlertForCurrentSupervisor(ev.data)) {
             this.showSupervisorCierreAlert(ev.data);
+          }
+        } else if (ev.data.type === 'live-feed-event' || ev.data.type === 'payment-registered' || ev.data.type === 'credit-created' || ev.data.type === 'client-updated') {
+          if (!ev.data.supervisorId || await isAlertForCurrentSupervisor(ev.data)) {
+            this.scheduleLiveFeedRefresh(true);
           }
         }
       };
@@ -108,12 +117,19 @@ const supervisorModule = {
       }
     });
 
-    // Supabase Realtime para notificaciones en vivo de campo (aislado por supervisor)
+    // Supabase Realtime para notificaciones y Progreso en Vivo en tiempo real (aislado por supervisor)
     try {
       if (window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function') {
         window.BulaPayDB.getSupabaseClient().then(supabase => {
           if (supabase && typeof supabase.channel === 'function') {
-            supabase.channel('supervisor_field_alerts_live')
+            if (this._notifRealtimeChannel && typeof supabase.removeChannel === 'function') {
+              supabase.removeChannel(this._notifRealtimeChannel).catch(() => {});
+            }
+            if (this._liveFeedRealtimeChannel && typeof supabase.removeChannel === 'function') {
+              supabase.removeChannel(this._liveFeedRealtimeChannel).catch(() => {});
+            }
+
+            this._notifRealtimeChannel = supabase.channel('supervisor_field_alerts_live')
               .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bulapay_notificaciones' }, async (payload) => {
                 const row = payload.new;
                 if (row && (row.categoria === 'Liquidacion_Campo' || row.categoria === 'Cierre_Jornada')) {
@@ -132,6 +148,33 @@ const supervisorModule = {
                 }
               })
               .subscribe();
+
+            const handleLiveRowChange = async (row) => {
+              if (!row) return;
+              const pId = String(row.id || '');
+              const pStatus = String(row.status || '').trim().toLowerCase();
+              if (pId.startsWith('pay_init_') || pId.startsWith('pend_') || pStatus === 'pendiente') return;
+              const curUser = window.BulaPayDB.getCurrentUser();
+              const isMaster = curUser && window.BulaPayDB.isMasterUser && window.BulaPayDB.isMasterUser(curUser);
+              if (!isMaster) {
+                const mySupLower = String(window.BulaPayDB.getSupervisorId() || curUser?.username || '').trim().toLowerCase();
+                const rowSupLower = String(row.supervisor_id || row.supervisorId || '').trim().toLowerCase();
+                if (rowSupLower && mySupLower && rowSupLower !== mySupLower) return;
+              }
+              this.scheduleLiveFeedRefresh(true);
+            };
+
+            this._liveFeedRealtimeChannel = supabase.channel('supervisor_live_feed_realtime')
+              .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'payments' }, (payload) => {
+                handleLiveRowChange(payload.new).catch(() => {});
+              })
+              .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'cartones' }, (payload) => {
+                handleLiveRowChange(payload.new).catch(() => {});
+              })
+              .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'cartones' }, (payload) => {
+                handleLiveRowChange(payload.new).catch(() => {});
+              })
+              .subscribe();
           }
         }).catch(() => {});
       }
@@ -148,6 +191,7 @@ const supervisorModule = {
     if (isCommerce) {
       if (this.mapUpdateInterval) clearInterval(this.mapUpdateInterval);
       if (this.operatingTimeInterval) clearInterval(this.operatingTimeInterval);
+      if (this.liveFeedInterval) clearInterval(this.liveFeedInterval);
       return;
     }
     
@@ -165,6 +209,15 @@ const supervisorModule = {
     // Actualizar tiempos de operación periódicamente (cada 30 segundos)
     if (this.operatingTimeInterval) clearInterval(this.operatingTimeInterval);
     this.operatingTimeInterval = setInterval(() => this.updateOperatingTimes(), 30 * 1000);
+
+    // Respaldo de actualización en vivo cada 6 segundos para reflejar de inmediato movimientos de cualquier agente entre dispositivos
+    if (this.liveFeedInterval) clearInterval(this.liveFeedInterval);
+    this.liveFeedInterval = setInterval(() => {
+      const feedEl = document.getElementById('live-feed-content');
+      if (feedEl && !document.hidden) {
+        this.renderLiveFeed(true, true).catch(() => {});
+      }
+    }, 6 * 1000);
   },
 
   showSupervisorFieldAlert(data) {
@@ -478,13 +531,18 @@ const supervisorModule = {
       btnViewAgentClients.addEventListener('click', () => this.openAgentAuditView());
     }
 
-    // Escuchar el evento de pago registrado en tiempo real
+    // Escuchar el evento de pago, crédito o renovación registrado en tiempo real
     if (this.handlePaymentRegistered) {
       window.removeEventListener('bulapay-payment-registered', this.handlePaymentRegistered);
+      window.removeEventListener('bulapay-client-updated', this.handlePaymentRegistered);
+      window.removeEventListener('bulapay-credit-created', this.handlePaymentRegistered);
     }
     this.handlePaymentRegistered = async () => {
+      if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+        window.BulaPayDB.invalidateCache();
+      }
       await this.renderDashboard();
-      await this.renderLiveFeed();
+      await this.renderLiveFeed(true);
       await this.updateMapMarkers();
 
       const overlay = document.getElementById('modal-agent-audit-portfolio');
@@ -504,6 +562,7 @@ const supervisorModule = {
     };
     window.addEventListener('bulapay-payment-registered', this.handlePaymentRegistered);
     window.addEventListener('bulapay-client-updated', this.handlePaymentRegistered);
+    window.addEventListener('bulapay-credit-created', this.handlePaymentRegistered);
     window.addEventListener('bulapay:liquidaciones_atendidas', async () => {
       await this.refreshLiquidatedModalAndBadges(this.selectedAuditAgentUsername || this.currentLiqAgentUsername, this.currentLiqRouteId);
     });
@@ -4642,150 +4701,409 @@ const supervisorModule = {
     }
   },
 
-  // 6. FEED EN VIVO REAL DE PAGOS
-  async renderLiveFeed() {
+  // 6. FEED EN VIVO REAL DE MOVIMIENTOS (Préstamos, Renovaciones, Recaudos y Pagos Masivos)
+  scheduleLiveFeedRefresh(forceRefresh = true) {
+    if (this._liveFeedDebounceTimer) {
+      clearTimeout(this._liveFeedDebounceTimer);
+    }
+    this._liveFeedDebounceTimer = setTimeout(async () => {
+      this._liveFeedDebounceTimer = null;
+      if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+        window.BulaPayDB.invalidateCache('payments_');
+        window.BulaPayDB.invalidateCache('cartones_');
+        window.BulaPayDB.invalidateCache('clients_');
+      }
+      await this.renderLiveFeed(forceRefresh).catch(() => {});
+      await this.renderDashboard().catch(() => {});
+    }, 280);
+  },
+
+  async renderLiveFeed(forceRefresh = false, syncDashboardOnChange = false) {
     const feedContent = document.getElementById('live-feed-content');
     const feedTime = document.getElementById('live-feed-time');
     if (!feedContent) return;
 
-    feedContent.innerHTML = '';
+    if (this._isRenderingLiveFeed) return;
+    this._isRenderingLiveFeed = true;
 
-    const shiftWindowFeed = window.BulaPayDB.getRouteOperationalShiftWindowSync();
-    this._lastOperationalShiftDate = shiftWindowFeed.shiftDateStr;
-    const payments = await window.BulaPayDB.getPayments();
-    const clients = await window.BulaPayDB.getClients();
-    const routes = await window.BulaPayDB.getRoutes();
+    try {
+      const shiftWindowFeed = window.BulaPayDB.getRouteOperationalShiftWindowSync();
+      this._lastOperationalShiftDate = shiftWindowFeed.shiftDateStr;
 
-    // Filtra los pagos del ciclo operativo actual (6:00 AM a 5:59 AM)
-    const paymentsToday = (payments || [])
-      .filter(p => {
-        if (!p) return false;
-        const pId = String(p.id || '');
-        if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
-        if (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function') {
-          return window.BulaPayDB.isRecordInOperationalShift(p, shiftWindowFeed, false);
-        }
-        if (p.created_at) {
-          const ms = new Date(p.created_at).getTime();
-          return ms >= shiftWindowFeed.shiftStart.getTime() && ms < shiftWindowFeed.shiftEnd.getTime();
-        }
-        return String(p.date || '').split('T')[0] === shiftWindowFeed.shiftDateStr;
-      })
-      .sort((a, b) => {
-        const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-        const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-        return timeA - timeB;
+      if (forceRefresh && typeof window.BulaPayDB.invalidateCache === 'function') {
+        window.BulaPayDB.invalidateCache('payments_');
+        window.BulaPayDB.invalidateCache('cartones_');
+      }
+
+      const [payments, cartones, clients, routes, allUsers] = await Promise.all([
+        window.BulaPayDB.getPayments(forceRefresh),
+        typeof window.BulaPayDB.getCartones === 'function' ? window.BulaPayDB.getCartones(forceRefresh) : Promise.resolve([]),
+        window.BulaPayDB.getClients(),
+        window.BulaPayDB.getRoutes(forceRefresh),
+        this.getCachedUsers(forceRefresh)
+      ]);
+
+      // Mapas auxiliares sin filtros rígidos para resolver siempre agente, cliente y ruta reales
+      const userByKey = new Map();
+      (allUsers || []).forEach(u => {
+        if (!u) return;
+        [u.username, u.id, u.name].forEach(k => {
+          const clean = k ? String(k).trim().toLowerCase() : '';
+          if (clean && !userByKey.has(clean)) userByKey.set(clean, u);
+        });
       });
 
-    if (paymentsToday.length === 0) {
-      feedContent.innerHTML = `<div class="live-feed-log" style="color: #475569; font-style: italic; text-align: center; border-left-color: #94a3b8;">Sin actividad de cobros registrada hoy.</div>`;
-      if (feedTime) feedTime.textContent = 'Actualizado hace un momento';
-      return;
-    }
+      const routeById = new Map();
+      (routes || []).forEach(r => {
+        if (r && r.id) routeById.set(String(r.id).trim().toLowerCase(), r);
+      });
 
-    const isRenovPayment = (p) => p.payment_type === 'Renovacion' || String(p.status || '').toLowerCase().includes('renov');
-    const isMassPayment = (p) => {
-      if (!p || isRenovPayment(p) || p.status === 'No Pago' || Number(p.amount || 0) <= 0) return false;
-      const pStatus = String(p.status || '').toLowerCase();
-      const pType = String(p.payment_type || p.type || '').toLowerCase();
-      const pNotes = String(p.notes || p.nota || '').toLowerCase();
-      return p.is_mass_payment === true || p.is_mass_payment === 'true' ||
-             pStatus.includes('masivo') || pType.includes('masivo') || pNotes.includes('masivo');
-    };
+      const clientByCedula = new Map();
+      (clients || []).forEach(c => {
+        if (c && c.cedula) clientByCedula.set(String(c.cedula).trim(), c);
+      });
 
-    // Agrupar cuotas de un mismo PAGO MASIVO en un solo evento consolidado
-    const MASS_BATCH_GAP_MS = 90 * 1000;
-    const feedItems = [];
-    const activeMassBatchByKey = new Map();
-
-    paymentsToday.forEach(p => {
-      if (isMassPayment(p)) {
-        const pTime = p.created_at ? new Date(p.created_at).getTime() : 0;
-        const batchKey = [
-          String(p.clientCedula || '').trim(),
-          String(p.carton_id || '').trim(),
-          String(p.agent_id || p.agentName || '').trim().toLowerCase()
-        ].join('|');
-        const existing = activeMassBatchByKey.get(batchKey);
-        const sameBatch = existing && (
-          (pTime > 0 && existing.lastTime > 0 && Math.abs(pTime - existing.lastTime) <= MASS_BATCH_GAP_MS) ||
-          (pTime === 0 && existing.lastTime === 0 && String(p.date || '') === String(existing.payment.date || ''))
-        );
-
-        if (sameBatch) {
-          const pKey = p.id ? String(p.id) : `${p.installmentNumber}_${p.amount}_${pTime}`;
-          if (!existing.seenIds.has(pKey)) {
-            existing.seenIds.add(pKey);
-            existing.count += 1;
-            existing.totalAmount += Math.round(Number(p.amount || 0));
-            if (pTime > existing.lastTime) existing.lastTime = pTime;
-          }
-        } else {
-          const pKey = p.id ? String(p.id) : `${p.installmentNumber}_${p.amount}_${pTime}`;
-          const batch = {
-            isMassGroup: true,
-            payment: p,
-            count: 1,
-            totalAmount: Math.round(Number(p.amount || 0)),
-            lastTime: pTime,
-            seenIds: new Set([pKey])
-          };
-          feedItems.push(batch);
-          activeMassBatchByKey.set(batchKey, batch);
+      const getTimestampMs = (rec, fallbackFields = ['created_at', 'fecha_apertura', 'fecha_pago', 'fecha']) => {
+        if (!rec) return 0;
+        for (const f of fallbackFields) {
+          const val = rec[f];
+          if (!val) continue;
+          const d = new Date(val);
+          if (!isNaN(d.getTime())) return d.getTime();
         }
-      } else {
-        feedItems.push({ isMassGroup: false, payment: p });
+        return 0;
+      };
+
+      // Filtra los pagos del ciclo operativo actual (6:00 AM a 5:59 AM)
+      const paymentsToday = (payments || [])
+        .filter(p => {
+          if (!p) return false;
+          const pId = String(p.id || '');
+          const pStatusLow = String(p.status || '').trim().toLowerCase();
+          if (pId.startsWith('pay_init_') || pId.startsWith('pend_') || pStatusLow === 'pendiente') return false;
+          if (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function') {
+            return window.BulaPayDB.isRecordInOperationalShift(p, shiftWindowFeed, false);
+          }
+          const ms = getTimestampMs(p, ['created_at', 'fecha_pago', 'fecha']);
+          if (ms > 0) {
+            return ms >= shiftWindowFeed.shiftStart.getTime() && ms < shiftWindowFeed.shiftEnd.getTime();
+          }
+          return String(p.date || '').split('T')[0] === shiftWindowFeed.shiftDateStr;
+        })
+        .sort((a, b) => getTimestampMs(a) - getTimestampMs(b));
+
+      // Filtra préstamos y renovaciones creados en el ciclo operativo actual
+      const cartonesToday = (cartones || [])
+        .filter(c => {
+          if (!c) return false;
+          if (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function') {
+            return window.BulaPayDB.isRecordInOperationalShift(c, shiftWindowFeed, false);
+          }
+          const ms = getTimestampMs(c, ['created_at', 'fecha_apertura']);
+          return ms >= shiftWindowFeed.shiftStart.getTime() && ms < shiftWindowFeed.shiftEnd.getTime();
+        })
+        .sort((a, b) => getTimestampMs(a, ['created_at', 'fecha_apertura']) - getTimestampMs(b, ['created_at', 'fecha_apertura']));
+
+      // Complementar nombres de clientes liquidados/no activos desde Supabase para evitar "Cliente (cédula)"
+      const missingCedulas = new Set();
+      paymentsToday.forEach(p => {
+        const ced = String(p.clientCedula || '').trim();
+        if (ced && !clientByCedula.has(ced)) missingCedulas.add(ced);
+      });
+      cartonesToday.forEach(c => {
+        const ced = String(c.cliente_id || '').trim();
+        if (ced && !clientByCedula.has(ced)) missingCedulas.add(ced);
+      });
+      if (missingCedulas.size > 0 && typeof window.BulaPayDB.initSupabase === 'function') {
+        try {
+          const supabase = await window.BulaPayDB.initSupabase();
+          if (supabase) {
+            const { data: extraClients } = await supabase
+              .from('clients')
+              .select('cedula, name, routeId, agent_id')
+              .in('cedula', Array.from(missingCedulas));
+            (extraClients || []).forEach(ec => {
+              if (ec && ec.cedula) clientByCedula.set(String(ec.cedula).trim(), ec);
+            });
+          }
+        } catch (_) {}
       }
-    });
 
-    feedItems.forEach(item => {
-      const p = item.payment;
-      const client = clients.find(c => c.cedula === p.clientCedula);
-      const clientName = client ? client.name : `Cliente (${p.clientCedula})`;
-      
-      const resolvedRouteId = (client && (client.routeId || client.route_id)) || p.routeId || p.route_id || null;
-      const route = resolvedRouteId ? routes.find(r => r.id === resolvedRouteId) : null;
-      const routeName = route ? route.name : 'Ruta Desconocida';
+      const resolveAgentName = (rawAgentId, rawAgentName, resolvedRouteId) => {
+        const candidates = [rawAgentId, rawAgentName].filter(Boolean).map(v => String(v).trim());
+        for (const cand of candidates) {
+          const found = userByKey.get(cand.toLowerCase());
+          if (found && found.name) return found.name;
+        }
+        if (rawAgentName && String(rawAgentName).trim().toLowerCase() !== 'sistema') {
+          return String(rawAgentName).trim();
+        }
+        if (resolvedRouteId) {
+          const rt = routeById.get(String(resolvedRouteId).trim().toLowerCase());
+          if (rt && rt.agentName) return String(rt.agentName).split(',')[0].trim();
+        }
+        return candidates[0] || 'Agente';
+      };
 
-      const logEl = document.createElement('div');
-      logEl.className = 'live-feed-log';
-      
-      if (isRenovPayment(p)) {
-        logEl.textContent = '📍 🔄 Agente ' + p.agentName + ' completó RENOVACIÓN / RETANQUEO: Liquidó $' + Number(p.amount).toLocaleString('es-CO') + ' del Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = '#1d4ed8';
-        logEl.style.borderLeftColor = '#2563eb';
-        logEl.style.fontWeight = '700';
-      } else if (item.isMassGroup) {
-        const cuotasLabel = item.count === 1 ? '1 cuota' : `${item.count} cuotas`;
-        logEl.textContent = '📍 Agente ' + p.agentName + ' realizó un pago masivo de ' + cuotasLabel + ' ($' + Number(item.totalAmount).toLocaleString('es-CO') + ') para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = '#6d28d9';
-        logEl.style.borderLeftColor = '#7c3aed';
-        logEl.style.fontWeight = '700';
-      } else if (p.payment_type === 'Liquidacion' || p.liquidado) {
-        logEl.textContent = '📍 ✅ Agente ' + p.agentName + ' completó LIQUIDACIÓN de crédito ($' + Number(p.amount).toLocaleString('es-CO') + ') para Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = '#047857';
-        logEl.style.borderLeftColor = '#059669';
-        logEl.style.fontWeight = '700';
-      } else if (p.status === 'No Pago') {
-        logEl.textContent = '📍 Agente ' + p.agentName + ' reportó NO PAGO del Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = '#b91c1c';
-        logEl.style.borderLeftColor = '#dc2626';
-        logEl.style.fontWeight = '600';
-      } else {
-        logEl.textContent = '📍 Agente ' + p.agentName + ' registró un recaudo de $' + Number(p.amount).toLocaleString('es-CO') + ' para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-        logEl.style.color = p.status === 'Abonado' ? '#b45309' : '#0f172a';
-        logEl.style.borderLeftColor = p.status === 'Abonado' ? '#d97706' : '#059669';
-        logEl.style.fontWeight = '600';
+      const resolveRouteName = (rawRouteId, cedula, rawAgentId, rawAgentName) => {
+        const client = cedula ? clientByCedula.get(String(cedula).trim()) : null;
+        const agentObj = [rawAgentId, rawAgentName]
+          .filter(Boolean)
+          .map(v => userByKey.get(String(v).trim().toLowerCase()))
+          .find(Boolean);
+
+        const candidateRouteIds = [
+          rawRouteId,
+          client && (client.routeId || client.route_id),
+          agentObj && (agentObj.routeId || agentObj.route_id)
+        ].filter(Boolean);
+
+        for (const rId of candidateRouteIds) {
+          const rt = routeById.get(String(rId).trim().toLowerCase());
+          if (rt && rt.name) return rt.name;
+        }
+        return 'Ruta Desconocida';
+      };
+
+      const resolveClientName = (cedula, cartonObj = null) => {
+        const cedStr = String(cedula || '').trim();
+        const client = cedStr ? clientByCedula.get(cedStr) : null;
+        if (client && (client.name || client.nombre)) return client.name || client.nombre;
+        if (cartonObj && (cartonObj.nombre_cliente || cartonObj.name)) return cartonObj.nombre_cliente || cartonObj.name;
+        return cedStr ? `Cliente (${cedStr})` : 'Cliente';
+      };
+
+      const isRenovPayment = (p) => p.payment_type === 'Renovacion' || String(p.status || '').toLowerCase().includes('renov');
+      const isMassPayment = (p) => {
+        if (!p || isRenovPayment(p) || p.status === 'No Pago' || Number(p.amount || 0) <= 0) return false;
+        const pStatus = String(p.status || '').toLowerCase();
+        const pType = String(p.payment_type || p.type || '').toLowerCase();
+        const pNotes = String(p.notes || p.nota || '').toLowerCase();
+        return p.is_mass_payment === true || p.is_mass_payment === 'true' ||
+               pStatus.includes('masivo') || pType.includes('masivo') || pNotes.includes('masivo');
+      };
+
+      // 1. Agrupar cuotas de un mismo PAGO MASIVO en un solo evento consolidado y construir eventos de pagos
+      const MASS_BATCH_GAP_MS = 90 * 1000;
+      const feedItems = [];
+      const activeMassBatchByKey = new Map();
+      const matchedRenewalCartonIds = new Set();
+
+      const renovCartonesToday = cartonesToday.filter(c => {
+        const cEstado = String(c.estado || c.status || '').trim().toLowerCase();
+        const rollover = Number(c.saldo_anterior || c.rollover_amount || 0);
+        return cEstado === 'activo_por_renovacion' || rollover > 0;
+      });
+
+      paymentsToday.forEach(p => {
+        const pTime = getTimestampMs(p, ['created_at', 'fecha_pago', 'fecha']);
+        if (isMassPayment(p)) {
+          const batchKey = [
+            String(p.clientCedula || '').trim(),
+            String(p.carton_id || '').trim(),
+            String(p.agent_id || p.agentName || '').trim().toLowerCase()
+          ].join('|');
+          const existing = activeMassBatchByKey.get(batchKey);
+          const sameBatch = existing && (
+            (pTime > 0 && existing.lastTime > 0 && Math.abs(pTime - existing.lastTime) <= MASS_BATCH_GAP_MS) ||
+            (pTime === 0 && existing.lastTime === 0 && String(p.date || '') === String(existing.payment.date || ''))
+          );
+
+          if (sameBatch) {
+            const pKey = p.id ? String(p.id) : `${p.installmentNumber}_${p.amount}_${pTime}`;
+            if (!existing.seenIds.has(pKey)) {
+              existing.seenIds.add(pKey);
+              existing.count += 1;
+              existing.totalAmount += Math.round(Number(p.amount || 0));
+              if (pTime > existing.lastTime) {
+                existing.lastTime = pTime;
+                existing.timeMs = pTime;
+              }
+            }
+          } else {
+            const pKey = p.id ? String(p.id) : `${p.installmentNumber}_${p.amount}_${pTime}`;
+            const batch = {
+              kind: 'mass',
+              isMassGroup: true,
+              payment: p,
+              count: 1,
+              totalAmount: Math.round(Number(p.amount || 0)),
+              lastTime: pTime,
+              timeMs: pTime,
+              seenIds: new Set([pKey])
+            };
+            feedItems.push(batch);
+            activeMassBatchByKey.set(batchKey, batch);
+          }
+        } else if (isRenovPayment(p)) {
+          const ced = String(p.clientCedula || '').trim();
+          const matchedCarton = renovCartonesToday.find(rc => {
+            if (!rc || matchedRenewalCartonIds.has(String(rc.id || ''))) return false;
+            if (String(rc.cliente_id || '').trim() !== ced) return false;
+            const cTime = getTimestampMs(rc, ['created_at', 'fecha_apertura']);
+            return pTime === 0 || cTime === 0 || Math.abs(cTime - pTime) <= 3 * 60 * 1000;
+          });
+          if (matchedCarton && matchedCarton.id) {
+            matchedRenewalCartonIds.add(String(matchedCarton.id));
+          }
+          feedItems.push({
+            kind: 'renovacion',
+            payment: p,
+            carton: matchedCarton || null,
+            timeMs: Math.max(pTime, matchedCarton ? getTimestampMs(matchedCarton, ['created_at', 'fecha_apertura']) : 0)
+          });
+        } else {
+          feedItems.push({ kind: 'payment', isMassGroup: false, payment: p, timeMs: pTime });
+        }
+      });
+
+      // 2. Incorporar PRÉSTAMOS / CRÉDITOS NUEVOS y RENOVACIONES registradas en cartones hoy
+      cartonesToday.forEach(c => {
+        const cId = String(c.id || '');
+        if (cId && matchedRenewalCartonIds.has(cId)) return;
+        const cEstado = String(c.estado || c.status || '').trim().toLowerCase();
+        const rollover = Number(c.saldo_anterior || c.rollover_amount || 0);
+        const isRenovCarton = cEstado === 'activo_por_renovacion' || rollover > 0;
+        const cTime = getTimestampMs(c, ['created_at', 'fecha_apertura']);
+
+        feedItems.push({
+          kind: isRenovCarton ? 'renovacion' : 'prestamo',
+          carton: c,
+          payment: null,
+          timeMs: cTime
+        });
+      });
+
+      if (feedItems.length === 0) {
+        const emptyHtml = `<div class="live-feed-log" style="color: #475569; font-style: italic; text-align: center; border-left-color: #94a3b8;">Sin actividad de cobros registrada hoy.</div>`;
+        if (this._lastLiveFeedSignature !== 'EMPTY') {
+          this._lastLiveFeedSignature = 'EMPTY';
+          feedContent.innerHTML = emptyHtml;
+        }
+        if (feedTime) feedTime.textContent = 'Actualizado hace un momento';
+        return;
       }
-      
-      feedContent.appendChild(logEl);
-    });
 
-    feedContent.scrollTop = feedContent.scrollHeight;
+      // Ordenar cronológicamente del más antiguo al más reciente
+      feedItems.sort((a, b) => (a.timeMs || 0) - (b.timeMs || 0));
 
-    if (feedTime) {
-      const now = new Date();
-      feedTime.textContent = `Último evento: ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+      const renderedLines = [];
+      feedItems.forEach(item => {
+        const p = item.payment;
+        const c = item.carton;
+
+        let cedula = '';
+        let rawRouteId = null;
+        let rawAgentId = null;
+        let rawAgentName = null;
+
+        if (p) {
+          cedula = p.clientCedula || '';
+          rawRouteId = p.routeId || p.route_id || (c && (c.route_id || c.routeId)) || null;
+          rawAgentId = p.agent_id || p.agentId || (c && c.agent_id) || null;
+          rawAgentName = p.agentName || null;
+        } else if (c) {
+          cedula = c.cliente_id || '';
+          rawRouteId = c.route_id || c.routeId || null;
+          rawAgentId = c.agent_id || c.agentId || null;
+        }
+
+        const clientName = resolveClientName(cedula, c);
+        const routeName = resolveRouteName(rawRouteId, cedula, rawAgentId, rawAgentName);
+        const agentName = resolveAgentName(rawAgentId, rawAgentName, rawRouteId);
+
+        let text = '';
+        let color = '#0f172a';
+        let borderLeftColor = '#059669';
+        let fontWeight = '600';
+
+        if (item.kind === 'prestamo') {
+          const monto = Math.round(Number(c.monto_prestado || c.amount || 0));
+          text = '📍 💳 Agente ' + agentName + ' registró un PRÉSTAMO NUEVO de $' + monto.toLocaleString('es-CO') + ' para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          color = '#0369a1';
+          borderLeftColor = '#0284c7';
+          fontWeight = '700';
+        } else if (item.kind === 'renovacion') {
+          const nuevoMonto = c ? Math.round(Number(c.monto_prestado || c.amount || 0)) : 0;
+          const liqMonto = p ? Math.round(Number(p.amount || 0)) : Math.round(Number((c && (c.saldo_anterior || c.rollover_amount)) || 0));
+          if (nuevoMonto > 0 && liqMonto > 0) {
+            text = '📍 🔄 Agente ' + agentName + ' completó RENOVACIÓN / RETANQUEO por $' + nuevoMonto.toLocaleString('es-CO') + ' (liquidó $' + liqMonto.toLocaleString('es-CO') + ') para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          } else if (nuevoMonto > 0) {
+            text = '📍 🔄 Agente ' + agentName + ' registró una RENOVACIÓN de crédito por $' + nuevoMonto.toLocaleString('es-CO') + ' para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          } else {
+            text = '📍 🔄 Agente ' + agentName + ' completó RENOVACIÓN / RETANQUEO: Liquidó $' + liqMonto.toLocaleString('es-CO') + ' del Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          }
+          color = '#1d4ed8';
+          borderLeftColor = '#2563eb';
+          fontWeight = '700';
+        } else if (item.isMassGroup) {
+          const cuotasLabel = item.count === 1 ? '1 cuota' : `${item.count} cuotas`;
+          text = '📍 Agente ' + agentName + ' realizó un pago masivo de ' + cuotasLabel + ' ($' + Number(item.totalAmount).toLocaleString('es-CO') + ') para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          color = '#6d28d9';
+          borderLeftColor = '#7c3aed';
+          fontWeight = '700';
+        } else if (p.payment_type === 'Liquidacion' || p.liquidado) {
+          text = '📍 ✅ Agente ' + agentName + ' completó LIQUIDACIÓN de crédito ($' + Number(p.amount).toLocaleString('es-CO') + ') para Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          color = '#047857';
+          borderLeftColor = '#059669';
+          fontWeight = '700';
+        } else if (p.status === 'No Pago') {
+          text = '📍 Agente ' + agentName + ' reportó NO PAGO del Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          color = '#b91c1c';
+          borderLeftColor = '#dc2626';
+          fontWeight = '600';
+        } else {
+          text = '📍 Agente ' + agentName + ' registró un recaudo de $' + Number(p.amount).toLocaleString('es-CO') + ' para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+          color = p.status === 'Abonado' ? '#b45309' : '#0f172a';
+          borderLeftColor = p.status === 'Abonado' ? '#d97706' : '#059669';
+          fontWeight = '600';
+        }
+
+        renderedLines.push({ text, color, borderLeftColor, fontWeight, timeMs: item.timeMs || 0 });
+      });
+
+      const lastLine = renderedLines[renderedLines.length - 1];
+      const newSignature = `${renderedLines.length}|${lastLine?.timeMs || 0}|${lastLine?.text || ''}`;
+      const changed = newSignature !== this._lastLiveFeedSignature;
+
+      if (changed || feedContent.children.length === 0) {
+        this._lastLiveFeedSignature = newSignature;
+        feedContent.innerHTML = '';
+        renderedLines.forEach(entry => {
+          const logEl = document.createElement('div');
+          logEl.className = 'live-feed-log';
+          logEl.textContent = entry.text;
+          logEl.style.color = entry.color;
+          logEl.style.borderLeftColor = entry.borderLeftColor;
+          logEl.style.fontWeight = entry.fontWeight;
+          feedContent.appendChild(logEl);
+        });
+        feedContent.scrollTop = feedContent.scrollHeight;
+      }
+
+      if (feedTime) {
+        const lastEventMs = lastLine && lastLine.timeMs > 0 ? lastLine.timeMs : Date.now();
+        const eventDate = new Date(lastEventMs);
+        let formattedTime = '';
+        try {
+          formattedTime = eventDate.toLocaleTimeString('es-CO', {
+            timeZone: 'America/Bogota',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+          });
+        } catch (_) {
+          formattedTime = `${eventDate.getHours().toString().padStart(2, '0')}:${eventDate.getMinutes().toString().padStart(2, '0')}:${eventDate.getSeconds().toString().padStart(2, '0')}`;
+        }
+        feedTime.textContent = `Último evento: ${formattedTime}`;
+      }
+
+      if (syncDashboardOnChange && changed) {
+        this.renderDashboard().catch(() => {});
+      }
+    } finally {
+      this._isRenderingLiveFeed = false;
     }
   },
 
@@ -7691,6 +8009,24 @@ const supervisorModule = {
     }
     if (this.liveFeedInterval) {
       clearInterval(this.liveFeedInterval);
+      this.liveFeedInterval = null;
+    }
+    if (this._liveFeedDebounceTimer) {
+      clearTimeout(this._liveFeedDebounceTimer);
+      this._liveFeedDebounceTimer = null;
+    }
+    if (this._syncBroadcastChannel) {
+      try { this._syncBroadcastChannel.close(); } catch (_) {}
+      this._syncBroadcastChannel = null;
+    }
+    if (window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function') {
+      window.BulaPayDB.getSupabaseClient().then(supabase => {
+        if (!supabase || typeof supabase.removeChannel !== 'function') return;
+        if (this._notifRealtimeChannel) supabase.removeChannel(this._notifRealtimeChannel).catch(() => {});
+        if (this._liveFeedRealtimeChannel) supabase.removeChannel(this._liveFeedRealtimeChannel).catch(() => {});
+        this._notifRealtimeChannel = null;
+        this._liveFeedRealtimeChannel = null;
+      }).catch(() => {});
     }
     if (this.mapUpdateInterval) {
       clearInterval(this.mapUpdateInterval);
@@ -7703,6 +8039,7 @@ const supervisorModule = {
     if (this.handlePaymentRegistered) {
       window.removeEventListener('bulapay-payment-registered', this.handlePaymentRegistered);
       window.removeEventListener('bulapay-client-updated', this.handlePaymentRegistered);
+      window.removeEventListener('bulapay-credit-created', this.handlePaymentRegistered);
       this.handlePaymentRegistered = null;
     }
     if (this.mapInstance) {
