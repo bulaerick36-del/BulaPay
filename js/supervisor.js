@@ -1,6 +1,7 @@
 // Módulo del Supervisor (Dashboard y Gestión de Rutas Interactivo)
 
 const supervisorModule = {
+  MAX_ROUTES_PER_SUPERVISOR: 3,
   mapAnimationInterval: null,
   liveFeedInterval: null,
   activeKpiModal: null,
@@ -11,6 +12,270 @@ const supervisorModule = {
   cachedUsers: null,
   startDay: 'Lunes',
   endDay: 'Sábado',
+  _initSeq: 0,
+  _routesTableRenderSeq: 0,
+  _manageRoutesRenderSeq: 0,
+  _mapRouteFilterSeq: 0,
+  _domEventsBound: false,
+  _recentSupervisorAlerts: new Map(),
+  _supervisorOwnedRouteCount: 0,
+
+  dedupeRoutesById(routes) {
+    const uniqueRoutes = [];
+    const seenIds = new Set();
+    (Array.isArray(routes) ? routes : []).forEach(route => {
+      if (!route) return;
+      const key = route.id != null && String(route.id).trim() !== ''
+        ? String(route.id).trim().toLowerCase()
+        : `name::${String(route.name || '').trim().toLowerCase()}`;
+      if (seenIds.has(key)) return;
+      seenIds.add(key);
+      uniqueRoutes.push(route);
+    });
+    return uniqueRoutes;
+  },
+
+  async getSupervisorOwnedRoutes(routesOverride = null, forceRefresh = false) {
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !currentUser.username) return [];
+
+    const rawRoutes = Array.isArray(routesOverride)
+      ? routesOverride
+      : (window.BulaPayDB && typeof window.BulaPayDB.getRoutes === 'function'
+          ? await window.BulaPayDB.getRoutes(forceRefresh)
+          : []);
+
+    const uniqueRoutes = this.dedupeRoutesById(rawRoutes);
+    const mySupLower = String(
+      (window.BulaPayDB && typeof window.BulaPayDB.getSupervisorId === 'function' && window.BulaPayDB.getSupervisorId()) ||
+      currentUser.username ||
+      ''
+    ).trim().toLowerCase();
+
+    if (!mySupLower) return uniqueRoutes;
+    return uniqueRoutes.filter(r => {
+      const rSup = String(r.supervisor_id || r.supervisor || '').trim().toLowerCase();
+      return !rSup || rSup === mySupLower;
+    });
+  },
+
+  showRouteLimitReachedMessage(currentCount = this.MAX_ROUTES_PER_SUPERVISOR) {
+    const maxLimit = this.MAX_ROUTES_PER_SUPERVISOR;
+    const plainMsg =
+      `Límite de rutas alcanzado (${currentCount}/${maxLimit}).\n\n` +
+      `El plan incluido permite hasta ${maxLimit} rutas por supervisor. ` +
+      `Para habilitar más rutas, debes solicitar o pagar una ampliación de plan o cupo adicional.`;
+
+    if (typeof Swal !== 'undefined') {
+      Swal.fire({
+        icon: 'warning',
+        title: `Límite de ${maxLimit} Rutas Alcanzado`,
+        html: `
+          <div style="text-align: left; font-size: 0.92rem; line-height: 1.5; color: #e2e8f0;">
+            <p style="margin: 0 0 0.75rem 0;">
+              Actualmente tienes <strong>${currentCount} de ${maxLimit}</strong> rutas creadas/asignadas.
+            </p>
+            <p style="margin: 0;">
+              El límite incluido es de <strong>${maxLimit} rutas por supervisor</strong>. Para habilitar una cuarta ruta o más, debes <strong>solicitar o pagar una ampliación de plan o cupo adicional</strong>.
+            </p>
+          </div>
+        `,
+        confirmButtonText: 'Entendido',
+        confirmButtonColor: '#f59e0b',
+        background: '#0f172a',
+        color: '#ffffff'
+      });
+    } else {
+      alert(`⚠️ ${plainMsg}`);
+    }
+  },
+
+  async updateRouteCreationLimitUI(routesOverride = null) {
+    const contentCreate = document.getElementById('route-tab-content-create');
+    const form = this.formCreateRoute || document.getElementById('form-create-route');
+    if (!contentCreate || !form) return;
+
+    const ownedRoutes = await this.getSupervisorOwnedRoutes(routesOverride, false);
+    const count = ownedRoutes.length;
+    const maxLimit = this.MAX_ROUTES_PER_SUPERVISOR;
+    this._supervisorOwnedRouteCount = count;
+
+    let banner = document.getElementById('supervisor-route-limit-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'supervisor-route-limit-banner';
+      form.parentNode.insertBefore(banner, form);
+    }
+
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const isLimitReached = count >= maxLimit;
+
+    if (isLimitReached) {
+      banner.style.cssText = 'margin: 0.75rem 0 1rem 0; padding: 0.85rem 1rem; border-radius: 10px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: #92400e; font-size: 0.82rem; line-height: 1.45;';
+      banner.innerHTML = `
+        <div style="font-weight: 800; color: #b45309; margin-bottom: 0.25rem;">
+          ⚠️ Límite alcanzado: ${count} de ${maxLimit} rutas incluidas
+        </div>
+        <div>
+          El límite incluido es de <strong>${maxLimit} rutas por supervisor</strong>. Para habilitar más rutas debes solicitar o pagar una <strong>ampliación de plan o cupo adicional</strong>.
+        </div>
+      `;
+      if (submitBtn) {
+        submitBtn.dataset.limitReached = 'true';
+        submitBtn.style.opacity = '0.75';
+        submitBtn.title = `Límite de ${maxLimit} rutas alcanzado. Solicite una ampliación de plan o cupo adicional.`;
+      }
+    } else {
+      banner.style.cssText = 'margin: 0.5rem 0 0.9rem 0; padding: 0.55rem 0.85rem; border-radius: 8px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); color: #065f46; font-size: 0.78rem; font-weight: 600;';
+      banner.innerHTML = `📍 Cupo de rutas: <strong>${count} de ${maxLimit}</strong> utilizadas en tu plan incluido.`;
+      if (submitBtn) {
+        delete submitBtn.dataset.limitReached;
+        submitBtn.style.opacity = '';
+        submitBtn.title = '';
+      }
+    }
+  },
+
+  _normalizeAlertText(text) {
+    return String(text || '')
+      .replace(/<[^>]*>/g, ' ')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  },
+
+  _isDuplicateSupervisorAlert(kind, data) {
+    if (!this._recentSupervisorAlerts) {
+      this._recentSupervisorAlerts = new Map();
+    }
+    const now = Date.now();
+    const ttlMs = 25000;
+
+    for (const [k, ts] of this._recentSupervisorAlerts.entries()) {
+      if (now - ts > ttlMs) {
+        this._recentSupervisorAlerts.delete(k);
+      }
+    }
+
+    const keys = [];
+    const notifId = data && (data.notifId || data.id);
+    if (notifId) {
+      keys.push(`${kind}:id:${String(notifId).trim().toLowerCase()}`);
+    }
+
+    const msgNorm = this._normalizeAlertText(data && data.mensaje);
+    if (msgNorm) {
+      keys.push(`${kind}:msg:${msgNorm}`);
+    }
+
+    if (kind === 'cierre') {
+      let agentNorm = this._normalizeAlertText((data && (data.agentName || data.agentId)) || '');
+      let routeNorm = this._normalizeAlertText((data && (data.routeName || data.routeId)) || '');
+      let recaudoVal = data && data.totalRecaudado != null ? String(Math.round(Number(data.totalRecaudado || 0))) : '';
+      if ((!agentNorm || !routeNorm) && msgNorm) {
+        const m = msgNorm.match(/^agente\s+(.+?)\s+realizo el cierre de jornada en la ruta\s+(.+?)\s+total recaudado\s+([\d\s]+)$/);
+        if (m) {
+          agentNorm = agentNorm || m[1].trim();
+          routeNorm = routeNorm || m[2].trim();
+          recaudoVal = recaudoVal || m[3].replace(/\D/g, '');
+        }
+      }
+      if (agentNorm || routeNorm) {
+        keys.push(`cierre:fp:${agentNorm}|${routeNorm}|${recaudoVal}`);
+      }
+    } else {
+      const titleNorm = this._normalizeAlertText(data && data.titulo);
+      const cartonNorm = this._normalizeAlertText(data && data.cartonId);
+      const agentNorm = this._normalizeAlertText((data && (data.agentId || data.agentName)) || '');
+      const amountVal = data && data.amountLiquidated != null ? Math.round(Number(data.amountLiquidated || 0)) : '';
+      if (cartonNorm) {
+        keys.push(`${kind}:carton:${cartonNorm}|${agentNorm}|${amountVal}`);
+      } else if (titleNorm && msgNorm) {
+        keys.push(`${kind}:tm:${titleNorm}|${msgNorm}`);
+      }
+    }
+
+    for (const key of keys) {
+      if (this._recentSupervisorAlerts.has(key)) {
+        return true;
+      }
+    }
+
+    keys.forEach(key => this._recentSupervisorAlerts.set(key, now));
+    return false;
+  },
+
+  cleanupRealtimeAndWindowListeners() {
+    if (this._handleBlacklistUpdated) {
+      window.removeEventListener('bulapay-blacklist-updated', this._handleBlacklistUpdated);
+      this._handleBlacklistUpdated = null;
+    }
+    if (this._handleStorageEvent) {
+      window.removeEventListener('storage', this._handleStorageEvent);
+      this._handleStorageEvent = null;
+    }
+    if (this._handleAlertaSupervisor) {
+      window.removeEventListener('bulapay:alerta_supervisor', this._handleAlertaSupervisor);
+      this._handleAlertaSupervisor = null;
+    }
+    if (this._handleLiquidacionesAtendidas) {
+      window.removeEventListener('bulapay:liquidaciones_atendidas', this._handleLiquidacionesAtendidas);
+      this._handleLiquidacionesAtendidas = null;
+    }
+    if (this._handleCartonLiquidated) {
+      window.removeEventListener('bulapay:carton_liquidated', this._handleCartonLiquidated);
+      this._handleCartonLiquidated = null;
+    }
+    if (this._handleGlobalBellClick) {
+      document.removeEventListener('click', this._handleGlobalBellClick, true);
+      this._handleGlobalBellClick = null;
+    }
+    if (this.handlePaymentRegistered) {
+      window.removeEventListener('bulapay-payment-registered', this.handlePaymentRegistered);
+      window.removeEventListener('bulapay-client-updated', this.handlePaymentRegistered);
+      window.removeEventListener('bulapay-credit-created', this.handlePaymentRegistered);
+      this.handlePaymentRegistered = null;
+    }
+    if (this._syncBroadcastChannel) {
+      try { this._syncBroadcastChannel.close(); } catch (_) {}
+      this._syncBroadcastChannel = null;
+    }
+  },
+
+  async removeSupervisorRealtimeChannels(supabaseClient = null) {
+    try {
+      const supabase = supabaseClient || (window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function'
+        ? await window.BulaPayDB.getSupabaseClient()
+        : null);
+      if (!supabase || typeof supabase.removeChannel !== 'function') return;
+
+      const toRemove = new Set();
+      if (this._notifRealtimeChannel) toRemove.add(this._notifRealtimeChannel);
+      if (this._liveFeedRealtimeChannel) toRemove.add(this._liveFeedRealtimeChannel);
+      this._notifRealtimeChannel = null;
+      this._liveFeedRealtimeChannel = null;
+
+      if (typeof supabase.getChannels === 'function') {
+        const activeChannels = supabase.getChannels() || [];
+        activeChannels.forEach(ch => {
+          const topic = String((ch && (ch.topic || ch.subTopic)) || '');
+          if (topic.includes('supervisor_field_alerts_live') || topic.includes('supervisor_live_feed_realtime')) {
+            toRemove.add(ch);
+          }
+        });
+      }
+
+      for (const ch of toRemove) {
+        try {
+          await supabase.removeChannel(ch);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  },
 
   async getCachedUsers(forceRefresh = false) {
     if (!this.cachedUsers || forceRefresh) {
@@ -20,6 +285,8 @@ const supervisorModule = {
   },
 
   async init() {
+    const initSeq = ++this._initSeq;
+    this.cleanupRealtimeAndWindowListeners();
     this.cachedUsers = null; // Limpiar caché al inicializar
     this.formCreateRoute = document.getElementById('form-create-route');
     this.routesTbody = document.getElementById('routes-tbody');
@@ -36,15 +303,19 @@ const supervisorModule = {
 
     this.bindEvents();
 
-    // Sincronización reactiva inmediata de Lista Negra (eventos y cross-tab)
-    window.addEventListener('bulapay-blacklist-updated', async () => {
+    // Sincronización reactiva inmediata de Lista Negra (eventos y cross-tab sin duplicar listeners)
+    this._handleBlacklistUpdated = async () => {
       await this.updateBlacklistKpi();
-    });
-    window.addEventListener('storage', async (e) => {
+    };
+    window.addEventListener('bulapay-blacklist-updated', this._handleBlacklistUpdated);
+
+    this._handleStorageEvent = async (e) => {
       if (e.key === 'bulapay_blacklist_last_update') {
         await this.updateBlacklistKpi();
       }
-    });
+    };
+    window.addEventListener('storage', this._handleStorageEvent);
+
     const isAlertForCurrentSupervisor = async (alertData) => {
       if (!alertData || !window.BulaPayDB) return false;
       const curUser = window.BulaPayDB.getCurrentUser();
@@ -79,15 +350,11 @@ const supervisorModule = {
       return false;
     };
 
-    if (this._syncBroadcastChannel) {
-      try { this._syncBroadcastChannel.close(); } catch (_) {}
-      this._syncBroadcastChannel = null;
-    }
     try {
       const bc = new BroadcastChannel('bulapay_sync');
       this._syncBroadcastChannel = bc;
       bc.onmessage = async (ev) => {
-        if (!ev.data) return;
+        if (initSeq !== this._initSeq || !ev.data) return;
         if (ev.data.type === 'blacklist-updated') {
           await this.updateBlacklistKpi();
         } else if (ev.data.type === 'carton-liquidado-renovado') {
@@ -118,8 +385,9 @@ const supervisorModule = {
       };
     } catch (eBc) {}
 
-    // Sincronización en tiempo real de liquidaciones y renovaciones de campo (aislada por supervisor)
-    window.addEventListener('bulapay:alerta_supervisor', async (e) => {
+    // Sincronización en tiempo real de liquidaciones y renovaciones de campo (aislada por supervisor, sin listeners duplicados)
+    this._handleAlertaSupervisor = async (e) => {
+      if (initSeq !== this._initSeq) return;
       if (e && e.detail && await isAlertForCurrentSupervisor(e.detail)) {
         if (e.detail.isCierre) {
           this.showSupervisorCierreAlert(e.detail);
@@ -127,70 +395,70 @@ const supervisorModule = {
           this.showSupervisorFieldAlert(e.detail);
         }
       }
-    });
+    };
+    window.addEventListener('bulapay:alerta_supervisor', this._handleAlertaSupervisor);
 
-    // Supabase Realtime para notificaciones y Progreso en Vivo en tiempo real (aislado por supervisor)
-    try {
-      if (window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function') {
-        window.BulaPayDB.getSupabaseClient().then(supabase => {
-          if (supabase && typeof supabase.channel === 'function') {
-            if (this._notifRealtimeChannel && typeof supabase.removeChannel === 'function') {
-              supabase.removeChannel(this._notifRealtimeChannel).catch(() => {});
-            }
-            if (this._liveFeedRealtimeChannel && typeof supabase.removeChannel === 'function') {
-              supabase.removeChannel(this._liveFeedRealtimeChannel).catch(() => {});
-            }
+    // Supabase Realtime para notificaciones y Progreso en Vivo en tiempo real (aislado por supervisor y sin canales duplicados)
+    (async () => {
+      try {
+        if (!window.BulaPayDB || typeof window.BulaPayDB.getSupabaseClient !== 'function') return;
+        const supabase = await window.BulaPayDB.getSupabaseClient();
+        if (initSeq !== this._initSeq || !supabase || typeof supabase.channel !== 'function') return;
 
-            this._notifRealtimeChannel = supabase.channel('supervisor_field_alerts_live')
-              .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bulapay_notificaciones' }, async (payload) => {
-                const row = payload.new;
-                if (row && (row.categoria === 'Liquidacion_Campo' || row.categoria === 'Cierre_Jornada')) {
-                  if (!(await isAlertForCurrentSupervisor(row))) return;
-                  if (row.categoria === 'Cierre_Jornada') {
-                    supervisorModule.showSupervisorCierreAlert({
-                      titulo: row.titulo,
-                      mensaje: row.mensaje
-                    });
-                  } else {
-                    supervisorModule.showSupervisorFieldAlert({
-                      titulo: row.titulo,
-                      mensaje: row.mensaje
-                    });
-                  }
-                }
-              })
-              .subscribe();
+        await this.removeSupervisorRealtimeChannels(supabase);
+        if (initSeq !== this._initSeq) return;
 
-            const handleLiveRowChange = async (row) => {
-              if (!row) return;
-              const pId = String(row.id || '');
-              const pStatus = String(row.status || '').trim().toLowerCase();
-              if (pId.startsWith('pay_init_') || pId.startsWith('pend_') || pStatus === 'pendiente') return;
-              const curUser = window.BulaPayDB.getCurrentUser();
-              const isMaster = curUser && window.BulaPayDB.isMasterUser && window.BulaPayDB.isMasterUser(curUser);
-              if (!isMaster) {
-                const mySupLower = String(window.BulaPayDB.getSupervisorId() || curUser?.username || '').trim().toLowerCase();
-                const rowSupLower = String(row.supervisor_id || row.supervisorId || '').trim().toLowerCase();
-                if (rowSupLower && mySupLower && rowSupLower !== mySupLower) return;
+        this._notifRealtimeChannel = supabase.channel('supervisor_field_alerts_live')
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bulapay_notificaciones' }, async (payload) => {
+            if (initSeq !== this._initSeq) return;
+            const row = payload.new;
+            if (row && (row.categoria === 'Liquidacion_Campo' || row.categoria === 'Cierre_Jornada')) {
+              if (!(await isAlertForCurrentSupervisor(row))) return;
+              if (row.categoria === 'Cierre_Jornada') {
+                supervisorModule.showSupervisorCierreAlert({
+                  notifId: row.id,
+                  titulo: row.titulo,
+                  mensaje: row.mensaje
+                });
+              } else {
+                supervisorModule.showSupervisorFieldAlert({
+                  notifId: row.id,
+                  titulo: row.titulo,
+                  mensaje: row.mensaje
+                });
               }
-              this.scheduleLiveFeedRefresh(true);
-            };
+            }
+          })
+          .subscribe();
 
-            this._liveFeedRealtimeChannel = supabase.channel('supervisor_live_feed_realtime')
-              .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'payments' }, (payload) => {
-                handleLiveRowChange(payload.new).catch(() => {});
-              })
-              .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'cartones' }, (payload) => {
-                handleLiveRowChange(payload.new).catch(() => {});
-              })
-              .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'cartones' }, (payload) => {
-                handleLiveRowChange(payload.new).catch(() => {});
-              })
-              .subscribe();
+        const handleLiveRowChange = async (row) => {
+          if (initSeq !== this._initSeq || !row) return;
+          const pId = String(row.id || '');
+          const pStatus = String(row.status || '').trim().toLowerCase();
+          if (pId.startsWith('pay_init_') || pId.startsWith('pend_') || pStatus === 'pendiente') return;
+          const curUser = window.BulaPayDB.getCurrentUser();
+          const isMaster = curUser && window.BulaPayDB.isMasterUser && window.BulaPayDB.isMasterUser(curUser);
+          if (!isMaster) {
+            const mySupLower = String(window.BulaPayDB.getSupervisorId() || curUser?.username || '').trim().toLowerCase();
+            const rowSupLower = String(row.supervisor_id || row.supervisorId || '').trim().toLowerCase();
+            if (rowSupLower && mySupLower && rowSupLower !== mySupLower) return;
           }
-        }).catch(() => {});
-      }
-    } catch (_) {}
+          this.scheduleLiveFeedRefresh(true);
+        };
+
+        this._liveFeedRealtimeChannel = supabase.channel('supervisor_live_feed_realtime')
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'payments' }, (payload) => {
+            handleLiveRowChange(payload.new).catch(() => {});
+          })
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'cartones' }, (payload) => {
+            handleLiveRowChange(payload.new).catch(() => {});
+          })
+          .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'cartones' }, (payload) => {
+            handleLiveRowChange(payload.new).catch(() => {});
+          })
+          .subscribe();
+      } catch (_) {}
+    })();
 
     // Purgar notificaciones historicas para que el supervisor arranque limpio
     if (window.BulaPayDB && typeof window.BulaPayDB.purgeLegacyBellNotifications === 'function') {
@@ -234,6 +502,7 @@ const supervisorModule = {
 
   showSupervisorFieldAlert(data) {
     try {
+      if (!data || this._isDuplicateSupervisorAlert('field', data)) return;
       let alertContainer = document.getElementById('supervisor-realtime-alerts-container');
       if (!alertContainer) {
         alertContainer = document.createElement('div');
@@ -316,6 +585,7 @@ const supervisorModule = {
 
   showSupervisorCierreAlert(data) {
     try {
+      if (!data || this._isDuplicateSupervisorAlert('cierre', data)) return;
       let alertContainer = document.getElementById('supervisor-realtime-alerts-container');
       if (!alertContainer) {
         alertContainer = document.createElement('div');
@@ -364,186 +634,227 @@ const supervisorModule = {
   },
 
   bindEvents() {
-    // Manejo de Pestañas de Ruta (Crear / Gestionar)
-    const btnTabCreate = document.getElementById('btn-route-tab-create');
-    const btnTabManage = document.getElementById('btn-route-tab-manage');
-    const contentCreate = document.getElementById('route-tab-content-create');
-    const contentManage = document.getElementById('route-tab-content-manage');
+    if (!this._domEventsBound) {
+      this._domEventsBound = true;
 
-    if (btnTabCreate && btnTabManage) {
-      btnTabCreate.addEventListener('click', () => {
-        btnTabCreate.classList.add('active');
-        btnTabCreate.style.backgroundColor = 'var(--bg-primary)';
-        btnTabCreate.style.color = 'var(--accent)';
-        
-        btnTabManage.classList.remove('active');
-        btnTabManage.style.backgroundColor = 'transparent';
-        btnTabManage.style.color = 'var(--text-secondary)';
+      // Manejo de Pestañas de Ruta (Crear / Gestionar)
+      const btnTabCreate = document.getElementById('btn-route-tab-create');
+      const btnTabManage = document.getElementById('btn-route-tab-manage');
+      const contentCreate = document.getElementById('route-tab-content-create');
+      const contentManage = document.getElementById('route-tab-content-manage');
 
-        contentCreate.style.display = 'block';
-        contentManage.style.display = 'none';
-      });
+      if (btnTabCreate && btnTabManage) {
+        btnTabCreate.addEventListener('click', () => {
+          btnTabCreate.classList.add('active');
+          btnTabCreate.style.backgroundColor = 'var(--bg-primary)';
+          btnTabCreate.style.color = 'var(--accent)';
+          
+          btnTabManage.classList.remove('active');
+          btnTabManage.style.backgroundColor = 'transparent';
+          btnTabManage.style.color = 'var(--text-secondary)';
 
-      btnTabManage.addEventListener('click', async () => {
-        btnTabManage.classList.add('active');
-        btnTabManage.style.backgroundColor = 'var(--bg-primary)';
-        btnTabManage.style.color = 'var(--accent)';
-        
-        btnTabCreate.classList.remove('active');
-        btnTabCreate.style.backgroundColor = 'transparent';
-        btnTabCreate.style.color = 'var(--text-secondary)';
+          contentCreate.style.display = 'block';
+          contentManage.style.display = 'none';
+          this.updateRouteCreationLimitUI().catch(() => {});
+        });
 
-        contentCreate.style.display = 'none';
-        contentManage.style.display = 'block';
+        btnTabManage.addEventListener('click', async () => {
+          btnTabManage.classList.add('active');
+          btnTabManage.style.backgroundColor = 'var(--bg-primary)';
+          btnTabManage.style.color = 'var(--accent)';
+          
+          btnTabCreate.classList.remove('active');
+          btnTabCreate.style.backgroundColor = 'transparent';
+          btnTabCreate.style.color = 'var(--text-secondary)';
 
-        await this.renderManageRoutesList();
-      });
-    }
+          contentCreate.style.display = 'none';
+          contentManage.style.display = 'block';
 
-    // Submit del formulario para agregar agente en el modal
-    const formModalAddAgent = document.getElementById('form-modal-add-agent');
-    if (formModalAddAgent) {
-      formModalAddAgent.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        await this.handleAddAgentFromModal();
-      });
-    }
+          await this.renderManageRoutesList();
+        });
+      }
 
-    // Crear Nueva Ruta y Credenciales de Agente (Múltiples)
-    const routeCapitalInput = document.getElementById('route-capital');
-    if (routeCapitalInput) {
-      routeCapitalInput.addEventListener('input', (e) => {
-        const raw = e.target.value.replace(/\D/g, '');
-        e.target.value = raw ? parseInt(raw, 10).toLocaleString('es-CO') : '';
-        this.calculateRouteSuggestedQuota();
-      });
-    }
+      // Submit del formulario para agregar agente en el modal
+      const formModalAddAgent = document.getElementById('form-modal-add-agent');
+      if (formModalAddAgent) {
+        formModalAddAgent.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          await this.handleAddAgentFromModal();
+        });
+      }
 
-    if (this.formCreateRoute) {
-      this.formCreateRoute.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        
-        const routeName = document.getElementById('route-name').value.trim();
-        const capitalRaw = document.getElementById('route-capital').value.replace(/\D/g, '');
-        const capitalBase = parseFloat(capitalRaw) || 0;
-        
-        // Obtener todos los agentes definidos en el formulario
-        const agentGroups = document.querySelectorAll('#route-agents-list .agent-fields-group');
-        const agentsData = [];
-        let validationFailed = false;
+      // Crear Nueva Ruta y Credenciales de Agente (Múltiples)
+      const routeCapitalInput = document.getElementById('route-capital');
+      if (routeCapitalInput) {
+        routeCapitalInput.addEventListener('input', (e) => {
+          const raw = e.target.value.replace(/\D/g, '');
+          e.target.value = raw ? parseInt(raw, 10).toLocaleString('es-CO') : '';
+          this.calculateRouteSuggestedQuota();
+        });
+      }
 
-        for (const group of agentGroups) {
-          const nameInput = group.querySelector('.route-agent-name').value.trim();
-          const cedulaInput = group.querySelector('.route-agent-cedula').value.trim();
-          const usernameInput = group.querySelector('.route-agent-username').value.trim().toLowerCase();
-          const passwordInput = group.querySelector('.route-agent-password').value;
-
-          // Validar si el usuario ya existe
-          const existingUser = await window.BulaPayDB.getUserByUsername(usernameInput);
-          if (existingUser) {
-            alert(`❌ El nombre de usuario "${usernameInput}" ya está registrado.`);
-            validationFailed = true;
-            return;
-          }
-
-          agentsData.push({
-            name: nameInput,
-            cedula: cedulaInput,
-            username: usernameInput,
-            password: passwordInput
+      if (this.formCreateRoute) {
+        const createRouteSubmitBtn = this.formCreateRoute.querySelector('button[type="submit"]');
+        if (createRouteSubmitBtn) {
+          createRouteSubmitBtn.addEventListener('click', async (e) => {
+            if (this._supervisorOwnedRouteCount >= this.MAX_ROUTES_PER_SUPERVISOR) {
+              e.preventDefault();
+              const ownedRoutes = await this.getSupervisorOwnedRoutes(null, true);
+              await this.updateRouteCreationLimitUI(ownedRoutes);
+              if (ownedRoutes.length >= this.MAX_ROUTES_PER_SUPERVISOR) {
+                this.showRouteLimitReachedMessage(ownedRoutes.length);
+              }
+            }
           });
         }
 
-        if (validationFailed || agentsData.length === 0) return;
+        this.formCreateRoute.addEventListener('submit', async (e) => {
+          e.preventDefault();
 
-        const supervisorUser = window.BulaPayDB.getCurrentUser();
-        if (!supervisorUser || !supervisorUser.username) {
-          alert('❌ Sesión de supervisor no válida. Inicie sesión nuevamente.');
-          return;
-        }
-        const routeId = 'route_' + Date.now();
-
-        // 1. Crear la Ruta Logística PRIMERO (para que la FK en users sea válida)
-        const combinedNames = agentsData.map(a => a.name).join(', ');
-        const combinedUsernames = agentsData.map(a => a.username).join(', ');
-
-        const newRoute = {
-          id: routeId,
-          name: routeName,
-          agentUsername: combinedUsernames,
-          agentName: combinedNames,
-          capital: capitalBase,
-          collected: 0,
-          status: 'En Ruta',
-          date: new Date().toISOString().split('T')[0]
-        };
-
-        try {
-          await window.BulaPayDB.saveRoute(newRoute);
-
-          // 2. Registrar cada agente en la base de datos SEGUNDO
-          for (const agent of agentsData) {
-            const newAgent = {
-              username: agent.username,
-              password: agent.password,
-              name: agent.name,
-              role: 'Agente de Ruta',
-              supervisor: supervisorUser.username,
-              supervisor_id: supervisorUser.username,
-              routeId: routeId,
-              documentType: 'CC',
-              documentNumber: agent.cedula,
-              fecha_vencimiento: supervisorUser.fecha_vencimiento || (supervisorUser.fecha_corte ? (String(supervisorUser.fecha_corte).includes('T') ? supervisorUser.fecha_corte : `${supervisorUser.fecha_corte}T23:59:59.999Z`) : null),
-              fecha_corte: supervisorUser.fecha_corte || (supervisorUser.fecha_vencimiento ? String(supervisorUser.fecha_vencimiento).split('T')[0] : null)
-            };
-            await window.BulaPayDB.saveUser(newAgent);
+          const supervisorUser = window.BulaPayDB.getCurrentUser();
+          if (!supervisorUser || !supervisorUser.username) {
+            alert('❌ Sesión de supervisor no válida. Inicie sesión nuevamente.');
+            return;
           }
 
-          alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+          // Validar límite máximo de 3 rutas por supervisor antes de crear
+          const ownedRoutes = await this.getSupervisorOwnedRoutes(null, true);
+          await this.updateRouteCreationLimitUI(ownedRoutes);
+          if (ownedRoutes.length >= this.MAX_ROUTES_PER_SUPERVISOR) {
+            this.showRouteLimitReachedMessage(ownedRoutes.length);
+            return;
+          }
           
-          // Resetear formulario y dejar solo un agente
-          this.formCreateRoute.reset();
-          document.getElementById('route-agents-list').innerHTML = `
-            <div class="agent-fields-group" style="background: rgba(255,255,255,0.01); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem;">
-              <h5 style="color: var(--text-secondary); font-size: 0.75rem; margin-bottom: 0.5rem;">Agente Principal</h5>
-              <div class="form-group" style="margin-bottom: 0.75rem;">
-                <label style="font-size: 0.7rem;">Nombre Completo del Agente</label>
-                <input type="text" class="route-agent-name" placeholder="Ej. Juan Pérez" required style="padding: 0.5rem; font-size: 0.85rem;">
-              </div>
-              <div class="form-group" style="margin-bottom: 0.75rem;">
-                <label style="font-size: 0.7rem;">Número de Cédula</label>
-                <input type="text" class="route-agent-cedula" placeholder="Ej. 12345678" required style="padding: 0.5rem; font-size: 0.85rem;">
-              </div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                <div class="form-group" style="margin-bottom: 0;">
-                  <label style="font-size: 0.7rem;">Usuario (Login)</label>
-                  <input type="text" class="route-agent-username" placeholder="Usuario" required autocomplete="username" style="padding: 0.5rem; font-size: 0.85rem;">
-                </div>
-                <div class="form-group" style="margin-bottom: 0;">
-                  <label style="font-size: 0.7rem;">Contraseña</label>
-                  <input type="password" class="route-agent-password" placeholder="Contraseña" required autocomplete="new-password" style="padding: 0.5rem; font-size: 0.85rem;">
-                </div>
-              </div>
-            </div>
-          `;
+          const routeName = document.getElementById('route-name').value.trim();
+          const capitalRaw = document.getElementById('route-capital').value.replace(/\D/g, '');
+          const capitalBase = parseFloat(capitalRaw) || 0;
+          
+          // Obtener todos los agentes definidos en el formulario
+          const agentGroups = document.querySelectorAll('#route-agents-list .agent-fields-group');
+          const agentsData = [];
+          let validationFailed = false;
 
-          await this.renderDashboard();
-          await this.initMapRouteFilter();
-        } catch (err) {
-          console.error(err);
-          const errorMsg = err.message || err.details || JSON.stringify(err);
-          alert(`❌ Error al crear la ruta o guardar los agentes:\n${errorMsg}`);
-        }
-      });
+          for (const group of agentGroups) {
+            const nameInput = group.querySelector('.route-agent-name').value.trim();
+            const cedulaInput = group.querySelector('.route-agent-cedula').value.trim();
+            const usernameInput = group.querySelector('.route-agent-username').value.trim().toLowerCase();
+            const passwordInput = group.querySelector('.route-agent-password').value;
+
+            // Validar si el usuario ya existe
+            const existingUser = await window.BulaPayDB.getUserByUsername(usernameInput);
+            if (existingUser) {
+              alert(`❌ El nombre de usuario "${usernameInput}" ya está registrado.`);
+              validationFailed = true;
+              return;
+            }
+
+            agentsData.push({
+              name: nameInput,
+              cedula: cedulaInput,
+              username: usernameInput,
+              password: passwordInput
+            });
+          }
+
+          if (validationFailed || agentsData.length === 0) return;
+
+          const routeId = 'route_' + Date.now();
+
+          // 1. Crear la Ruta Logística PRIMERO (para que la FK en users sea válida)
+          const combinedNames = agentsData.map(a => a.name).join(', ');
+          const combinedUsernames = agentsData.map(a => a.username).join(', ');
+
+          const newRoute = {
+            id: routeId,
+            name: routeName,
+            agentUsername: combinedUsernames,
+            agentName: combinedNames,
+            capital: capitalBase,
+            collected: 0,
+            status: 'En Ruta',
+            date: new Date().toISOString().split('T')[0]
+          };
+
+          try {
+            await window.BulaPayDB.saveRoute(newRoute);
+
+            // 2. Registrar cada agente en la base de datos SEGUNDO
+            for (const agent of agentsData) {
+              const newAgent = {
+                username: agent.username,
+                password: agent.password,
+                name: agent.name,
+                role: 'Agente de Ruta',
+                supervisor: supervisorUser.username,
+                supervisor_id: supervisorUser.username,
+                routeId: routeId,
+                documentType: 'CC',
+                documentNumber: agent.cedula,
+                fecha_vencimiento: supervisorUser.fecha_vencimiento || (supervisorUser.fecha_corte ? (String(supervisorUser.fecha_corte).includes('T') ? supervisorUser.fecha_corte : `${supervisorUser.fecha_corte}T23:59:59.999Z`) : null),
+                fecha_corte: supervisorUser.fecha_corte || (supervisorUser.fecha_vencimiento ? String(supervisorUser.fecha_vencimiento).split('T')[0] : null)
+              };
+              await window.BulaPayDB.saveUser(newAgent);
+            }
+
+            alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+            
+            // Resetear formulario y dejar solo un agente
+            this.formCreateRoute.reset();
+            document.getElementById('route-agents-list').innerHTML = `
+              <div class="agent-fields-group" style="background: rgba(255,255,255,0.01); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem;">
+                <h5 style="color: var(--text-secondary); font-size: 0.75rem; margin-bottom: 0.5rem;">Agente Principal</h5>
+                <div class="form-group" style="margin-bottom: 0.75rem;">
+                  <label style="font-size: 0.7rem;">Nombre Completo del Agente</label>
+                  <input type="text" class="route-agent-name" placeholder="Ej. Juan Pérez" required style="padding: 0.5rem; font-size: 0.85rem;">
+                </div>
+                <div class="form-group" style="margin-bottom: 0.75rem;">
+                  <label style="font-size: 0.7rem;">Número de Cédula</label>
+                  <input type="text" class="route-agent-cedula" placeholder="Ej. 12345678" required style="padding: 0.5rem; font-size: 0.85rem;">
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label style="font-size: 0.7rem;">Usuario (Login)</label>
+                    <input type="text" class="route-agent-username" placeholder="Usuario" required autocomplete="username" style="padding: 0.5rem; font-size: 0.85rem;">
+                  </div>
+                  <div class="form-group" style="margin-bottom: 0;">
+                    <label style="font-size: 0.7rem;">Contraseña</label>
+                    <input type="password" class="route-agent-password" placeholder="Contraseña" required autocomplete="new-password" style="padding: 0.5rem; font-size: 0.85rem;">
+                  </div>
+                </div>
+              </div>
+            `;
+
+            await this.renderDashboard();
+            await this.initMapRouteFilter();
+          } catch (err) {
+            console.error(err);
+            const errorMsg = err.message || err.details || JSON.stringify(err);
+            if (String(errorMsg).toLowerCase().includes('límite incluido de')) {
+              this.showRouteLimitReachedMessage(this.MAX_ROUTES_PER_SUPERVISOR);
+            } else {
+              alert(`❌ Error al crear la ruta o guardar los agentes:\n${errorMsg}`);
+            }
+          }
+        });
+      }
+
+      // Conectar el botón de ver cartera de clientes del agente
+      const btnViewAgentClients = document.getElementById('btn-view-agent-clients');
+      if (btnViewAgentClients) {
+        btnViewAgentClients.addEventListener('click', () => this.openAgentAuditView());
+      }
+
+      // Calculadora en tiempo real para el valor de cuota en el registro de venta del comercio
+      const salePriceInput = document.getElementById('sale-product-price');
+      const saleInstallmentsInput = document.getElementById('sale-installments');
+      if (salePriceInput && saleInstallmentsInput) {
+        const calcFn = () => this.calculateCommerceInstallmentValue();
+        salePriceInput.addEventListener('input', calcFn);
+        saleInstallmentsInput.addEventListener('input', calcFn);
+      }
     }
 
-    // Conectar el botón de ver cartera de clientes del agente
-    const btnViewAgentClients = document.getElementById('btn-view-agent-clients');
-    if (btnViewAgentClients) {
-      btnViewAgentClients.addEventListener('click', () => this.openAgentAuditView());
-    }
-
-    // Escuchar el evento de pago, crédito o renovación registrado en tiempo real
+    // Escuchar el evento de pago, crédito o renovación registrado en tiempo real (sin duplicar)
     if (this.handlePaymentRegistered) {
       window.removeEventListener('bulapay-payment-registered', this.handlePaymentRegistered);
       window.removeEventListener('bulapay-client-updated', this.handlePaymentRegistered);
@@ -575,16 +886,28 @@ const supervisorModule = {
     window.addEventListener('bulapay-payment-registered', this.handlePaymentRegistered);
     window.addEventListener('bulapay-client-updated', this.handlePaymentRegistered);
     window.addEventListener('bulapay-credit-created', this.handlePaymentRegistered);
-    window.addEventListener('bulapay:liquidaciones_atendidas', async () => {
-      await this.refreshLiquidatedModalAndBadges(this.selectedAuditAgentUsername || this.currentLiqAgentUsername, this.currentLiqRouteId);
-    });
-    window.addEventListener('bulapay:carton_liquidated', async () => {
-      await this.refreshLiquidatedModalAndBadges(this.selectedAuditAgentUsername || this.currentLiqAgentUsername, this.currentLiqRouteId);
-    });
 
-    // --- LISTENER GLOBAL (capture phase) para campanas de alerta ---
-    // Garantiza que el modal se abra al hacer clic en cualquier campana de alerta sin limpiarla
-    document.addEventListener('click', (capEvt) => {
+    if (this._handleLiquidacionesAtendidas) {
+      window.removeEventListener('bulapay:liquidaciones_atendidas', this._handleLiquidacionesAtendidas);
+    }
+    this._handleLiquidacionesAtendidas = async () => {
+      await this.refreshLiquidatedModalAndBadges(this.selectedAuditAgentUsername || this.currentLiqAgentUsername, this.currentLiqRouteId);
+    };
+    window.addEventListener('bulapay:liquidaciones_atendidas', this._handleLiquidacionesAtendidas);
+
+    if (this._handleCartonLiquidated) {
+      window.removeEventListener('bulapay:carton_liquidated', this._handleCartonLiquidated);
+    }
+    this._handleCartonLiquidated = async () => {
+      await this.refreshLiquidatedModalAndBadges(this.selectedAuditAgentUsername || this.currentLiqAgentUsername, this.currentLiqRouteId);
+    };
+    window.addEventListener('bulapay:carton_liquidated', this._handleCartonLiquidated);
+
+    // --- LISTENER GLOBAL (capture phase) para campanas de alerta (sin duplicar) ---
+    if (this._handleGlobalBellClick) {
+      document.removeEventListener('click', this._handleGlobalBellClick, true);
+    }
+    this._handleGlobalBellClick = (capEvt) => {
       const rawTarget = capEvt.target;
       if (!rawTarget) return;
       const t = rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
@@ -623,16 +946,8 @@ const supervisorModule = {
         window.supervisorModule.openLiquidatedCardsModal(u, r || null);
         return;
       }
-    }, true); // capture:true intercepta antes que cualquier otro handler
-
-    // Calculadora en tiempo real para el valor de cuota en el registro de venta del comercio
-    const salePriceInput = document.getElementById('sale-product-price');
-    const saleInstallmentsInput = document.getElementById('sale-installments');
-    if (salePriceInput && saleInstallmentsInput) {
-      const calcFn = () => this.calculateCommerceInstallmentValue();
-      salePriceInput.addEventListener('input', calcFn);
-      saleInstallmentsInput.addEventListener('input', calcFn);
-    }
+    };
+    document.addEventListener('click', this._handleGlobalBellClick, true); // capture:true intercepta antes que cualquier otro handler
   },
 
   calculateCommerceInstallmentValue() {
@@ -4516,11 +4831,16 @@ const supervisorModule = {
     const filter = document.getElementById('map-route-filter');
     if (!filter) return;
 
-    filter.innerHTML = `<option value="Todos">Todas las Rutas</option>`;
-    const routes = await window.BulaPayDB.getRoutes();
+    const filterSeq = ++this._mapRouteFilterSeq;
+    const rawRoutes = await window.BulaPayDB.getRoutes();
+    if (filterSeq !== this._mapRouteFilterSeq) return;
+
+    const routes = this.dedupeRoutesById(rawRoutes);
+    const optionsHtml = [`<option value="Todos">Todas las Rutas</option>`];
     routes.forEach(r => {
-      filter.innerHTML += `<option value="${r.id}">${r.name}</option>`;
+      optionsHtml.push(`<option value="${r.id}">${r.name}</option>`);
     });
+    filter.innerHTML = optionsHtml.join('');
   },
 
   initGpsMap() {
@@ -5242,7 +5562,8 @@ const supervisorModule = {
     // Actualizar Tarjeta Superior de GESTIÓN DE CAJA GLOBAL con totales consolidados de Supabase
     this.renderCajaGlobalData().catch(e => console.warn("Aviso en renderCajaGlobalData:", e));
 
-    const routes = await window.BulaPayDB.getRoutes();
+    const routes = this.dedupeRoutesById(await window.BulaPayDB.getRoutes());
+    this.updateRouteCreationLimitUI(routes).catch(() => {});
     const allUsers = await window.BulaPayDB.getUsers();
     const activeRouteIdSet = new Set((routes || []).map(r => String(r.id || '').trim()).filter(Boolean));
     const seenActiveAgents = new Set();
@@ -5390,10 +5711,14 @@ const supervisorModule = {
   },
 
   async renderRoutesTable(routes) {
-    if (!this.routesTbody) return;
-    this.routesTbody.innerHTML = '';
+    const tbody = this.routesTbody || document.getElementById('routes-tbody');
+    if (!tbody) return;
+    this.routesTbody = tbody;
 
-    if (routes.length === 0) {
+    const renderSeq = ++this._routesTableRenderSeq;
+    const uniqueRoutes = this.dedupeRoutesById(routes);
+
+    if (uniqueRoutes.length === 0) {
       this.routesTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No hay rutas creadas en el sistema.</td></tr>`;
       return;
     }
@@ -5403,19 +5728,22 @@ const supervisorModule = {
     const allCartones = (window.BulaPayDB && typeof window.BulaPayDB.getCartones === 'function')
       ? await window.BulaPayDB.getCartones()
       : [];
+    if (renderSeq !== this._routesTableRenderSeq) return;
+
     const cartonMap = new Map();
     (allCartones || []).forEach(c => {
       if (c && c.id) cartonMap.set(String(c.id).toLowerCase(), c);
     });
 
-    // Group routes by name
+    // Group deduplicated routes by normalized name (preserving unique route IDs)
     const groupedRoutes = {};
 
-    routes.forEach(route => {
-      const name = route.name;
-      if (!groupedRoutes[name]) {
-        groupedRoutes[name] = {
-          name: name,
+    uniqueRoutes.forEach(route => {
+      const displayName = String(route.name || '').trim() || 'Ruta sin nombre';
+      const groupKey = displayName.toLowerCase();
+      if (!groupedRoutes[groupKey]) {
+        groupedRoutes[groupKey] = {
+          name: displayName,
           routeIds: [],
           agentNames: new Set(),
           capital: 0,
@@ -5427,18 +5755,20 @@ const supervisorModule = {
           hasExtension: !!route.has_extension
         };
       }
-      groupedRoutes[name].routeIds.push(route.id);
+      if (!groupedRoutes[groupKey].routeIds.includes(route.id)) {
+        groupedRoutes[groupKey].routeIds.push(route.id);
+        groupedRoutes[groupKey].capital += Number(route.capital || 0);
+      }
       if (route.agentName) {
         route.agentName.split(',').forEach(a => {
           const trimmed = a.trim();
-          if (trimmed) groupedRoutes[name].agentNames.add(trimmed);
+          if (trimmed) groupedRoutes[groupKey].agentNames.add(trimmed);
         });
       }
-      groupedRoutes[name].capital += Number(route.capital || 0);
       if (route.status === 'En Ruta') {
-        groupedRoutes[name].status = 'En Ruta';
-      } else if (route.status === 'Incidencia' && groupedRoutes[name].status !== 'En Ruta') {
-        groupedRoutes[name].status = 'Incidencia';
+        groupedRoutes[groupKey].status = 'En Ruta';
+      } else if (route.status === 'Incidencia' && groupedRoutes[groupKey].status !== 'En Ruta') {
+        groupedRoutes[groupKey].status = 'Incidencia';
       }
     });
 
@@ -5461,17 +5791,22 @@ const supervisorModule = {
     const globalShiftRef = window.BulaPayDB.getRouteOperationalShiftWindowSync();
     this._lastOperationalShiftDate = globalShiftRef.shiftDateStr;
 
-    for (const name in groupedRoutes) {
-      const gRoute = groupedRoutes[name];
+    const allRouteUsers = await this.getCachedUsers();
+    if (renderSeq !== this._routesTableRenderSeq) return;
+
+    const fragment = document.createDocumentFragment();
+
+    for (const groupKey in groupedRoutes) {
+      const gRoute = groupedRoutes[groupKey];
       const rIds = gRoute.routeIds;
       const rIdsLower = rIds.map(x => String(x).toLowerCase());
 
       // Determinar la jornada operativa específica de esta ruta (6:00 AM a 5:59 AM)
-      const sampleRoute = (routes || []).find(r => r && rIds.includes(r.id)) || gRoute;
+      const sampleRoute = uniqueRoutes.find(r => r && rIds.includes(r.id)) || gRoute;
       const shiftWindow = window.BulaPayDB.getRouteOperationalShiftWindowSync(sampleRoute);
 
       const routeAgentUsernames = new Set();
-      (routes || []).forEach(r => {
+      uniqueRoutes.forEach(r => {
         if (r && rIds.includes(r.id) && r.agentUsername) {
           routeAgentUsernames.add(String(r.agentUsername).trim().toLowerCase());
         }
@@ -5617,7 +5952,6 @@ const supervisorModule = {
         if (gRoute.status === 'Incidencia') statusClass = 'incidencia';
       }
 
-      const allRouteUsers = await this.getCachedUsers();
       const seenTableAgents = new Set();
       const routeAgents = (allRouteUsers || []).filter(u => {
         if (!u) return false;
@@ -5680,8 +6014,12 @@ const supervisorModule = {
           </div>
         </td>
       `;
-      this.routesTbody.appendChild(tr);
+      fragment.appendChild(tr);
     }
+
+    if (renderSeq !== this._routesTableRenderSeq) return;
+    this.routesTbody.innerHTML = '';
+    this.routesTbody.appendChild(fragment);
 
     this.updateOperatingTimes();
   },
@@ -5909,6 +6247,8 @@ const supervisorModule = {
     const listContainer = document.getElementById('manage-routes-list');
     if (!listContainer) return;
 
+    const manageSeq = ++this._manageRoutesRenderSeq;
+
     listContainer.innerHTML = `
       <div style="color: var(--text-secondary); text-align: center; font-size: 0.85rem; padding: 2rem;">
         Cargando rutas...
@@ -5916,8 +6256,9 @@ const supervisorModule = {
     `;
 
     try {
-      const routes = await window.BulaPayDB.getRoutes();
+      const routes = this.dedupeRoutesById(await window.BulaPayDB.getRoutes());
       const allUsers = await window.BulaPayDB.getUsers();
+      if (manageSeq !== this._manageRoutesRenderSeq) return;
       
       listContainer.innerHTML = '';
       if (routes.length === 0) {
@@ -8012,6 +8353,11 @@ const supervisorModule = {
   },
 
   destroy() {
+    this._initSeq++;
+    this._routesTableRenderSeq++;
+    this._manageRoutesRenderSeq++;
+    this._mapRouteFilterSeq++;
+
     if (this._orientationHandler) {
       window.removeEventListener('resize', this._orientationHandler);
       window.removeEventListener('orientationchange', this._orientationHandler);
@@ -8030,19 +8376,8 @@ const supervisorModule = {
       clearTimeout(this._liveFeedDebounceTimer);
       this._liveFeedDebounceTimer = null;
     }
-    if (this._syncBroadcastChannel) {
-      try { this._syncBroadcastChannel.close(); } catch (_) {}
-      this._syncBroadcastChannel = null;
-    }
-    if (window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function') {
-      window.BulaPayDB.getSupabaseClient().then(supabase => {
-        if (!supabase || typeof supabase.removeChannel !== 'function') return;
-        if (this._notifRealtimeChannel) supabase.removeChannel(this._notifRealtimeChannel).catch(() => {});
-        if (this._liveFeedRealtimeChannel) supabase.removeChannel(this._liveFeedRealtimeChannel).catch(() => {});
-        this._notifRealtimeChannel = null;
-        this._liveFeedRealtimeChannel = null;
-      }).catch(() => {});
-    }
+    this.cleanupRealtimeAndWindowListeners();
+    this.removeSupervisorRealtimeChannels().catch(() => {});
     if (this.mapUpdateInterval) {
       clearInterval(this.mapUpdateInterval);
       this.mapUpdateInterval = null;
@@ -8050,12 +8385,6 @@ const supervisorModule = {
     if (this.operatingTimeInterval) {
       clearInterval(this.operatingTimeInterval);
       this.operatingTimeInterval = null;
-    }
-    if (this.handlePaymentRegistered) {
-      window.removeEventListener('bulapay-payment-registered', this.handlePaymentRegistered);
-      window.removeEventListener('bulapay-client-updated', this.handlePaymentRegistered);
-      window.removeEventListener('bulapay-credit-created', this.handlePaymentRegistered);
-      this.handlePaymentRegistered = null;
     }
     if (this.mapInstance) {
       try {

@@ -2241,6 +2241,7 @@ const db = {
         const bc = new BroadcastChannel('bulapay_sync');
         bc.postMessage({
           type: 'carton-liquidado-renovado',
+          notifId: stringId,
           supervisorId: supId || null,
           agentId,
           agentName: agentName || agentId,
@@ -2265,6 +2266,7 @@ const db = {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('bulapay:alerta_supervisor', {
           detail: {
+            notifId: stringId,
             supervisorId: supId || null,
             titulo,
             mensaje,
@@ -2359,7 +2361,10 @@ const db = {
         const bc = new BroadcastChannel('bulapay_sync');
         bc.postMessage({
           type: 'cierre-jornada-campo',
+          notifId: stringId,
           supervisorId: supId || null,
+          titulo,
+          mensaje,
           routeId,
           routeName,
           agentId,
@@ -2373,6 +2378,7 @@ const db = {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('bulapay:alerta_supervisor', {
           detail: {
+            notifId: stringId,
             supervisorId: supId || null,
             titulo,
             mensaje,
@@ -3344,7 +3350,19 @@ const db = {
         }
       }
 
-      return routes || [];
+      const dedupedRoutes = [];
+      const seenRouteIds = new Set();
+      (routes || []).forEach(r => {
+        if (!r) return;
+        const rKey = r.id != null && String(r.id).trim() !== ''
+          ? String(r.id).trim().toLowerCase()
+          : `name::${String(r.name || '').trim().toLowerCase()}`;
+        if (seenRouteIds.has(rKey)) return;
+        seenRouteIds.add(rKey);
+        dedupedRoutes.push(r);
+      });
+
+      return dedupedRoutes;
     });
   },
 
@@ -3388,10 +3406,37 @@ const db = {
       throw new Error('Sesión de supervisor inválida. Por favor inicie sesión nuevamente.');
     }
     route.supervisor_id = supId;
+
+    // Límite máximo de 3 rutas por supervisor
+    const MAX_ROUTES_PER_SUPERVISOR = 3;
+    const supLow = String(supId).trim().toLowerCase();
+    let existingRoutes = [];
+    try {
+      const freshRoutes = await this.getRoutes(true);
+      const seenOwnedIds = new Set();
+      existingRoutes = (freshRoutes || []).filter(r => {
+        if (!r) return false;
+        const rSup = String(r.supervisor_id || r.supervisor || '').trim().toLowerCase();
+        if (rSup && rSup !== supLow) return false;
+        const rKey = r.id != null && String(r.id).trim() !== ''
+          ? String(r.id).trim().toLowerCase()
+          : `name::${String(r.name || '').trim().toLowerCase()}`;
+        if (seenOwnedIds.has(rKey)) return false;
+        seenOwnedIds.add(rKey);
+        return true;
+      });
+    } catch (e) {
+      console.warn("Aviso al verificar rutas existentes del supervisor:", e);
+    }
+
+    if (existingRoutes.length >= MAX_ROUTES_PER_SUPERVISOR) {
+      throw new Error(
+        `Has alcanzado el límite incluido de ${MAX_ROUTES_PER_SUPERVISOR} rutas por supervisor. Para habilitar más rutas, debes solicitar o pagar una ampliación de plan o cupo adicional.`
+      );
+    }
     
     // Heredar horas de apertura/cierre de rutas existentes del supervisor para mantener consistencia
     try {
-      const existingRoutes = await this.getRoutes();
       if (existingRoutes && existingRoutes.length > 0) {
         route.opening_time = existingRoutes[0].opening_time || '06:00';
         route.closing_time = existingRoutes[0].closing_time || '18:00';
