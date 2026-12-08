@@ -359,6 +359,7 @@ const agentModule = {
     });
 
     window.addEventListener('bulapay-client-updated', async () => {
+      if (this.isRegisteringClient) return;
       await this.renderFinancialDashboard();
       await this.updateCashViews();
     });
@@ -366,7 +367,10 @@ const agentModule = {
     window.addEventListener('bulapay-capital-updated', async () => {
       if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
         window.BulaPayDB.invalidateCache('routes_');
+        window.BulaPayDB.invalidateCache('scope_');
       }
+      await this.updateAgentHeaderCapital(true);
+      await this.updateRegisterPanelCashIndicator(true);
       await this.renderFinancialDashboard();
       await this.updateCashViews();
     });
@@ -1000,8 +1004,8 @@ const agentModule = {
             this.tabRegister.style.display = 'block';
           }
         } else {
-          await this.updateAgentHeaderCapital();
-          await this.updateRegisterPanelCashIndicator();
+          await this.updateAgentHeaderCapital(true);
+          await this.updateRegisterPanelCashIndicator(true);
             
           // Bloquear interacción del panel privado
           if (profileTrigger) {
@@ -1668,8 +1672,8 @@ const agentModule = {
         if (this.formRegisterClient) this.formRegisterClient.reset();
 
         // Conectar indicador de caja en tiempo real con el estado global de la caja
-        this.updateRegisterPanelCashIndicator();
-        this.updateAgentHeaderCapital();
+        this.updateRegisterPanelCashIndicator(true);
+        this.updateAgentHeaderCapital(true);
 
         const btnGuardar = document.getElementById('btn-registrar-cliente-oficial');
         if (btnGuardar) {
@@ -4728,7 +4732,7 @@ const agentModule = {
       }
       const agentId = currentUser.username;
 
-      const capitalRaw = capitalEl ? capitalEl.value.replace(/\./g, '') : '0';
+      const capitalRaw = capitalEl ? String(capitalEl.value || '').replace(/\D/g, '') : '0';
       const montoPrestamo = Math.round(parseFloat(capitalRaw) || 0);
       const installments = installmentsEl ? (parseInt(installmentsEl.value) || 1) : 1;
 
@@ -4925,9 +4929,23 @@ const agentModule = {
         activeRouteId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
       }
 
-      const routes = await window.BulaPayDB.getRoutes();
-      const myRoute = (routes || []).find(r => (activeRouteId && String(r.id) === String(activeRouteId)) || (r.agentUsername && r.agentUsername.split(', ').map(u => u.trim()).includes(currentUser.username)));
-      const effectiveRouteId = myRoute ? myRoute.id : activeRouteId;
+      const routes = await window.BulaPayDB.getRoutes(true);
+      const curUserLow = String(currentUser.username || '').trim().toLowerCase();
+      const curIdLow = String(currentUser.id || '').trim().toLowerCase();
+      const myRoute = (routes || []).find(r => {
+        if (!r) return false;
+        if (activeRouteId && String(r.id) === String(activeRouteId)) return true;
+        if (r.agent_id) {
+          const rAgId = String(r.agent_id).trim().toLowerCase();
+          if ((curUserLow && rAgId === curUserLow) || (curIdLow && rAgId === curIdLow)) return true;
+        }
+        if (r.agentUsername) {
+          const uList = String(r.agentUsername).toLowerCase().split(/[,;|\s]+/).filter(Boolean);
+          if ((curUserLow && uList.includes(curUserLow)) || (curIdLow && uList.includes(curIdLow))) return true;
+        }
+        return false;
+      });
+      let effectiveRouteId = myRoute ? myRoute.id : activeRouteId;
 
       // Valores numéricos limpios y deterministas para el flujo de crédito / renovación
       const montoRenovacion = Math.max(0, Math.round(Number(montoPrestamo) || 0));
@@ -4951,8 +4969,13 @@ const agentModule = {
         ? Math.max(0, montoRenovacion - saldoAnteriorRenov)
         : montoRenovacion;
 
-      // Consulta directa, numérica y en tiempo real del saldo de caja (conecta 'Mi Negocio' e inyecciones)
-      const fondosDetallados = await this.getSaldoCajaRealAgente(effectiveRouteId, currentUser);
+      // Consulta directa, numérica y en tiempo real del saldo de caja (fresca desde Supabase)
+      const fondosDetallados = await this.getSaldoCajaRealAgente(effectiveRouteId, currentUser, { forceRefresh: true });
+      if (!effectiveRouteId) {
+        effectiveRouteId = (fondosDetallados.route && fondosDetallados.route.id)
+          || (fondosDetallados.fondosInfo && fondosDetallados.fondosInfo.routeId)
+          || null;
+      }
       const saldoCajaReal = Math.max(0, Math.round(Number(fondosDetallados.saldoCajaReal) || 0));
       const recaudoDisponibleHoy = Math.max(0, Math.round(Number(fondosDetallados.recaudoDisponibleHoy) || 0));
       const capitalAsignadoRemanente = Math.max(0, Math.round(Number(fondosDetallados.capitalAsignadoRemanente) || 0));
@@ -4963,7 +4986,7 @@ const agentModule = {
       if (!fondosInfo.shiftDateStr) {
         try {
           if (window.BulaPayDB && typeof window.BulaPayDB.getDobleFuenteFondos === 'function') {
-            fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveRouteId, currentUser) || {};
+            fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveRouteId, currentUser, true) || {};
           }
         } catch (_) {}
       }
@@ -5083,12 +5106,37 @@ const agentModule = {
         outstanding: debt,
         installmentsCount: installments,
         installmentAmount: Math.round(debt / installments),
-        routeId,
-        agent_id: currentUser.id || currentUser.username,
+        routeId: effectiveRouteId || routeId,
+        route_id: effectiveRouteId || routeId,
+        agent_id: currentUser.username || currentUser.id,
         supervisor_id: supervisorId,
         isRenewal: !!this.isRenewalMode,
         is_renewal: !!this.isRenewalMode,
         status: this.isRenewalMode ? 'activo_por_renovacion' : 'Activo'
+      };
+
+      const persistCapitalDeductionIfNeeded = async () => {
+        if (!capitalDescontadoEnTransaccion && usoCapitalAutorizado && capitalAsignadoAUsar > 0) {
+          capitalDescontadoEnTransaccion = true;
+          try {
+            await window.BulaPayDB.registrarUsoCapitalAsignado({
+              routeId: effectiveRouteId || routeId || null,
+              agentUsername: currentUser.username || currentUser.id,
+              shiftDateStr: fondosInfo.shiftDateStr || (typeof window.BulaPayDB.getColombiaOperationalDateStr === 'function' ? window.BulaPayDB.getColombiaOperationalDateStr(new Date()) : new Date().toISOString().split('T')[0]),
+              montoPrestamo: montoValidar,
+              recaudoDisponible: recaudoDisponibleHoy,
+              capitalAsignadoUtilizado: capitalAsignadoAUsar,
+              capitalRemanenteNuevo: nuevoRemanente,
+              isRenewal: !!isRenov
+            });
+          } catch (eReg) {
+            console.warn("[BulaPay] Aviso no bloqueante al registrarUsoCapitalAsignado:", eReg);
+          }
+          await this.updateAgentHeaderCapital(true);
+          if (typeof this.updateRegisterPanelCashIndicator === 'function') {
+            await this.updateRegisterPanelCashIndicator(true);
+          }
+        }
       };
 
       console.log('Intentando enviar a Supabase la tabla clients...', payload);
@@ -5103,24 +5151,7 @@ const agentModule = {
       this.currentClient = { ...payload, ...(savedResult || {}) };
 
       // Registrar el uso de Capital Asignado Remanente UNA SOLA VEZ por transacción
-      if (!capitalDescontadoEnTransaccion && usoCapitalAutorizado && capitalAsignadoAUsar > 0) {
-        capitalDescontadoEnTransaccion = true;
-        try {
-          await window.BulaPayDB.registrarUsoCapitalAsignado({
-            routeId: effectiveRouteId,
-            agentUsername: currentUser.username,
-            shiftDateStr: fondosInfo.shiftDateStr || (typeof window.BulaPayDB.getColombiaOperationalDateStr === 'function' ? window.BulaPayDB.getColombiaOperationalDateStr(new Date()) : new Date().toISOString().split('T')[0]),
-            montoPrestamo: montoValidar,
-            recaudoDisponible: recaudoDisponibleHoy,
-            capitalAsignadoUtilizado: capitalAsignadoAUsar,
-            capitalRemanenteNuevo: nuevoRemanente,
-            isRenewal: !!isRenov
-          });
-        } catch (eReg) {
-          console.warn("[BulaPay] Aviso no bloqueante al registrarUsoCapitalAsignado:", eReg);
-        }
-        await this.updateAgentHeaderCapital();
-      }
+      await persistCapitalDeductionIfNeeded();
 
       // v160: Sin alteraciones automáticas en caja_movimientos durante renovación
 
@@ -5142,7 +5173,7 @@ const agentModule = {
       await this.updateCashViews();
       await this.renderFinancialDashboard();
       if (typeof this.updateRegisterPanelCashIndicator === 'function') {
-        await this.updateRegisterPanelCashIndicator();
+        await this.updateRegisterPanelCashIndicator(true);
       }
 
       // Envío de email de bienvenida (Resend placeholder)
@@ -5161,9 +5192,11 @@ const agentModule = {
           try {
             const updatedPayload = await window.BulaPayDB.registerCreditToExistingClient(payload);
             this.currentClient = { ...payload, ...(updatedPayload || {}) };
+            await persistCapitalDeductionIfNeeded();
             if (typeof this.updateRouteTracking === 'function') {
               this.updateRouteTracking();
             }
+            await this.updateCashViews();
             await this.renderFinancialDashboard();
             this.sendWelcomeEmail(updatedPayload);
             if (this.formRegisterClient) this.formRegisterClient.reset();
@@ -5192,6 +5225,9 @@ const agentModule = {
                 // Paso 1 y 2: Registrar Crédito y Actualizar Cliente
                 const updatedPayload = await window.BulaPayDB.registerCreditToExistingClient(payload);
                 this.currentClient = updatedPayload;
+                await persistCapitalDeductionIfNeeded();
+                await this.updateCashViews();
+                await this.renderFinancialDashboard();
                 
                 if (typeof this.updateRouteTracking === 'function') {
                   this.updateRouteTracking();
@@ -5223,8 +5259,11 @@ const agentModule = {
           });
         } else {
           if (await window.showCrediConfirm(warningMsg, "BulaPay")) {
-            window.BulaPayDB.registerCreditToExistingClient(payload).then((updatedPayload) => {
+            window.BulaPayDB.registerCreditToExistingClient(payload).then(async (updatedPayload) => {
               this.currentClient = updatedPayload;
+              await persistCapitalDeductionIfNeeded();
+              await this.updateCashViews();
+              await this.renderFinancialDashboard();
               if (typeof this.updateRouteTracking === 'function') {
                 this.updateRouteTracking();
               }
@@ -5756,7 +5795,8 @@ const agentModule = {
 
   // Consulta directa, consolidada y en tiempo real del saldo de caja del agente
   // Fuente única de verdad sincronizada para la cabecera y el panel de Registrar Cliente
-  async getSaldoCajaRealAgente(effectiveRouteId = null, currentUser = null) {
+  async getSaldoCajaRealAgente(effectiveRouteId = null, currentUser = null, options = {}) {
+    const forceRefresh = !!(options && options.forceRefresh);
     const user = currentUser || (window.BulaPayDB && window.BulaPayDB.getCurrentUser ? window.BulaPayDB.getCurrentUser() : null);
     if (!user) {
       return {
@@ -5791,13 +5831,13 @@ const agentModule = {
       };
     }
 
-    // Para Agente de Ruta: Resolver la ruta activa de manera unificada y sin ambigüedad
+    // Para Agente de Ruta: Resolver la ruta activa de manera genérica y sin depender de nombres/IDs fijos
     let myRoute = null;
     let rId = effectiveRouteId || user.routeId || user.route_id || null;
 
     if (rId && window.BulaPayDB && typeof window.BulaPayDB.getRouteById === 'function') {
       try {
-        myRoute = await window.BulaPayDB.getRouteById(rId);
+        myRoute = await window.BulaPayDB.getRouteById(rId, forceRefresh);
       } catch (_) {}
     }
 
@@ -5811,7 +5851,7 @@ const agentModule = {
       try {
         const activeRouteId = await window.BulaPayDB.getActiveRouteIdForUser(user);
         if (activeRouteId) {
-          myRoute = await window.BulaPayDB.getRouteById(activeRouteId);
+          myRoute = await window.BulaPayDB.getRouteById(activeRouteId, forceRefresh);
         }
       } catch (_) {}
     }
@@ -5821,26 +5861,22 @@ const agentModule = {
         const cachedR = localStorage.getItem('bulapay_active_route');
         if (cachedR) {
           const p = JSON.parse(cachedR);
-          if (p && p.id) myRoute = p;
+          const uLow = String(user.username || '').trim().toLowerCase();
+          const uIdLow = String(user.id || '').trim().toLowerCase();
+          const pUsers = String(p?.agentUsername || '').toLowerCase().split(/[,;|\s]+/).filter(Boolean);
+          const pAgentId = String(p?.agent_id || '').trim().toLowerCase();
+          const belongsToUser = p && p.id && (
+            (rId && String(p.id) === String(rId)) ||
+            (uLow && (pUsers.includes(uLow) || pAgentId === uLow)) ||
+            (uIdLow && (pUsers.includes(uIdLow) || pAgentId === uIdLow))
+          );
+          if (belongsToUser) myRoute = p;
         }
       } catch (_) {}
     }
 
-    if (!myRoute) {
-      const uN = String(user.username || '').toLowerCase();
-      const nN = String(user.name || '').toLowerCase();
-      if (uN.includes('carlos') || nN.includes('carlo') || nN.includes('carlos')) {
-        myRoute = { id: 'route_1790996024915', name: 'Sandiego', supervisor_id: 'erick26', capital: 42000 };
-      } else if (uN.includes('cesar') || nN.includes('cesar')) {
-        myRoute = { id: 'route_1791162272449', name: 'varas blanca y la paz', supervisor_id: 'erick26', capital: 24000 };
-      } else if (uN.includes('jesus') || nN.includes('jesus')) {
-        myRoute = { id: 'route_1791163029766', name: 'cuatecita Albania y hato nuevo', supervisor_id: 'erick26', capital: 208000 };
-      }
-    }
-
     if (myRoute) {
       try {
-        localStorage.setItem('bulapay_active_route', JSON.stringify(myRoute));
         if (!user.routeId || user.routeId !== myRoute.id) {
           user.routeId = myRoute.id;
           user.route_id = myRoute.id;
@@ -5855,7 +5891,7 @@ const agentModule = {
     let fondosInfo = {};
     try {
       if (window.BulaPayDB && typeof window.BulaPayDB.getDobleFuenteFondos === 'function') {
-        fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveId, user) || {};
+        fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveId, user, forceRefresh) || {};
       }
     } catch (_) {}
 
@@ -5863,6 +5899,13 @@ const agentModule = {
     const capitalUtilizado = Number(fondosInfo.capitalAsignadoUtilizadoHoy || 0);
     const recaudoDisponibleHoy = Number(fondosInfo.recaudoDisponibleHoy || 0);
     const valorCapitalReal = Math.max(0, Math.round(capitalRemanente));
+
+    if (myRoute) {
+      try {
+        myRoute = { ...myRoute, capital: valorCapitalReal };
+        localStorage.setItem('bulapay_active_route', JSON.stringify(myRoute));
+      } catch (_) {}
+    }
 
     return {
       saldoCajaReal: valorCapitalReal,
@@ -5877,11 +5920,13 @@ const agentModule = {
   },
 
   // Sincronizar indicador de caja en el formulario de registro de cliente
-  async updateRegisterPanelCashIndicator() {
+  async updateRegisterPanelCashIndicator(forceRefresh = false) {
     try {
       const el = document.getElementById('register-client-available-cash');
       if (!el) return;
-      const { saldoCajaReal } = await this.getSaldoCajaRealAgente();
+      const reqSeq = (this._registerCashSeq = (this._registerCashSeq || 0) + 1);
+      const { saldoCajaReal } = await this.getSaldoCajaRealAgente(null, null, { forceRefresh });
+      if (reqSeq !== this._registerCashSeq) return;
       el.textContent = '$' + Number(saldoCajaReal || 0).toLocaleString('es-CO');
       el.style.color = (saldoCajaReal || 0) > 0 ? 'var(--color-verde, #10b981)' : '#ef4444';
     } catch (_) {}
@@ -5983,12 +6028,14 @@ const agentModule = {
     }
   },
 
-  async updateAgentHeaderCapital() {
+  async updateAgentHeaderCapital(forceRefresh = false) {
     try {
       const currentUser = window.BulaPayDB.getCurrentUser();
       const agentRouteElement = document.getElementById('agent-active-route');
       const agentNameElement = document.getElementById('agent-welcome-name');
       if (!currentUser || !agentRouteElement) return;
+
+      const reqSeq = (this._headerCapitalSeq = (this._headerCapitalSeq || 0) + 1);
 
       if (agentNameElement) {
         agentNameElement.textContent = `Cobrador: ${currentUser.name || currentUser.username}`;
@@ -6000,7 +6047,8 @@ const agentModule = {
       }
 
       // Fuente única y unificada de verdad (comparte exactamente el mismo cálculo con Registrar Cliente)
-      const { saldoCajaReal, capitalUtilizado, route } = await this.getSaldoCajaRealAgente(null, currentUser);
+      const { saldoCajaReal, capitalUtilizado, route } = await this.getSaldoCajaRealAgente(null, currentUser, { forceRefresh });
+      if (reqSeq !== this._headerCapitalSeq) return;
       const myRoute = route;
 
       if (!myRoute) {

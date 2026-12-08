@@ -65,15 +65,22 @@ const db = {
     if (this._inflight[key]) {
       return this._inflight[key];
     }
+    const reqGen = this._cacheGen || 0;
     const p = Promise.resolve()
       .then(() => fetcherFn())
       .then(res => {
-        this._memCache[key] = { ts: Date.now(), data: res };
-        delete this._inflight[key];
+        if ((this._cacheGen || 0) === reqGen) {
+          this._memCache[key] = { ts: Date.now(), data: res };
+        }
+        if (this._inflight[key] === p) {
+          delete this._inflight[key];
+        }
         return res;
       })
       .catch(err => {
-        delete this._inflight[key];
+        if (this._inflight[key] === p) {
+          delete this._inflight[key];
+        }
         throw err;
       });
     this._inflight[key] = p;
@@ -81,16 +88,25 @@ const db = {
   },
 
   invalidateCache(prefix = null) {
+    this._cacheGen = (this._cacheGen || 0) + 1;
     if (!prefix) {
       this._memCache = {};
+      this._inflight = {};
       this._currentUserRouteCache = null;
       this._currentUserRouteCacheTime = 0;
       this.cachedUsers = null;
       this._cachedUsersOwner = null;
       return;
     }
+    if (prefix === 'routes_' || prefix === 'scope_') {
+      this._currentUserRouteCache = null;
+      this._currentUserRouteCacheTime = 0;
+    }
     Object.keys(this._memCache).forEach(k => {
       if (k.startsWith(prefix)) delete this._memCache[k];
+    });
+    Object.keys(this._inflight || {}).forEach(k => {
+      if (k.startsWith(prefix)) delete this._inflight[k];
     });
   },
 
@@ -3366,9 +3382,9 @@ const db = {
     });
   },
 
-  async getRouteById(id) {
+  async getRouteById(id, forceRefresh = false) {
     if (!id) return null;
-    const routes = await this.getRoutes();
+    const routes = await this.getRoutes(forceRefresh);
     const cached = (routes || []).find(r => String(r.id) === String(id));
     if (cached) return cached;
 
@@ -5253,9 +5269,13 @@ const db = {
               let parsedRem = (m.capital_remanente_nuevo !== undefined && m.capital_remanente_nuevo !== null && !isNaN(Number(m.capital_remanente_nuevo)))
                 ? Number(m.capital_remanente_nuevo)
                 : undefined;
-              if (parsedRem === undefined || (parsedRem === 0 && routeCapRef > 0)) {
-                const remMatch = String(m.notes || m.concept || '').match(/\[REM:(\d+)\]/i);
-                if (remMatch) parsedRem = Number(remMatch[1]);
+              const remMatch = String(m.notes || m.concept || '').match(/\[REM:(\d+)\]/i);
+              const hasExplicitRem = !!remMatch;
+              if (remMatch) {
+                const tagVal = Number(remMatch[1]);
+                if (parsedRem === undefined || (parsedRem === 0 && (tagVal > 0 || routeCapRef > 0))) {
+                  parsedRem = tagVal;
+                }
               }
               todayAuditLogs.push({
                 id: m.id,
@@ -5267,6 +5287,7 @@ const db = {
                 montoPrestamo: Number(m.amount || 0),
                 // capital_remanente_nuevo guardado en Supabase por registrarUsoCapitalAsignado
                 capitalRemanenteNuevo: parsedRem,
+                hasExplicitRem: hasExplicitRem,
                 isRenewal: isRenovDB,
                 is_renewal: isRenovDB
               });
@@ -5390,7 +5411,7 @@ const db = {
         // Remanente explícito positivo del log → fuente de verdad
         capitalAsignadoRemanenteFinal = Math.round(remLog);
       } else if (remLog === 0) {
-        capitalAsignadoRemanenteFinal = routeCapitalBD > 0 ? routeCapitalBD : 0;
+        capitalAsignadoRemanenteFinal = (lastLog && lastLog.hasExplicitRem) ? 0 : (routeCapitalBD > 0 ? routeCapitalBD : 0);
       } else {
         // Log existe pero sin capitalRemanenteNuevo válido → routes.capital en BD ya refleja el descuento de registrarUsoCapitalAsignado
         capitalAsignadoRemanenteFinal = routeCapitalBD > 0
@@ -5512,8 +5533,12 @@ return {
   },
 
   // Consulta en tiempo real de Doble Fuente de Fondos para el Agente
-  async getDobleFuenteFondos(routeId = null, agentUserObj = null) {
+  async getDobleFuenteFondos(routeId = null, agentUserObj = null, forceRefresh = false) {
     try {
+      if (forceRefresh) {
+        this.invalidateCache('routes_');
+        this.invalidateCache('scope_');
+      }
       const data = await this.getCierreCajaDataForRoute(routeId, agentUserObj);
       return {
         routeId: data.routeId,
@@ -5546,31 +5571,53 @@ return {
   async registrarUsoCapitalAsignado({ routeId, agentUsername, shiftDateStr, montoPrestamo, recaudoDisponible, capitalAsignadoUtilizado, capitalRemanenteNuevo, isRenewal = false }) {
     try {
       const currentUser = this.getCurrentUser();
-      let routeSupId = null;
-      if (routeId) {
+      let effectiveRouteId = routeId ? String(routeId).trim() : '';
+      let routeObj = null;
+
+      if (effectiveRouteId) {
         try {
-          const rObj = await this.getRouteById(routeId);
-          if (rObj && rObj.supervisor_id) routeSupId = rObj.supervisor_id;
+          routeObj = await this.getRouteById(effectiveRouteId, true);
         } catch (_) {}
       }
-      const supId = routeSupId || this.getSupervisorId() || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null);
+      if (!routeObj && typeof this.getRouteForCurrentUser === 'function') {
+        try {
+          routeObj = await this.getRouteForCurrentUser(true);
+          if (routeObj && routeObj.id) {
+            effectiveRouteId = String(routeObj.id).trim();
+          }
+        } catch (_) {}
+      }
+      if (!effectiveRouteId && currentUser) {
+        const fallbackRouteId = currentUser.routeId || currentUser.route_id || (typeof this.getActiveRouteIdForUser === 'function' ? await this.getActiveRouteIdForUser(currentUser) : null);
+        if (fallbackRouteId) effectiveRouteId = String(fallbackRouteId).trim();
+      }
+
+      const routeSupId = routeObj && routeObj.supervisor_id ? routeObj.supervisor_id : null;
+      const supId = routeSupId || (currentUser ? await this.getSupervisorIdForUser(currentUser) : null) || this.getSupervisorId();
       const cleanMontoPrestamo = Math.max(0, Math.round(Number(montoPrestamo) || 0));
       const cleanRecaudoDisponible = Math.max(0, Math.round(Number(recaudoDisponible) || 0));
       const cleanCapitalUtilizado = Math.max(0, Math.round(Number(capitalAsignadoUtilizado) || 0));
-      const cleanCapitalRemanente = Math.max(0, Math.round(Number(capitalRemanenteNuevo) || 0));
+      const computedFallbackRem = routeObj && routeObj.capital !== undefined && routeObj.capital !== null
+        ? Math.max(0, Math.round(Number(routeObj.capital) - cleanCapitalUtilizado))
+        : 0;
+      const cleanCapitalRemanente = (capitalRemanenteNuevo !== undefined && capitalRemanenteNuevo !== null && !isNaN(Number(capitalRemanenteNuevo)))
+        ? Math.max(0, Math.round(Number(capitalRemanenteNuevo)))
+        : computedFallbackRem;
 
       const effectiveShiftDate = String(shiftDateStr || this.getColombiaOperationalDateStr(new Date()));
+      const resolvedAgentUsername = String(agentUsername || (currentUser && (currentUser.username || currentUser.id)) || '').trim();
 
       const record = {
         id: 'cap_uso_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
         supervisorId: supId || null,
-        routeId: String(routeId || ''),
-        agentUsername: String(agentUsername || ''),
+        routeId: effectiveRouteId,
+        agentUsername: resolvedAgentUsername,
         shiftDateStr: effectiveShiftDate,
         montoPrestamo: cleanMontoPrestamo,
         recaudoDisponible: cleanRecaudoDisponible,
         capitalAsignadoUtilizado: cleanCapitalUtilizado,
         capitalRemanenteNuevo: cleanCapitalRemanente,
+        hasExplicitRem: true,
         timestamp: new Date().toISOString(),
         aceptadoPorAgente: true,
         isRenewal: !!isRenewal,
@@ -5581,29 +5628,32 @@ return {
       allRecords.push(record);
       localStorage.setItem('bulapay_capital_autorizado_uso', JSON.stringify(allRecords.slice(-200)));
 
-      // 1. Restar inmediatamente del Capital Asignado / Efectivo en Bolsillo de la ruta
-      if (routeId && capitalRemanenteNuevo !== undefined) {
+      // 1. Restar inmediatamente y persistir en Supabase el Capital Asignado / Efectivo en Bolsillo de la ruta
+      if (effectiveRouteId) {
         try {
           const supabase = await initSupabase();
           if (supabase) {
-            const { error: errUpRoute } = await supabase
+            const { data: upData, error: errUpRoute } = await supabase
               .from('routes')
               .update({ capital: cleanCapitalRemanente })
-              .eq('id', routeId);
+              .eq('id', effectiveRouteId)
+              .select('id, capital');
             if (errUpRoute) {
               console.warn("Aviso al actualizar capital de ruta en Supabase:", errUpRoute);
+            } else if (!upData || upData.length === 0) {
+              console.warn(`Aviso: UPDATE en routes no afectó filas para routeId="${effectiveRouteId}".`);
             }
           }
         } catch (eUpRoute) {
           console.warn("Aviso al actualizar capital de ruta en Supabase:", eUpRoute);
         }
         if (this.routesCache) {
-          const cachedRoute = this.routesCache.find(r => String(r.id) === String(routeId));
+          const cachedRoute = this.routesCache.find(r => String(r.id) === effectiveRouteId);
           if (cachedRoute) cachedRoute.capital = cleanCapitalRemanente;
         }
         try {
           const localRoutes = JSON.parse(localStorage.getItem('bulapay_routes') || '[]');
-          const lrIdx = Array.isArray(localRoutes) ? localRoutes.findIndex(r => String(r.id) === String(routeId)) : -1;
+          const lrIdx = Array.isArray(localRoutes) ? localRoutes.findIndex(r => String(r.id) === effectiveRouteId) : -1;
           if (lrIdx !== -1) {
             localRoutes[lrIdx].capital = cleanCapitalRemanente;
             localStorage.setItem('bulapay_routes', JSON.stringify(localRoutes));
@@ -5611,16 +5661,21 @@ return {
         } catch (_) {}
         try {
           const cachedActive = JSON.parse(localStorage.getItem('bulapay_active_route') || 'null');
-          if (cachedActive && String(cachedActive.id) === String(routeId)) {
+          if (cachedActive && String(cachedActive.id) === effectiveRouteId) {
             cachedActive.capital = cleanCapitalRemanente;
             localStorage.setItem('bulapay_active_route', JSON.stringify(cachedActive));
+          } else if (routeObj && String(routeObj.id) === effectiveRouteId) {
+            localStorage.setItem('bulapay_active_route', JSON.stringify({ ...routeObj, capital: cleanCapitalRemanente }));
           }
         } catch (_) {}
+        this._currentUserRouteCache = null;
+        this._currentUserRouteCacheTime = 0;
         this.invalidateCache('routes_');
+        this.invalidateCache('scope_');
         try {
-          window.dispatchEvent(new CustomEvent('bulapay-capital-updated', { detail: { routeId, newCapital: cleanCapitalRemanente } }));
+          window.dispatchEvent(new CustomEvent('bulapay-capital-updated', { detail: { routeId: effectiveRouteId, newCapital: cleanCapitalRemanente } }));
           const bc = new BroadcastChannel('bulapay_sync');
-          bc.postMessage({ type: 'capital-updated', routeId, newCapital: cleanCapitalRemanente });
+          bc.postMessage({ type: 'capital-updated', routeId: effectiveRouteId, newCapital: cleanCapitalRemanente });
           bc.close();
         } catch (_) {}
       }
@@ -5637,8 +5692,8 @@ return {
             type: 'egreso_capital_asignado',
             amount: record.capitalAsignadoUtilizado,
             agent_id: record.agentUsername,
-            route_id: record.routeId,
-            routeId: record.routeId,
+            route_id: effectiveRouteId || null,
+            routeId: effectiveRouteId || null,
             supervisor_id: supId || null,
             concept: baseConcept,
             notes: `[REM:${cleanCapitalRemanente}]`,
@@ -5647,19 +5702,19 @@ return {
             capital_remanente_nuevo: cleanCapitalRemanente,
             is_renewal: record.isRenewal ? true : false
           };
-          const optionalCols = ['supervisor_id', 'is_renewal', 'capital_remanente_nuevo', 'notes', 'route_id', 'routeId'];
+          const optionalCols = ['supervisor_id', 'is_renewal', 'capital_remanente_nuevo', 'notes', 'concept', 'route_id', 'routeId'];
           let payloadAttempt = { ...movPayload };
           for (let attempt = 0; attempt <= optionalCols.length; attempt++) {
             const { error: movErr } = await supabase.from('caja_movimientos').insert([payloadAttempt]);
             if (!movErr) break;
             const msg = String(movErr.message || '').toLowerCase();
-            const colToStrip = optionalCols.find(col => col in payloadAttempt && msg.includes(col));
+            const colToStrip = optionalCols.find(col => col in payloadAttempt && msg.includes(col.toLowerCase()));
             if (!colToStrip) {
               console.warn("Aviso al insertar egreso_capital_asignado en caja_movimientos:", movErr.message);
               break;
             }
             delete payloadAttempt[colToStrip];
-            if (!('capital_remanente_nuevo' in payloadAttempt) && !('notes' in payloadAttempt)) {
+            if (!('capital_remanente_nuevo' in payloadAttempt) && !('notes' in payloadAttempt) && ('concept' in payloadAttempt)) {
               payloadAttempt.concept = `${baseConcept} [REM:${cleanCapitalRemanente}]`;
             }
           }
