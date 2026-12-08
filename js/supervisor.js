@@ -475,6 +475,10 @@ const supervisorModule = {
       return;
     }
     
+    // Iniciar con paneles de Crear/Gestionar Ruta y Mapa colapsados por defecto (ahorra espacio en móvil)
+    this.setRouteActionPanel(null);
+    this.setSupervisorMapVisible(false);
+
     // Inicializar el mapa GPS Leaflet
     this.initGpsMap();
 
@@ -633,11 +637,84 @@ const supervisorModule = {
     }
   },
 
+  async setRouteActionPanel(panelName = null) {
+    const btnTabCreate = document.getElementById('btn-route-tab-create');
+    const btnTabManage = document.getElementById('btn-route-tab-manage');
+    const contentCreate = document.getElementById('route-tab-content-create');
+    const contentManage = document.getElementById('route-tab-content-manage');
+
+    const showCreate = panelName === 'create';
+    const showManage = panelName === 'manage';
+
+    if (btnTabCreate) {
+      btnTabCreate.classList.toggle('active', showCreate);
+      btnTabCreate.setAttribute('aria-expanded', showCreate ? 'true' : 'false');
+    }
+    if (btnTabManage) {
+      btnTabManage.classList.toggle('active', showManage);
+      btnTabManage.setAttribute('aria-expanded', showManage ? 'true' : 'false');
+    }
+    if (contentCreate) {
+      contentCreate.style.display = showCreate ? 'block' : 'none';
+    }
+    if (contentManage) {
+      contentManage.style.display = showManage ? 'block' : 'none';
+    }
+
+    if (showCreate) {
+      this.updateRouteCreationLimitUI().catch(() => {});
+    } else if (showManage) {
+      await this.renderManageRoutesList();
+    }
+  },
+
+  setSupervisorMapVisible(isVisible) {
+    const collapsible = document.getElementById('supervisor-map-collapsible');
+    const toggleBtn = document.getElementById('btn-toggle-supervisor-map');
+    const show = !!isVisible;
+
+    if (collapsible) {
+      collapsible.style.display = show ? 'block' : 'none';
+    }
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active', show);
+      toggleBtn.setAttribute('aria-expanded', show ? 'true' : 'false');
+      toggleBtn.textContent = show ? '🗺️ Ocultar mapa' : '🗺️ Ver agente en mapa';
+    }
+
+    if (show) {
+      if (!this.mapInstance) {
+        this.initGpsMap();
+      }
+      const refreshMapLayout = () => {
+        if (this.mapInstance && typeof this.mapInstance.invalidateSize === 'function') {
+          this.mapInstance.invalidateSize(true);
+        }
+      };
+      refreshMapLayout();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => refreshMapLayout());
+      }
+      setTimeout(() => {
+        refreshMapLayout();
+        if (typeof this.updateMapMarkers === 'function') {
+          this.updateMapMarkers().catch(() => {});
+        }
+      }, 180);
+    }
+  },
+
+  toggleSupervisorMap() {
+    const collapsible = document.getElementById('supervisor-map-collapsible');
+    const isCurrentlyVisible = collapsible && collapsible.style.display !== 'none';
+    this.setSupervisorMapVisible(!isCurrentlyVisible);
+  },
+
   bindEvents() {
     if (!this._domEventsBound) {
       this._domEventsBound = true;
 
-      // Manejo de Pestañas de Ruta (Crear / Gestionar)
+      // Botones desplegables independientes para Crear Ruta / Gestionar Rutas (ocultos por defecto)
       const btnTabCreate = document.getElementById('btn-route-tab-create');
       const btnTabManage = document.getElementById('btn-route-tab-manage');
       const contentCreate = document.getElementById('route-tab-content-create');
@@ -645,32 +722,13 @@ const supervisorModule = {
 
       if (btnTabCreate && btnTabManage) {
         btnTabCreate.addEventListener('click', () => {
-          btnTabCreate.classList.add('active');
-          btnTabCreate.style.backgroundColor = 'var(--bg-primary)';
-          btnTabCreate.style.color = 'var(--accent)';
-          
-          btnTabManage.classList.remove('active');
-          btnTabManage.style.backgroundColor = 'transparent';
-          btnTabManage.style.color = 'var(--text-secondary)';
-
-          contentCreate.style.display = 'block';
-          contentManage.style.display = 'none';
-          this.updateRouteCreationLimitUI().catch(() => {});
+          const isOpen = contentCreate && contentCreate.style.display !== 'none';
+          this.setRouteActionPanel(isOpen ? null : 'create');
         });
 
         btnTabManage.addEventListener('click', async () => {
-          btnTabManage.classList.add('active');
-          btnTabManage.style.backgroundColor = 'var(--bg-primary)';
-          btnTabManage.style.color = 'var(--accent)';
-          
-          btnTabCreate.classList.remove('active');
-          btnTabCreate.style.backgroundColor = 'transparent';
-          btnTabCreate.style.color = 'var(--text-secondary)';
-
-          contentCreate.style.display = 'none';
-          contentManage.style.display = 'block';
-
-          await this.renderManageRoutesList();
+          const isOpen = contentManage && contentManage.style.display !== 'none';
+          await this.setRouteActionPanel(isOpen ? null : 'manage');
         });
       }
 
@@ -4962,7 +5020,10 @@ const supervisorModule = {
     });
 
     if (markerGroup.length > 0) {
-      this.mapInstance.fitBounds(markerGroup, { padding: [50, 50], maxZoom: 14 });
+      const mapEl = document.getElementById('live-gps-map');
+      if (mapEl && mapEl.offsetWidth > 0 && mapEl.offsetHeight > 0) {
+        this.mapInstance.fitBounds(markerGroup, { padding: [50, 50], maxZoom: 14 });
+      }
     }
 
     // Actualizar dinámicamente el Panel Inferior de Agentes
@@ -5028,11 +5089,27 @@ const supervisorModule = {
   },
 
   centerMapOnAgent(username, lat, lng) {
-    if (!this.mapInstance || !lat || !lng) return;
-    this.mapInstance.setView([lat, lng], 15);
-    
-    if (this.mapMarkers[username]) {
-      this.mapMarkers[username].openPopup();
+    if (!lat || !lng) return;
+    const collapsible = document.getElementById('supervisor-map-collapsible');
+    const wasHidden = collapsible && collapsible.style.display === 'none';
+    if (wasHidden) {
+      this.setSupervisorMapVisible(true);
+    }
+    if (!this.mapInstance) return;
+
+    const focusView = () => {
+      if (!this.mapInstance) return;
+      this.mapInstance.invalidateSize(true);
+      this.mapInstance.setView([lat, lng], 15);
+      if (this.mapMarkers[username]) {
+        this.mapMarkers[username].openPopup();
+      }
+    };
+
+    if (wasHidden) {
+      setTimeout(focusView, 220);
+    } else {
+      focusView();
     }
   },
 

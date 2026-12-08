@@ -3142,3 +3142,98 @@ header span[id*="vigencia"] {
   pointer-events: auto !important;
   z-index: 99999 !important;
 }
+
+/* Sección colapsable de gestión de rutas y mapa en vista del supervisor */
+.route-action-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.route-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.75rem 0.9rem;
+  background-color: var(--bg-secondary);
+  border: 1.5px solid var(--border-color);
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 0.85rem;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: var(--transition-smooth);
+  text-align: center;
+}
+
+.route-action-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.route-action-btn.active {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+}
+
+.route-collapsible-panel {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.route-query-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.route-query-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.supervisor-map-toggle-btn {
+  width: auto !important;
+  padding: 0.48rem 0.95rem !important;
+  font-size: 0.82rem !important;
+  font-weight: 700 !important;
+  border-radius: 8px !important;
+  border: 1.5px solid rgba(16, 185, 129, 0.45) !important;
+  color: var(--accent) !important;
+  background-color: rgba(16, 185, 129, 0.08) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.supervisor-map-toggle-btn.active {
+  background-color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: #ffffff !important;
+}
+
+@media (max-width: 768px) {
+  .supervisor-actions {
+    gap: 1rem;
+  }
+  .route-query-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .supervisor-map-toggle-btn {
+    flex: 1 1 auto;
+  }
+}

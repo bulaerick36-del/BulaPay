@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9008">
+  <link rel="stylesheet" href="css/style.css?v=9009">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -753,15 +753,15 @@
           <!-- Acciones de Supervisor -->
           <div class="supervisor-actions">
           
-            <!-- Crear Ruta Logística con Múltiples Agentes y Calculadora -->
+            <!-- Crear Ruta Logística con Múltiples Agentes y Calculadora (Paneles Colapsables) -->
             <div class="card route-form-container">
-              <div class="sub-tabs-container" style="display: flex; background-color: var(--bg-secondary); padding: 0.25rem; border-radius: 8px; margin-bottom: 1.25rem; border: 1px solid var(--border-color);">
-                <button type="button" id="btn-route-tab-create" class="sub-tab active" style="flex: 1; padding: 0.5rem; background: var(--bg-primary); border: none; color: var(--accent); font-weight: 600; font-size: 0.85rem; border-radius: 6px; cursor: pointer; transition: var(--transition-smooth);">Crear Ruta</button>
-                <button type="button" id="btn-route-tab-manage" class="sub-tab" style="flex: 1; padding: 0.5rem; background: transparent; border: none; color: var(--text-secondary); font-weight: 600; font-size: 0.85rem; border-radius: 6px; cursor: pointer; transition: var(--transition-smooth);">Gestionar Rutas</button>
+              <div class="sub-tabs-container route-action-buttons" role="group" aria-label="Acciones de rutas logísticas">
+                <button type="button" id="btn-route-tab-create" class="sub-tab route-action-btn" aria-expanded="false" aria-controls="route-tab-content-create">➕ Crear Ruta</button>
+                <button type="button" id="btn-route-tab-manage" class="sub-tab route-action-btn" aria-expanded="false" aria-controls="route-tab-content-manage">⚙️ Gestionar Rutas</button>
               </div>
 
-              <!-- Contenedor de Crear Ruta -->
-              <div id="route-tab-content-create" style="display: block;">
+              <!-- Contenedor de Crear Ruta (Oculto por defecto) -->
+              <div id="route-tab-content-create" class="route-collapsible-panel" style="display: none;">
                 <h3>Crear Nueva Ruta Logística</h3>
                 <form id="form-create-route">
                   <div class="form-group">
@@ -818,8 +818,8 @@
                 </form>
               </div>
 
-              <!-- Contenedor de Gestionar Rutas -->
-              <div id="route-tab-content-manage" style="display: none;">
+              <!-- Contenedor de Gestionar Rutas (Oculto por defecto) -->
+              <div id="route-tab-content-manage" class="route-collapsible-panel" style="display: none;">
                 <h3>Gestionar Rutas Logísticas</h3>
                 <div id="manage-routes-list" style="max-height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; padding-right: 0.25rem;">
                   <!-- Se poblará dinámicamente -->
@@ -827,20 +827,27 @@
               </div>
             </div>
 
-            <!-- Consultar Ruta en Vivo con Filtro de Mapa y Feed de Progreso -->
+            <!-- Consultar Ruta en Vivo con Filtro de Mapa Colapsable y Feed de Progreso -->
             <div class="card route-query-container">
-              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem;">
+              <div class="route-query-header">
                 <h3 style="margin-bottom: 0;">Consulta de Rutas en Tiempo Real</h3>
-                <div class="form-group" style="margin-bottom: 0; display: flex; align-items: center; gap: 0.5rem; width: auto;">
-                  <label for="map-route-filter" style="margin-bottom: 0; font-size: 0.75rem; white-space: nowrap; color: var(--text-secondary);">Filtro:</label>
-                  <select id="map-route-filter" onchange="supervisorModule.centerMapOnRoute()" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; width: 160px; background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px;">
-                    <option value="Todos">Todas las Rutas</option>
-                  </select>
+                <div class="route-query-controls">
+                  <button type="button" id="btn-toggle-supervisor-map" class="btn btn-secondary supervisor-map-toggle-btn" onclick="supervisorModule.toggleSupervisorMap()" aria-expanded="false" aria-controls="supervisor-map-collapsible">
+                    🗺️ Ver agente en mapa
+                  </button>
+                  <div class="form-group" style="margin-bottom: 0; display: flex; align-items: center; gap: 0.5rem; width: auto;">
+                    <label for="map-route-filter" style="margin-bottom: 0; font-size: 0.75rem; white-space: nowrap; color: var(--text-secondary);">Filtro:</label>
+                    <select id="map-route-filter" onchange="supervisorModule.centerMapOnRoute()" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; width: 160px; background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px;">
+                      <option value="Todos">Todas las Rutas</option>
+                    </select>
+                  </div>
                 </div>
               </div>
               
-              <!-- Mapa GPS Real Leaflet -->
-              <div id="live-gps-map" style="height: 400px; width: 100%; border-radius: 12px; border: 1px solid var(--border-color); background-color: var(--bg-secondary); margin-bottom: 1.5rem; position: relative; z-index: 1;"></div>
+              <!-- Contenedor Colapsable del Mapa GPS Real Leaflet (Oculto por defecto para ahorrar espacio en móvil) -->
+              <div id="supervisor-map-collapsible" style="display: none;">
+                <div id="live-gps-map" style="height: 400px; width: 100%; border-radius: 12px; border: 1px solid var(--border-color); background-color: var(--bg-secondary); margin-bottom: 1.5rem; position: relative; z-index: 1;"></div>
+              </div>
 
               <!-- Panel Inferior de Agentes (Filtro por Ruta) -->
               <div id="supervisor-agents-panel" style="margin-bottom: 1.5rem; display: none;">
@@ -2290,7 +2297,7 @@
   <script src="js/db.js?v=11063"></script>
   <script src="js/ads.js?v=11053"></script>
   <script src="js/auth.js?v=11053"></script>
-  <script src="js/supervisor.js?v=11065"></script>
+  <script src="js/supervisor.js?v=11066"></script>
   <script src="js/agent_v6.js?v=11060"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11053"></script>
