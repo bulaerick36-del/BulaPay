@@ -5966,18 +5966,7 @@ const supervisorModule = {
       let agentsHtmlParts = [];
       if (routeAgents.length > 0) {
         for (const ag of routeAgents) {
-          const effectiveUsername = ag.username || ag.id || ag.name || '';
-          const effectiveRouteId = ag.routeId || ag.route_id || (gRoute.routeIds && gRoute.routeIds[0]) || '';
-          let uCount = 0;
-          try {
-            if (window.BulaPayDB && typeof window.BulaPayDB.getAgentUnreadLiquidationsCount === 'function') {
-              uCount = await window.BulaPayDB.getAgentUnreadLiquidationsCount(effectiveUsername, effectiveRouteId);
-            }
-          } catch (_) {}
-          const bell = uCount > 0 
-            ? ' <span class="table-agent-bell-btn agent-bell-badge" data-agent="' + effectiveUsername + '" data-route="' + effectiveRouteId + '" onclick="event.stopPropagation(); supervisorModule.openLiquidatedCardsModal(\x27' + effectiveUsername + '\x27, \x27' + effectiveRouteId + '\x27)" style="cursor: pointer; background: linear-gradient(135deg, #ef4444, #dc2626); color: #fff; border: 1px solid #f87171; border-radius: 9999px; padding: 1px 7px; font-size: 0.72rem; font-weight: 700; box-shadow: 0 0 8px rgba(239, 68, 68, 0.5); display: inline-flex; align-items: center; gap: 3px;" title="' + uCount + ' cartón(es) liquidado(s) pendiente(s) de revisión. Clic para auditar">🔔 ' + uCount + '</span>'
-            : '';
-          agentsHtmlParts.push('<span>' + ag.name + '</span>' + bell);
+          agentsHtmlParts.push('<span>' + ag.name + '</span>');
         }
       } else {
         const fallbackNames = Array.from(gRoute.agentNames).filter(n => {
