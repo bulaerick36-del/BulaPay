@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9010">
+  <link rel="stylesheet" href="css/style.css?v=9011">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -827,7 +827,7 @@
               </div>
             </div>
 
-            <!-- Consultar Ruta en Vivo con Filtro de Mapa Colapsable y Feed de Progreso -->
+            <!-- Consultar Ruta en Vivo con Bloque de Mapa Colapsable (Filtro + Mapa + Agentes) y Feed de Progreso -->
             <div class="card route-query-container">
               <div class="route-query-header">
                 <h3 style="margin-bottom: 0;">Consulta de Rutas en Tiempo Real</h3>
@@ -835,25 +835,28 @@
                   <button type="button" id="btn-toggle-supervisor-map" class="btn btn-secondary supervisor-map-toggle-btn" onclick="supervisorModule.toggleSupervisorMap()" aria-expanded="false" aria-controls="supervisor-map-collapsible">
                     🗺️ Ver agente en mapa
                   </button>
+                </div>
+              </div>
+              
+              <!-- Contenedor Colapsable Completo: Filtro de Rutas + Mapa GPS Leaflet + Tarjetas de Agentes (Oculto por defecto) -->
+              <div id="supervisor-map-collapsible" style="display: none;">
+                <div class="supervisor-map-filter-bar">
                   <div class="form-group" style="margin-bottom: 0; display: flex; align-items: center; gap: 0.5rem; width: auto;">
                     <label for="map-route-filter" style="margin-bottom: 0; font-size: 0.75rem; white-space: nowrap; color: var(--text-secondary);">Filtro:</label>
-                    <select id="map-route-filter" onchange="supervisorModule.centerMapOnRoute()" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; width: 160px; background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px;">
+                    <select id="map-route-filter" onchange="supervisorModule.centerMapOnRoute()" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; width: 180px; background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px;">
                       <option value="Todos">Todas las Rutas</option>
                     </select>
                   </div>
                 </div>
-              </div>
-              
-              <!-- Contenedor Colapsable del Mapa GPS Real Leaflet (Oculto por defecto para ahorrar espacio en móvil) -->
-              <div id="supervisor-map-collapsible" style="display: none;">
-                <div id="live-gps-map" style="height: 400px; width: 100%; border-radius: 12px; border: 1px solid var(--border-color); background-color: var(--bg-secondary); margin-bottom: 1.5rem; position: relative; z-index: 1;"></div>
-              </div>
 
-              <!-- Panel Inferior de Agentes (Filtro por Ruta) -->
-              <div id="supervisor-agents-panel" style="margin-bottom: 1.5rem; display: none;">
-                <h4 style="font-size: 0.9rem; color: var(--text-primary); margin-bottom: 0.75rem;">Agentes en esta Ruta</h4>
-                <div id="supervisor-agents-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem;">
-                  <!-- Tarjetas dinámicas -->
+                <div id="live-gps-map" style="height: 400px; width: 100%; border-radius: 12px; border: 1px solid var(--border-color); background-color: var(--bg-secondary); margin-bottom: 1.5rem; position: relative; z-index: 1;"></div>
+
+                <!-- Panel Inferior de Agentes (Filtro por Ruta) -->
+                <div id="supervisor-agents-panel" style="margin-bottom: 1.5rem; display: none;">
+                  <h4 style="font-size: 0.9rem; color: var(--text-primary); margin-bottom: 0.75rem;">Agentes en esta Ruta</h4>
+                  <div id="supervisor-agents-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem;">
+                    <!-- Tarjetas dinámicas -->
+                  </div>
                 </div>
               </div>
 
