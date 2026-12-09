@@ -630,8 +630,9 @@ const agentModule = {
                     <strong style="color: ${saldoCajaColor}; font-size: 1rem; font-weight: 800;">$${saldoCajaActual.toLocaleString('es-CO')}</strong>
                   </div>
                   <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #94a3b8; margin-top: 0.25rem;">
-                    <span>Asignado: $${capAsignadoActual.toLocaleString('es-CO')}</span>
-                    <span>Recaudo hoy: $${recaudoHoyActual.toLocaleString('es-CO')}</span>
+                    ${capAsignadoActual > 0
+                      ? `<span>Capital Asignado restante: $${capAsignadoActual.toLocaleString('es-CO')}</span><span></span>`
+                      : `<span>Asignado: $0</span><span>Recaudo hoy disponible: $${recaudoHoyActual.toLocaleString('es-CO')}</span>`}
                   </div>
                 </div>
                 <p style="font-size: 0.84rem; color: #94a3b8; margin: 0;">Se abrirá el formulario para el nuevo crédito.</p>
@@ -4897,23 +4898,27 @@ const agentModule = {
             const activeLoansTotal = routeClients.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
             const maxCapitalRuta = Number(route.capital);
 
-            // Validación inteligente de límite: Si el agente posee fondos físicos en caja (Capital Asignado Restante + Recaudo del Día), no bloquear por tope nominal
+            // Validación inteligente de límite: Si el capital asignado está en $0, usar el recaudo del día disponible
             const fondosInfoPre = await window.BulaPayDB.getDobleFuenteFondos(route.id, currentUser, true);
             const capAsigPre = Math.max(0, Math.round(Number(fondosInfoPre.capitalAsignadoRemanente || 0)));
             const recaudoPre = Math.max(0, Math.round(Number(fondosInfoPre.recaudoDisponibleHoy || 0)));
-            const fondosTotalesDisponibles = capAsigPre + recaudoPre;
+            const fondosMostradosPre = capAsigPre > 0 ? capAsigPre : recaudoPre;
+            const fondosTotalesDisponibles = capAsigPre > 0 ? capAsigPre : recaudoPre;
 
             if (activeLoansTotal + montoPrestamo > maxCapitalRuta && fondosTotalesDisponibles < montoPrestamo) {
+              const detallePre = capAsigPre > 0
+                ? `(Capital asignado restante: $${capAsigPre.toLocaleString('es-CO')})`
+                : `(Asignado: $0 + Recaudo hoy disponible: $${recaudoPre.toLocaleString('es-CO')})`;
               if (typeof Swal !== 'undefined') {
                 Swal.fire({
                   icon: 'warning',
                   title: '⚠️ Fondos insuficientes',
-                  html: `Capital Disponible en Caja: <b style="color:#10b981;">$${fondosTotalesDisponibles.toLocaleString('es-CO')}</b><br>` +
-                        `<span style="font-size:0.85rem;color:#94a3b8;">(Asignado: $${capAsigPre.toLocaleString('es-CO')} + Recaudo hoy: $${recaudoPre.toLocaleString('es-CO')})</span><br><br>` +
+                  html: `Capital Disponible en Caja: <b style="color:#10b981;">$${fondosMostradosPre.toLocaleString('es-CO')}</b><br>` +
+                        `<span style="font-size:0.85rem;color:#94a3b8;">${detallePre}</span><br><br>` +
                         `No es posible otorgar este préstamo de <b>$${montoPrestamo.toLocaleString('es-CO')}</b>.`
                 });
               } else {
-                alert(`⚠️ Fondos insuficientes: Tu Capital Disponible en Caja es de $${fondosTotalesDisponibles.toLocaleString('es-CO')} (Asignado: $${capAsigPre.toLocaleString('es-CO')} + Recaudo hoy: $${recaudoPre.toLocaleString('es-CO')}).`);
+                alert(`⚠️ Fondos insuficientes: Tu Capital Disponible en Caja es de $${fondosMostradosPre.toLocaleString('es-CO')} ${detallePre}.`);
               }
               return;
             }
@@ -5034,7 +5039,9 @@ const agentModule = {
       }
       const capitalAsignadoRemanente = Math.max(0, Math.round(Number(fondosDetallados.capitalAsignadoRemanente) || 0));
       const recaudoDisponibleHoy = Math.max(0, Math.round(Number(fondosDetallados.recaudoDisponibleHoy) || 0));
-      const capitalDisponibleTotal = capitalAsignadoRemanente + recaudoDisponibleHoy;
+      // Regla BulaPay: Mientras exista capital asignado (>0), NO sumar el recaudo del día al Capital Disponible.
+      // Solo cuando el capital asignado llega a $0 pasa a utilizar/mostrar el recaudo del día.
+      const capitalDisponibleTotal = capitalAsignadoRemanente > 0 ? capitalAsignadoRemanente : recaudoDisponibleHoy;
 
       let fondosInfo = (fondosDetallados && fondosDetallados.fondosInfo && Object.keys(fondosDetallados.fondosInfo).length > 0)
         ? fondosDetallados.fondosInfo
@@ -5065,7 +5072,7 @@ const agentModule = {
         usoCapitalAutorizado = capitalAsignadoAUsar > 0;
         nuevoRemanente = Math.max(0, capitalAsignadoRemanente - capitalAsignadoAUsar);
         const nuevoRecaudoDisponible = Math.max(0, recaudoDisponibleHoy + saldoAnteriorRenov - recaudoAUsar);
-        const nuevoDisponibleTotal = nuevoRemanente + nuevoRecaudoDisponible;
+        const nuevoDisponibleTotal = nuevoRemanente > 0 ? nuevoRemanente : nuevoRecaudoDisponible;
 
         const montoTotalFmt = montoRenovacion.toLocaleString('es-CO');
         const desembolsoFisicoFmt = montoFisicoDesembolsar.toLocaleString('es-CO');
@@ -5120,7 +5127,9 @@ const agentModule = {
       // Fondos insuficientes reales: capital_asignado_restante + recaudo_del_dia_en_mano < monto_prestamo
       else {
         const faltante = Math.max(0, montoValidar - capitalDisponibleTotal);
-        const msgBloqueo = `Tu Capital Disponible en Caja es de $${capitalDisponibleTotal.toLocaleString('es-CO')} (Capital asignado: $${capitalAsignadoRemanente.toLocaleString('es-CO')} + Recaudo del día: $${recaudoDisponibleHoy.toLocaleString('es-CO')}), insuficiente para desembolsar $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}). Recauda más cuotas o solicita capital al supervisor.`;
+        const msgBloqueo = capitalAsignadoRemanente > 0
+          ? `Tu Capital Asignado disponible es de $${capitalAsignadoRemanente.toLocaleString('es-CO')}, insuficiente para desembolsar $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}). Solicita capital al supervisor.`
+          : `Tu Capital Disponible (Recaudo del día) es de $${recaudoDisponibleHoy.toLocaleString('es-CO')} (Capital asignado: $0), insuficiente para desembolsar $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}). Recauda más cuotas o solicita capital al supervisor.`;
 
         if (typeof Swal !== 'undefined') {
           await Swal.fire({
@@ -5977,8 +5986,8 @@ const agentModule = {
     const capitalUtilizado = Number(fondosInfo.capitalAsignadoUtilizadoHoy || 0);
     const recaudoDisponibleHoy = Math.max(0, Math.round(Number(fondosInfo.recaudoDisponibleHoy || 0)));
     const capitalAsignadoRestante = Math.max(0, Math.round(capitalRemanente));
-    // Capital Disponible en Caja = capital_asignado_restante + recaudo_del_dia_en_mano
-    const capitalDisponibleTotal = capitalAsignadoRestante + recaudoDisponibleHoy;
+    // Regla BulaPay: El recaudo del día SOLO pasa a mostrarse como Capital Disponible cuando el capital asignado está en $0.
+    const capitalDisponibleTotal = capitalAsignadoRestante > 0 ? capitalAsignadoRestante : recaudoDisponibleHoy;
 
     if (myRoute) {
       try {
@@ -6025,7 +6034,9 @@ const agentModule = {
         }
         const capAsigFmt = Math.max(0, Math.round(Number(capitalAsignadoRemanente || 0))).toLocaleString('es-CO');
         const recaudoFmt = Math.max(0, Math.round(Number(recaudoDisponibleHoy || 0))).toLocaleString('es-CO');
-        breakdownEl.innerHTML = `<span>Asignado: <strong style="color:#e2e8f0;">$${capAsigFmt}</strong></span><span>Recaudo hoy en mano: <strong style="color:#34d399;">$${recaudoFmt}</strong></span>`;
+        breakdownEl.innerHTML = Number(capitalAsignadoRemanente || 0) > 0
+          ? `<span>Capital Asignado restante: <strong style="color:#e2e8f0;">$${capAsigFmt}</strong></span>`
+          : `<span>Asignado: <strong style="color:#ef4444;">$0</strong></span><span>Recaudo hoy en mano: <strong style="color:#34d399;">$${recaudoFmt}</strong></span>`;
       }
     } catch (_) {}
   },
@@ -6155,10 +6166,14 @@ const agentModule = {
       }
 
       const totalDisponible = Math.max(0, Math.round(Number(saldoCajaReal || 0)));
-      const capAsigFmt = Math.max(0, Math.round(Number(capitalAsignadoRemanente || 0))).toLocaleString('es-CO');
+      const capAsigNum = Math.max(0, Math.round(Number(capitalAsignadoRemanente || 0)));
+      const capAsigFmt = capAsigNum.toLocaleString('es-CO');
       const recaudoFmt = Math.max(0, Math.round(Number(recaudoDisponibleHoy || 0))).toLocaleString('es-CO');
       const colorStyle = totalDisponible > 0 ? 'color: #10b981; font-weight: 800;' : 'color: #ef4444; font-weight: 800;';
-      agentRouteElement.innerHTML = `Ruta: <strong style="color: #38bdf8;">${myRoute.name}</strong> | Capital: <strong style="${colorStyle}" title="Capital asignado: $${capAsigFmt} + Recaudo disponible hoy: $${recaudoFmt}">$${totalDisponible.toLocaleString('es-CO')}</strong>`;
+      const titleMsg = capAsigNum > 0
+        ? `Capital asignado restante: $${capAsigFmt}`
+        : `Capital asignado: $0 | Recaudo del día disponible: $${recaudoFmt}`;
+      agentRouteElement.innerHTML = `Ruta: <strong style="color: #38bdf8;">${myRoute.name}</strong> | Capital: <strong style="${colorStyle}" title="${titleMsg}">$${totalDisponible.toLocaleString('es-CO')}</strong>`;
     } catch (e) {
       console.warn("Aviso al actualizar header de capital del agente:", e);
     }

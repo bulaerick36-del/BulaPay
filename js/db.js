@@ -5552,6 +5552,8 @@ return {
       const data = await this.getCierreCajaDataForRoute(routeId, agentUserObj);
       const recaudoDisponibleHoy = Math.max(0, Math.round(Number(data.recaudoDisponible || 0)));
       const capitalAsignadoRemanente = Math.max(0, Math.round(Number(data.capitalAsignadoRemanente || 0)));
+      // Regla BulaPay: El recaudo del día SOLO pasa a mostrarse en Capital Disponible cuando el capital asignado está en $0.
+      const capitalDisponibleTotal = capitalAsignadoRemanente > 0 ? capitalAsignadoRemanente : recaudoDisponibleHoy;
       return {
         routeId: data.routeId,
         shiftDateStr: data.dateStr,
@@ -5559,7 +5561,7 @@ return {
         recaudoDisponibleHoy: recaudoDisponibleHoy,
         capitalAsignadoInicial: Number(data.efectivoInicial || 0),
         capitalAsignadoRemanente: capitalAsignadoRemanente,
-        capitalDisponibleTotal: capitalAsignadoRemanente + recaudoDisponibleHoy,
+        capitalDisponibleTotal: capitalDisponibleTotal,
         capitalAsignadoUtilizadoHoy: Number(data.capitalAsignadoUtilizado || 0),
         totalDesembolsadoHoy: Number(data.totalDesembolsado || 0),
         totalEntregar: Number(data.totalEntregar || 0)
