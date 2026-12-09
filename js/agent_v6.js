@@ -126,6 +126,66 @@ const agentModule = {
   currentClient: null,
   isMassPaymentMode: false,
   selectedInstallments: [],
+  hasPaidRecordToday: false,
+  hasPendingArrearsOrToday: false,
+  DAILY_LIMIT_BLOCKED_MSG: 'Precaución: El cliente está al día y ya registró un pago hoy. Por seguridad, solo se permite una transacción diaria para clientes al día; los pagos adelantados se realizan mediante "Pago Masivo (Selección Múltiple)".',
+
+  hasRealPaymentToday(payments, todayStr = null) {
+    const targetDate = todayStr || this.getLocalDateString();
+    return (Array.isArray(payments) ? payments : []).some(p => {
+      if (!p) return false;
+      const pId = String(p.id || '').trim();
+      const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
+      const rawStatus = String(p.status || '').trim().toLowerCase();
+      if (
+        pId.startsWith('pay_renov_') ||
+        pId.startsWith('pay_liq_') ||
+        Number(p.installmentNumber) === 999 ||
+        pType === 'renovacion' ||
+        rawStatus.includes('liquidado') ||
+        rawStatus === 'no pago' ||
+        rawStatus === 'pendiente' ||
+        rawStatus.includes('cancel') ||
+        rawStatus.includes('rechaz')
+      ) {
+        return false;
+      }
+      const pDateStr = p.date
+        ? String(p.date).trim().split('T')[0]
+        : (p.created_at ? this.getLocalDateString(new Date(p.created_at)) : '');
+      return pDateStr === targetDate && Number(p.amount) > 0;
+    });
+  },
+
+  getDailyPaymentGateState(client, payments = [], dailyStatusList = null) {
+    const todayStr = this.getLocalDateString();
+    const statusList = Array.isArray(dailyStatusList)
+      ? dailyStatusList
+      : ((window.BulaPayDB && typeof window.BulaPayDB.getDailyPaymentStatus === 'function')
+          ? window.BulaPayDB.getDailyPaymentStatus(client, payments)
+          : []);
+    const hasPaidToday = this.hasRealPaymentToday(payments, todayStr);
+    const hasOverduePending = statusList.some(s => !s.hasPaid && s.isOverdue);
+    const hasTodayPending = statusList.some(s => !s.hasPaid && s.isToday);
+    // Tiene cuotas exigibles pendientes hasta hoy (atrasos anteriores o la cuota normal del día actual)
+    const hasPendingArrearsOrToday = statusList.some(s => !s.hasPaid && (s.isOverdue || s.isToday || !s.isFuture));
+    const firstPending = statusList.find(s => !s.hasPaid) || null;
+    // Al día: sin atrasos ni cuota de hoy pendiente
+    const isUpToDate = !hasPendingArrearsOrToday;
+    // Solo se bloquea un nuevo pago individual hoy cuando el cliente ya está al día y ya registró un pago hoy
+    const isDailyBlocked = hasPaidToday && isUpToDate;
+    return {
+      todayStr,
+      dailyStatusList: statusList,
+      hasPaidToday,
+      hasOverduePending,
+      hasTodayPending,
+      hasPendingArrearsOrToday,
+      isUpToDate,
+      isDailyBlocked,
+      firstPending
+    };
+  },
 
   async init() {
     // 1. Validación de Sesión al Iniciar: lectura infalible e inmediata de credenciales del agente
@@ -445,6 +505,8 @@ const agentModule = {
 
     const closeClientConsultation = () => {
       this.currentClient = null;
+      this.hasPaidRecordToday = false;
+      this.hasPendingArrearsOrToday = false;
       if (this.cobroActionContainer) this.cobroActionContainer.style.setProperty('display', 'none', 'important');
       if (this.searchPlaceholder) this.searchPlaceholder.style.display = 'block';
       if (this.searchError) this.searchError.style.display = 'none';
@@ -2032,13 +2094,11 @@ const agentModule = {
     const currentUser = window.BulaPayDB.getCurrentUser() || { name: 'Juan Pérez' };
 
     try {
-      // Validar si ya pagó hoy (solo para clientes al día sin atrasos)
-      const todayStr = this.getLocalDateString();
-      const payments = await window.BulaPayDB.getPaymentsByClient(this.currentClient.cedula);
-      const dailyStatusList = window.BulaPayDB.getDailyPaymentStatus(this.currentClient, payments);
-      const tieneAtrasos = dailyStatusList.some(s => s.isOverdue);
-      if (!tieneAtrasos && payments.some(p => p.date === todayStr)) {
-        alert('Precaución: El cliente está al día y ya registró un pago hoy. Por seguridad, solo se permite una transacción diaria para clientes al día.');
+      // Validar si ya pagó hoy (permitir ponerse al día si tiene atrasos o cuota pendiente de hoy)
+      const payments = await window.BulaPayDB.getPaymentsByClient(this.currentClient, this.currentClient?.carton_id || this.currentClient?.id);
+      const gate = this.getDailyPaymentGateState(this.currentClient, payments);
+      if (gate.isDailyBlocked) {
+        alert(this.DAILY_LIMIT_BLOCKED_MSG);
         return;
       }
 
@@ -2386,12 +2446,12 @@ const agentModule = {
       return;
     }
 
-    // Bloqueo Inteligente: Si el cliente YA hizo un pago físico hoy, se deshabilita el atajo directo (en gris)
-    if (this.hasPaidRecordToday) {
+    // Bloqueo Inteligente: Si el cliente está al día (sin atrasos ni cuota de hoy pendiente) y YA hizo un pago hoy, se deshabilita el atajo directo
+    if (this.hasPaidRecordToday && !this.hasPendingArrearsOrToday) {
       this.btnCobroInvoice.disabled = true;
       this.btnCobroInvoice.style.cursor = 'not-allowed';
       this.btnCobroInvoice.style.opacity = '0.5';
-      this.btnCobroInvoice.title = 'Ya existe un pago registrado hoy. Use Registrar Pago para ir al Cartón (Pago Masivo).';
+      this.btnCobroInvoice.title = 'El cliente está al día y ya registró un pago hoy. Los pagos adelantados se realizan mediante Pago Masivo (Selección Múltiple).';
       return;
     }
 
@@ -3924,14 +3984,9 @@ const agentModule = {
       client.antiguedadDias = dynamicVencInfo.antiguedadDias;
       client.gabelaDias = dynamicVencInfo.gabelaDias;
 
-      const todayStr = this.getLocalDateString();
-      this.hasPaidRecordToday = paymentsList.some(p => {
-        const pId = String(p.id || '').trim();
-        const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
-        const rawStatus = String(p.status || '').trim().toLowerCase();
-        if (pId.startsWith('pay_renov_') || pId.startsWith('pay_liq_') || Number(p.installmentNumber) === 999 || pType === 'renovacion' || rawStatus.includes('liquidado')) return false;
-        return p.date === todayStr && Number(p.amount) > 0 && rawStatus !== 'no pago' && rawStatus !== 'pendiente';
-      });
+      const gateState = this.getDailyPaymentGateState(client, paymentsList, dailyStatusList);
+      this.hasPaidRecordToday = gateState.hasPaidToday;
+      this.hasPendingArrearsOrToday = gateState.hasPendingArrearsOrToday;
 
       // Aplicar reactivamente el estado visual verificado según el saldo real del cliente
       this.updateCobroViewState(client, dailyStatusList);
@@ -3992,6 +4047,11 @@ const agentModule = {
     }
     if (!this.currentClient) return;
 
+    if (this.hasPaidRecordToday && !this.hasPendingArrearsOrToday) {
+      alert(this.DAILY_LIMIT_BLOCKED_MSG);
+      return;
+    }
+
     const amount = parseFloat(this.inputCobroAmount.value);
     if (isNaN(amount) || amount <= 0) {
       alert('⚠️ Ingrese un valor válido de recaudo.');
@@ -4046,16 +4106,10 @@ const agentModule = {
         return;
       }
 
-      const hasPaidRecordToday = payments.some(p => {
-        const pId = String(p.id || '').trim();
-        const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
-        const rawStatus = String(p.status || '').trim().toLowerCase();
-        if (pId.startsWith('pay_renov_') || pId.startsWith('pay_liq_') || Number(p.installmentNumber) === 999 || pType === 'renovacion' || rawStatus.includes('liquidado')) return false;
-        return p.date === todayStr && Number(p.amount) > 0 && rawStatus !== 'no pago' && rawStatus !== 'pendiente';
-      });
+      const gate = this.getDailyPaymentGateState(this.currentClient, payments, dailyStatusList);
 
-      if (firstPending && firstPending.isFuture && hasPaidRecordToday) {
-        alert('Operación denegada: Ya se adelantó una cuota individual hoy. Use Pago Masivo para adelantar más días, o espere a mañana.');
+      if (gate.isDailyBlocked) {
+        alert(this.DAILY_LIMIT_BLOCKED_MSG);
         if (this.cobroInvoiceModal) this.cobroInvoiceModal.style.display = 'none';
         return;
       }
@@ -4206,19 +4260,12 @@ const agentModule = {
     
     const payments = await window.BulaPayDB.getPaymentsByClient(this.currentClient, this.currentClient?.carton_id || this.currentClient?.id);
     const dailyStatusList = window.BulaPayDB.getDailyPaymentStatus(this.currentClient, payments);
-    const firstPending = dailyStatusList.find(s => !s.hasPaid);
+    const gate = this.getDailyPaymentGateState(this.currentClient, payments, dailyStatusList);
+    const firstPending = gate.firstPending;
+    const todayStr = gate.todayStr;
 
-    const todayStr = this.getLocalDateString();
-    const hasPaidRecordToday = payments.some(p => {
-      const pId = String(p.id || '').trim();
-      const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
-      const rawStatus = String(p.status || '').trim().toLowerCase();
-      if (pId.startsWith('pay_renov_') || pId.startsWith('pay_liq_') || Number(p.installmentNumber) === 999 || pType === 'renovacion' || rawStatus.includes('liquidado')) return false;
-      return p.date === todayStr && Number(p.amount) > 0 && rawStatus !== 'no pago' && rawStatus !== 'pendiente';
-    });
-
-    if (firstPending && firstPending.isFuture && hasPaidRecordToday) {
-      alert('Operación denegada: Ya se adelantó una cuota individual hoy. Use Pago Masivo para adelantar más días, o espere a mañana.');
+    if (gate.isDailyBlocked) {
+      alert(this.DAILY_LIMIT_BLOCKED_MSG);
       return;
     }
 
@@ -4246,14 +4293,10 @@ const agentModule = {
     const currentUser = window.BulaPayDB.getCurrentUser() || { name: 'Juan Pérez' };
 
     try {
-      const payments = await window.BulaPayDB.getPaymentsByClient(this.currentClient.cedula);
-      
-      const dailyStatusList = window.BulaPayDB.getDailyPaymentStatus(this.currentClient, payments);
-      const tieneAtrasos = dailyStatusList.some(s => s.isOverdue);
-      const todayStr = this.getLocalDateString();
-      
-      if (!tieneAtrasos && payments.some(p => p.date === todayStr)) {
-        alert('Precaución: El cliente está al día y ya registró un pago hoy. Por seguridad, solo se permite una transacción diaria para clientes al día.');
+      const latestPayments = await window.BulaPayDB.getPaymentsByClient(this.currentClient, this.currentClient?.carton_id || this.currentClient?.id);
+      const freshGate = this.getDailyPaymentGateState(this.currentClient, latestPayments);
+      if (freshGate.isDailyBlocked) {
+        alert(this.DAILY_LIMIT_BLOCKED_MSG);
         return;
       }
 
@@ -4520,17 +4563,10 @@ const agentModule = {
     try {
       const payments = await window.BulaPayDB.getPaymentsByClient(this.currentClient, this.currentClient?.carton_id || this.currentClient?.id);
       
-      // Validar si ya pagó hoy en este cartón activo
-      const todayStr = this.getLocalDateString();
-      const hasRealPaymentToday = payments.some(p => {
-        const pId = String(p.id || '').trim();
-        const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
-        const rawStatus = String(p.status || '').trim().toLowerCase();
-        if (pId.startsWith('pay_renov_') || pId.startsWith('pay_liq_') || Number(p.installmentNumber) === 999 || pType === 'renovacion' || rawStatus.includes('liquidado')) return false;
-        return p.date === todayStr && Number(p.amount) > 0 && rawStatus !== 'no pago' && rawStatus !== 'pendiente';
-      });
-      if (hasRealPaymentToday) {
-        alert('Precaución: Ya se registró un pago hoy para este cliente. Por seguridad, solo se permite una transacción diaria por cliente.');
+      // Validar si ya pagó hoy en este cartón activo (permitir pagar atrasos/cuota de hoy hasta quedar al día)
+      const gate = this.getDailyPaymentGateState(this.currentClient, payments);
+      if (gate.isDailyBlocked) {
+        alert(this.DAILY_LIMIT_BLOCKED_MSG);
         return;
       }
 
@@ -4565,7 +4601,7 @@ const agentModule = {
         clientCedula: this.currentClient.cedula,
         carton_id: cartonId,
         credit_id: cartonId,
-        installmentNumber: payments.length + 1,
+        installmentNumber: gate.firstPending ? gate.firstPending.dayNumber : (payments.length + 1),
         amount: amountNum,
         date: this.getLocalDateString(),
         agentName: currentUser.name,
@@ -4640,17 +4676,10 @@ const agentModule = {
     try {
       const payments = await window.BulaPayDB.getPaymentsByClient(this.currentClient, this.currentClient?.carton_id || this.currentClient?.id);
       
-      // Validar si ya pagó hoy en este cartón activo
-      const todayStr = this.getLocalDateString();
-      const hasRealPaymentToday = payments.some(p => {
-        const pId = String(p.id || '').trim();
-        const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
-        const rawStatus = String(p.status || '').trim().toLowerCase();
-        if (pId.startsWith('pay_renov_') || pId.startsWith('pay_liq_') || Number(p.installmentNumber) === 999 || pType === 'renovacion' || rawStatus.includes('liquidado')) return false;
-        return p.date === todayStr && Number(p.amount) > 0 && rawStatus !== 'no pago' && rawStatus !== 'pendiente';
-      });
-      if (hasRealPaymentToday) {
-        alert('Precaución: Ya se registró un pago hoy para este cliente. Por seguridad, solo se permite una transacción diaria por cliente.');
+      // Validar si ya pagó hoy en este cartón activo (permitir pagar atrasos/cuota de hoy hasta quedar al día)
+      const gate = this.getDailyPaymentGateState(this.currentClient, payments);
+      if (gate.isDailyBlocked) {
+        alert(this.DAILY_LIMIT_BLOCKED_MSG);
         return;
       }
 
