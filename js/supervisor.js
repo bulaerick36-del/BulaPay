@@ -1629,31 +1629,32 @@ const supervisorModule = {
     }
     if (clientsCountEl) clientsCountEl.textContent = `${clients.length} cliente(s)`;
 
-    // Obtener capital remanente real (asignado por supervisor - prestado hoy) y recaudo
-    const collectedReal = await this.getAgentRecaudoHoyReal(agent.username, effectiveRouteId);
-
-    // Capital: invalidar cache y calcular el remanente real via getCierreCajaDataForRoute
-    // que descuenta los préstamos del día desde caja_movimientos en Supabase
-    // (route.capital puede no haber sido actualizado en Supabase si el agente está offline)
+    // Obtener capital remanente real (asignado por supervisor - prestado hoy) y recaudo unificado (incluyendo pagos masivos)
     let capitalRemanente = r ? (Number(r.capital) || 0) : 0;
+    let collectedReal = 0;
     try {
-      if (effectiveRouteId && window.BulaPayDB) {
-        // 1. Invalidar cache de rutas para que getCierreCajaDataForRoute lea fresco desde Supabase
-        if (typeof window.BulaPayDB.invalidateCache === 'function') {
-          window.BulaPayDB.invalidateCache('routes_');
-        }
-        // 2. Calcular remanente usando getCierreCajaDataForRoute:
-        //    Lee caja_movimientos de Supabase para saber cuánto prestó el agente hoy
-        //    y lo descuenta del capital base → capitalBase - capitalPrestadoHoy = remanente
-        if (typeof window.BulaPayDB.getCierreCajaDataForRoute === 'function') {
-          const cierreData = await window.BulaPayDB.getCierreCajaDataForRoute(effectiveRouteId);
-          if (cierreData && cierreData.capitalAsignadoRemanente !== undefined && cierreData.capitalAsignadoRemanente !== null) {
+      if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+        window.BulaPayDB.invalidateCache('routes_');
+        window.BulaPayDB.invalidateCache('payments_');
+        window.BulaPayDB.invalidateCache('cartones_');
+        window.BulaPayDB.invalidateCache('scope_');
+      }
+      if (effectiveRouteId && window.BulaPayDB && typeof window.BulaPayDB.getCierreCajaDataForRoute === 'function') {
+        const cierreData = await window.BulaPayDB.getCierreCajaDataForRoute(effectiveRouteId, agent);
+        if (cierreData) {
+          if (cierreData.capitalAsignadoRemanente !== undefined && cierreData.capitalAsignadoRemanente !== null) {
             capitalRemanente = Number(cierreData.capitalAsignadoRemanente);
           }
+          if (cierreData.totalRecaudado !== undefined && cierreData.totalRecaudado !== null) {
+            collectedReal = Math.max(0, Math.round(Number(cierreData.totalRecaudado) || 0));
+          }
         }
+      } else {
+        collectedReal = await this.getAgentRecaudoHoyReal(agent.username, effectiveRouteId);
       }
     } catch (eCap) {
-      console.warn('[BulaPay] Aviso al obtener capital remanente en modal agente:', eCap);
+      console.warn('[BulaPay] Aviso al obtener capital/recaudo real en modal agente:', eCap);
+      collectedReal = await this.getAgentRecaudoHoyReal(agent.username, effectiveRouteId);
     }
 
     if (routeCapitalEl) routeCapitalEl.textContent = `$${capitalRemanente.toLocaleString('es-CO')}`;
@@ -2612,6 +2613,9 @@ const supervisorModule = {
     const routeId = routeSelect.value || 'ALL';
     if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
       window.BulaPayDB.invalidateCache('routes_');
+      window.BulaPayDB.invalidateCache('payments_');
+      window.BulaPayDB.invalidateCache('cartones_');
+      window.BulaPayDB.invalidateCache('scope_');
     }
     const data = await window.BulaPayDB.getCierreCajaDataForRoute(routeId);
     if (reqSeq !== this._cierreCalcSeq) return;
@@ -2620,8 +2624,12 @@ const supervisorModule = {
     const recaudoTotal = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + (data.descuentosRetenidos || 0) + (data.liquidacionesMora || 0)));
     const prestadoTotal = Number(data.totalDesembolsado !== undefined ? data.totalDesembolsado : ((data.totalPrestado || 0) + (data.desembolsosRenovacion || 0)));
     
-    // Inclusión obligatoria de los rubros de descuento en el Total Efectivo a Entregar
-    const recaudoCobranza = (Number(data.cuotasNormales || data.totalCobrado || 0) + Number(data.entradasRenovacion || 0) + Number(data.liquidacionesMora || 0));
+    // Inclusión obligatoria de los rubros de cobro (cuotas individuales + pagos masivos + renovaciones + mora) y descuentos retenidos
+    const recaudoCobranza = Number(
+      data.recaudoCobranza !== undefined
+        ? data.recaudoCobranza
+        : (Number(data.totalCobrado !== undefined ? data.totalCobrado : ((data.cuotasNormales || 0) + (data.pagosMasivos || 0))) + Number(data.entradasRenovacion || 0) + Number(data.liquidacionesMora || 0))
+    );
     const capitalUtilizado = Number(data.capitalAsignadoUtilizado !== undefined && data.capitalAsignadoUtilizado !== null ? data.capitalAsignadoUtilizado : (recaudoCobranza <= 0 ? prestadoTotal : Math.max(0, prestadoTotal - recaudoCobranza)));
     const descuentosRetenidos = Number(data.descuentosRetenidos || 0);
     const prestadoConRecaudo = Math.max(0, prestadoTotal - capitalUtilizado);

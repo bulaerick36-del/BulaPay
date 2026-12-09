@@ -441,10 +441,14 @@ const db = {
 
     if (scope.isAgent) {
       const uLow = String(scope.currentUser.username || '').trim().toLowerCase();
+      const idLow = String(scope.currentUser.id || '').trim().toLowerCase();
+      const nameLow = String(scope.currentUser.name || '').trim().toLowerCase();
       const ownRoute = String(scope.currentUser.routeId || scope.currentUser.route_id || '').trim().toLowerCase();
+      const rAgentName = String(rec.agentName || '').trim().toLowerCase();
       if (ownRoute && rRoute && rRoute === ownRoute) return true;
-      if (rAgent && rAgent === uLow) return true;
-      if (!ownRoute && rSup && scope.supIdLower && rSup === scope.supIdLower && (!rAgent || rAgent === uLow)) return true;
+      if (rAgent && (rAgent === uLow || (idLow && rAgent === idLow) || (nameLow && rAgent === nameLow))) return true;
+      if (rAgentName && nameLow && rAgentName === nameLow) return true;
+      if (!ownRoute && rSup && scope.supIdLower && rSup === scope.supIdLower && (!rAgent || rAgent === uLow || (idLow && rAgent === idLow))) return true;
       return false;
     }
 
@@ -743,9 +747,13 @@ const db = {
             query = query.or(`supervisor_id.eq."${uName}",agent_id.eq."${uName}"`);
           } else if (scope.isAgent) {
             const uName = String(currentUser.username || '').trim();
+            const uId = String(currentUser.id || '').trim();
             const ownRoute = currentUser.routeId || currentUser.route_id;
-            const clauses = [`agent_id.eq."${uName}"`];
+            const clauses = [];
+            if (uName) clauses.push(`agent_id.eq."${uName}"`);
+            if (uId && uId !== uName) clauses.push(`agent_id.eq."${uId}"`);
             if (ownRoute) clauses.push(`route_id.eq."${ownRoute}"`);
+            if (clauses.length === 0) return [];
             query = query.or(clauses.join(','));
           } else {
             const clauses = [];
@@ -1767,62 +1775,31 @@ const db = {
     try {
       const cleanAgentId = agentId ? String(agentId).trim() : null;
       const cleanRouteId = routeId ? String(routeId).trim() : null;
-      const lowerAgentId = cleanAgentId ? cleanAgentId.toLowerCase() : null;
-      const lowerRouteId = cleanRouteId ? cleanRouteId.toLowerCase() : null;
 
-      // Ejecutar lecturas en paralelo forzando refresco de pagos
-      const [userObj, paymentList] = await Promise.all([
-        cleanAgentId ? this.getUserByUsername(cleanAgentId) : Promise.resolve(null),
-        this.getPayments(true)
-      ]);
+      if (!dateStr) {
+        this.invalidateCache('payments_');
+        this.invalidateCache('routes_');
+        this.invalidateCache('cartones_');
+        this.invalidateCache('scope_');
+      }
 
-      const agentUuidLower = userObj && userObj.id ? String(userObj.id).trim().toLowerCase() : null;
-      const agentNameLower = userObj ? String(userObj.name || '').trim().toLowerCase() : null;
-      const effectiveRouteIdLower = lowerRouteId || (userObj && (userObj.routeId || userObj.route_id) ? String(userObj.routeId || userObj.route_id).trim().toLowerCase() : null);
+      let userObj = null;
+      if (cleanAgentId) {
+        try {
+          userObj = await this.getUserByUsername(cleanAgentId);
+        } catch (_) {}
+      }
 
-      // Calcular ventana de Jornada Operativa según la Regla Estricta de las 6:00 AM (06:00:00 AM a 05:59:59.999 AM del día siguiente)
-      const shiftWindow = await this.getRouteOperationalShiftWindow(cleanRouteId || effectiveRouteIdLower, dateStr, cleanAgentId);
+      const effectiveRouteId = cleanRouteId || (userObj && (userObj.routeId || userObj.route_id)) || null;
+      const agentArg = userObj || (cleanAgentId ? { username: cleanAgentId, routeId: effectiveRouteId, route_id: effectiveRouteId } : null);
 
-      let totalMontoReal = 0;
-
-      (paymentList || []).forEach(p => {
-        if (!p) return;
-
-        const rawId = String(p.id || '').trim();
-        if (rawId.startsWith('pay_init_') || rawId.startsWith('pend_')) return;
-
-        // Validar estrictamente dentro de la jornada operativa actual desde las 6:00 AM (useEffective = false)
-        if (!this.isRecordInOperationalShift(p, shiftWindow, false)) return;
-
-        // Validar monto
-        const amount = Number(p.amount || 0);
-        if (amount <= 0) return;
-
-        const status = String(p.status || '').trim().toUpperCase();
-        if (status === 'NO PAGO' || status === 'PENDIENTE' || status === 'LIQUIDADO_MORA' || status.includes('CANCEL') || status.includes('RECHAZ')) return;
-
-        // Validar pertenencia directa por agente o ruta desde el registro de pago (sin depender de cartones)
-        const pAgentId = String(p.agent_id || p.agentId || '').trim().toLowerCase();
-        const pAgentName = String(p.agentName || '').trim().toLowerCase();
-        const pRouteId = String(p.routeId || p.route_id || '').trim().toLowerCase();
-
-        let matches = false;
-        if (lowerAgentId) {
-          if (pAgentId === lowerAgentId || pAgentName === lowerAgentId) matches = true;
-          if (agentUuidLower && (pAgentId === agentUuidLower || pAgentName === agentUuidLower)) matches = true;
-          if (agentNameLower && (pAgentName === agentNameLower || pAgentId === agentNameLower)) matches = true;
-          if (effectiveRouteIdLower && pRouteId === effectiveRouteIdLower) matches = true;
-        } else if (effectiveRouteIdLower) {
-          if (pRouteId === effectiveRouteIdLower) matches = true;
-        }
-
-        if (!matches) return;
-
-        // Sumatoria bruta e independiente de cada transacción (sin colapsar clientes ni retanqueos)
-        totalMontoReal += Math.round(amount);
-      });
-
-      return totalMontoReal;
+      // Fuente única y unificada de verdad: incluye el 100% de abonos individuales, pagos masivos,
+      // entradas por renovación, liquidaciones por mora y descuentos retenidos de la jornada operativa actual.
+      const cierreData = await this.getCierreCajaDataForRoute(effectiveRouteId, agentArg, dateStr || null);
+      if (cierreData && cierreData.totalRecaudado !== undefined && cierreData.totalRecaudado !== null) {
+        return Math.max(0, Math.round(Number(cierreData.totalRecaudado) || 0));
+      }
+      return 0;
     } catch (e) {
       console.error("❌ Excepción inesperada en getAgentRecaudoHoyDirect:", e);
       return 0;
@@ -4849,6 +4826,7 @@ const db = {
           capitalAsignadoInicial: sumField('capitalAsignadoInicial'),
           capitalAsignadoRemanente: capitalAsignadoRemanenteSum,
           totalRecaudado: totalRecaudadoSum,
+          recaudoCobranza: sumField('recaudoCobranza'),
           recaudoDisponible: sumField('recaudoDisponible'),
           capitalAsignadoUtilizado: sumField('capitalAsignadoUtilizado'),
           cuotasNormales: sumField('cuotasNormales'),
@@ -4904,28 +4882,28 @@ const db = {
     );
     const activeAgentUsernames = new Set();
     const activeAgentNames = new Set();
+    const addAgentTokens = (raw, targetSet) => {
+      if (!raw) return;
+      String(raw).split(/[,;|]+/).forEach(tok => {
+        const clean = tok.trim().toLowerCase();
+        if (clean) targetSet.add(clean);
+      });
+    };
     if (targetRouteId === 'ALL') {
       (allRoutes || []).forEach(r => {
-        if (r?.agentUsername) activeAgentUsernames.add(String(r.agentUsername).trim().toLowerCase());
-        if (r?.agent_id) activeAgentUsernames.add(String(r.agent_id).trim().toLowerCase());
-        if (r?.agentName) {
-          String(r.agentName).split(',').forEach(n => {
-            if (n.trim()) activeAgentNames.add(n.trim().toLowerCase());
-          });
-        }
+        addAgentTokens(r?.agentUsername, activeAgentUsernames);
+        addAgentTokens(r?.agent_id, activeAgentUsernames);
+        addAgentTokens(r?.agentName, activeAgentNames);
       });
     } else if (route) {
-      if (route.agentUsername) activeAgentUsernames.add(String(route.agentUsername).trim().toLowerCase());
-      if (route.agent_id) activeAgentUsernames.add(String(route.agent_id).trim().toLowerCase());
-      if (route.agentName) {
-        String(route.agentName).split(',').forEach(n => {
-          if (n.trim()) activeAgentNames.add(n.trim().toLowerCase());
-        });
-      }
+      addAgentTokens(route.agentUsername, activeAgentUsernames);
+      addAgentTokens(route.agent_id, activeAgentUsernames);
+      addAgentTokens(route.agentName, activeAgentNames);
     }
     if (agentUserObj) {
-      if (agentUserObj.username) activeAgentUsernames.add(String(agentUserObj.username).trim().toLowerCase());
-      if (agentUserObj.name) activeAgentNames.add(String(agentUserObj.name).trim().toLowerCase());
+      addAgentTokens(agentUserObj.username, activeAgentUsernames);
+      addAgentTokens(agentUserObj.id, activeAgentUsernames);
+      addAgentTokens(agentUserObj.name, activeAgentNames);
     }
 
     const agentName = route?.agentName || agentUserObj?.name || agentUserObj?.username || (targetRouteId === 'ALL' ? (allRoutes || []).map(r => r.agentName).filter(Boolean).join(', ') : 'Agente de Ruta');
@@ -4986,15 +4964,26 @@ const db = {
       const pAgent = String(p.agent_id || p.agentId || client?.agent_id || client?.agentId || '').trim().toLowerCase();
       const pAgentName = String(p.agentName || '').trim().toLowerCase();
 
-      if (!scope.isMaster && !this.recordBelongsToScope(p, scope)) return false;
+      const matchesTargetRouteOrAgent = (
+        (pRoute && activeRouteIds.has(pRoute)) ||
+        (pAgent && (activeAgentUsernames.has(pAgent) || activeAgentNames.has(pAgent))) ||
+        (pAgentName && (activeAgentNames.has(pAgentName) || activeAgentUsernames.has(pAgentName)))
+      );
+
+      if (!scope.isMaster && !this.recordBelongsToScope(p, scope)) {
+        const pSupLower = String(p.supervisor_id || p.supervisorId || '').trim().toLowerCase();
+        const routeSupLower = String(route?.supervisor_id || '').trim().toLowerCase();
+        const belongsToOwnedRoute = Boolean(
+          targetRouteId !== 'ALL' && matchesTargetRouteOrAgent &&
+          (!pSupLower || (routeSupLower && pSupLower === routeSupLower) || (scope.allowedSupervisorIds && scope.allowedSupervisorIds.has(pSupLower)))
+        );
+        if (!belongsToOwnedRoute) return false;
+      }
       if (targetRouteId === 'ALL') {
         if (scope.isMaster || scope.isIndependent) return true;
-        return activeRouteIds.has(pRoute) || activeAgentUsernames.has(pAgent) || activeAgentNames.has(pAgentName);
+        return matchesTargetRouteOrAgent;
       }
-      if (pRoute && activeRouteIds.has(pRoute)) return true;
-      if (pAgent && (activeAgentUsernames.has(pAgent) || activeAgentNames.has(pAgent))) return true;
-      if (pAgentName && (activeAgentNames.has(pAgentName) || activeAgentUsernames.has(pAgentName))) return true;
-      return false;
+      return matchesTargetRouteOrAgent;
     };
 
     // 3. Pagos estrictamente dentro de la jornada operativa [06:00:00 AM hoy, 05:59:59.999 AM mañana)
@@ -5051,25 +5040,19 @@ const db = {
     const moraPayments = shiftPayments.filter(p => !isRenewalPayment(p) && !isMassPayment(p) && isMoraPayment(p));
     const liquidacionesMora = moraPayments.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
 
-    // Condición de filtrado estricta para Cuotas Normales:
-    // Agrupa ÚNICAMENTE los pagos regulares que corresponden a cuotas diarias individuales limpias.
-    // Excluye renovaciones, pagos masivos, liquidaciones por mora, abonos parciales extraños o pagos atípicos.
+    // Cuotas y abonos individuales reales del día:
+    // Incluye el 100% de los abonos/cuotas cobrados hoy que no sean renovación, pago masivo ni liquidación por mora
+    // (sin descartar abonos parciales ni montos distintos a la cuota nominal diaria).
     const regularInstallmentPayments = shiftPayments.filter(p => {
       if (isRenewalPayment(p)) return false;
       if (isMassPayment(p)) return false;
       if (isMoraPayment(p)) return false;
-      if (isAbonoParcial(p)) return false;
-
-      const pStatus = String(p.status || '').trim().toUpperCase();
-      if (pStatus !== 'PAGADO') return false;
 
       const amt = Math.round(Number(p.amount || 0));
       if (amt <= 0) return false;
 
-      // Validación con la cuota diaria unitaria del cliente/cartón
-      const client = clientMap.get(String(p.clientCedula || '').trim());
-      const expectedInstallment = client ? Math.round(Number(client.installmentAmount || client.valor_cuota || 0)) : 0;
-      if (expectedInstallment > 0 && amt !== expectedInstallment) {
+      const pStatus = String(p.status || '').trim().toUpperCase();
+      if (pStatus === 'NO PAGO' || pStatus === 'PENDIENTE' || pStatus.includes('CANCEL') || pStatus.includes('RECHAZ')) {
         return false;
       }
 
@@ -5510,6 +5493,7 @@ return {
       capitalAsignadoInicial: Math.round(capitalAsignadoInicialFinal),
       capitalAsignadoRemanente: Math.round(capitalAsignadoRemanenteFinal),
       totalRecaudado: Math.round(totalRecaudado),
+      recaudoCobranza: Math.round(recaudoCobranza),
       recaudoDisponible: Math.round(recaudoDisponible),
       capitalAsignadoUtilizado: capitalAsignadoUtilizadoFinal,
       cuotasNormales: Math.round(cuotasNormales),
@@ -7662,40 +7646,91 @@ return {
 
     return await this._getCachedOrFetch(cacheKey, 3000, async () => {
       const supabase = await initSupabase();
-      let query = supabase.from('payments').select('*');
-      
-      if (!scope.isMaster) {
-        if (scope.isAgent || scope.isIndependent) {
-          const agentId = currentUser.id || currentUser.username;
-          if (supId) {
-            query = query.eq('supervisor_id', supId);
-          } else if (agentId) {
-            query = query.eq('agent_id', agentId);
+
+      // Construir consulta excluyendo filas 'Pendiente' (cuotas futuras pay_init_) y ordenando por fecha descendente
+      // para evitar que el límite de 1.000 filas de Supabase trunque cobros reales o pagos masivos del día.
+      const buildPaymentsQuery = (useFallback = false) => {
+        let query = supabase
+          .from('payments')
+          .select('*')
+          .neq('status', 'Pendiente')
+          .order('created_at', { ascending: false });
+
+        if (!scope.isMaster) {
+          if (scope.isAgent || scope.isIndependent) {
+            const agentUser = String(currentUser.username || '').trim();
+            const agentId = String(currentUser.id || '').trim();
+            const ownRoute = currentUser.routeId || currentUser.route_id || null;
+            if (useFallback) {
+              if (supId) {
+                query = query.eq('supervisor_id', supId);
+              } else if (agentUser || agentId) {
+                query = query.eq('agent_id', agentId || agentUser);
+              } else {
+                return null;
+              }
+            } else {
+              const clauses = [];
+              if (supId) clauses.push(`supervisor_id.eq."${supId}"`);
+              if (ownRoute) clauses.push(`route_id.eq."${ownRoute}"`);
+              if (agentUser) clauses.push(`agent_id.eq."${agentUser}"`);
+              if (agentId && agentId !== agentUser) clauses.push(`agent_id.eq."${agentId}"`);
+              if (clauses.length === 0) return null;
+              query = query.or(clauses.join(','));
+            }
+          } else if (supId) {
+            if (useFallback) {
+              query = query.eq('supervisor_id', supId);
+            } else {
+              const clauses = [];
+              if (scope.supVariants && scope.supVariants.length > 0) {
+                scope.supVariants.forEach(s => clauses.push(`supervisor_id.eq."${s}"`));
+              } else {
+                clauses.push(`supervisor_id.eq."${supId}"`);
+              }
+              if (scope.allowedRouteIdsRaw && scope.allowedRouteIdsRaw.length > 0) {
+                clauses.push(`route_id.in.(${scope.allowedRouteIdsRaw.map(x => `"${x}"`).join(',')})`);
+              }
+              if (scope.allowedAgentUsernamesRaw && scope.allowedAgentUsernamesRaw.length > 0) {
+                clauses.push(`agent_id.in.(${scope.allowedAgentUsernamesRaw.map(x => `"${x}"`).join(',')})`);
+              }
+              query = query.or(clauses.join(','));
+            }
           } else {
-            return [];
+            return null;
           }
-        } else if (supId) {
-          const clauses = [];
-          if (scope.supVariants && scope.supVariants.length > 0) {
-            scope.supVariants.forEach(s => clauses.push(`supervisor_id.eq."${s}"`));
-          } else {
-            clauses.push(`supervisor_id.eq."${supId}"`);
-          }
-          if (scope.allowedRouteIdsRaw && scope.allowedRouteIdsRaw.length > 0) {
-            clauses.push(`route_id.in.(${scope.allowedRouteIdsRaw.map(x => `"${x}"`).join(',')})`);
-          }
-          if (scope.allowedAgentUsernamesRaw && scope.allowedAgentUsernamesRaw.length > 0) {
-            clauses.push(`agent_id.in.(${scope.allowedAgentUsernamesRaw.map(x => `"${x}"`).join(',')})`);
-          }
-          query = query.or(clauses.join(','));
-        } else {
-          return [];
         }
-      }
-      
-      let { data, error } = await query;
+        return query;
+      };
+
+      const fetchAllPages = async (useFallback = false) => {
+        const PAGE_SIZE = 1000;
+        const MAX_PAGES = 20;
+        const allRows = [];
+        const seenIds = new Set();
+        for (let page = 0; page < MAX_PAGES; page++) {
+          const q = buildPaymentsQuery(useFallback);
+          if (!q) return { data: [], error: null };
+          const from = page * PAGE_SIZE;
+          const to = from + PAGE_SIZE - 1;
+          const res = await q.range(from, to);
+          if (res.error) return { data: allRows, error: res.error };
+          const batch = res.data || [];
+          batch.forEach(row => {
+            if (!row) return;
+            const rKey = row.id ? String(row.id) : null;
+            if (rKey && seenIds.has(rKey)) return;
+            if (rKey) seenIds.add(rKey);
+            allRows.push(row);
+          });
+          if (batch.length < PAGE_SIZE) break;
+        }
+        return { data: allRows, error: null };
+      };
+
+      let { data, error } = await fetchAllPages(false);
       if (error && !scope.isMaster && supId) {
-        const fbRes = await supabase.from('payments').select('*').eq('supervisor_id', supId);
+        const fbRes = await fetchAllPages(true);
         data = fbRes.data;
         error = fbRes.error;
       }
@@ -7911,14 +7946,15 @@ return {
     const installmentNumber = payment.installmentNumber || (activeCartonPayments.length + 1);
     
     const signature = `BulaPay-SIG-${payment.clientCedula}-${Date.now().toString().slice(-4)}`;
-    const id = 'pay_' + installmentNumber + '_' + Date.now();
+    const id = 'pay_' + installmentNumber + '_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
     
     const supId = scopedSupId || client.supervisor_id || this.getSupervisorId();
     const now = new Date();
     const localDateStr = this.getColombiaOperationalDateStr(now);
-    const agentId = payment.agent_id || (currentUser ? (currentUser.id || currentUser.username) : null);
+    const agentId = payment.agent_id || (currentUser ? (currentUser.username || currentUser.id) : null);
     const agentName = payment.agentName || (currentUser ? (currentUser.name || currentUser.username) : 'Sistema');
-    const resolvedRouteId = payment.route_id || payment.routeId || client.routeId || client.route_id || null;
+    const resolvedRouteId = payment.route_id || payment.routeId || client.routeId || client.route_id || (currentUser ? (currentUser.routeId || currentUser.route_id) : null) || null;
+    const isMassFlag = !!(payment.is_mass_payment === true || payment.is_mass_payment === 'true' || String(payment.status || '').toLowerCase().includes('masivo'));
     
     const newPayment = {
       id: id,
@@ -7932,30 +7968,35 @@ return {
       agentName: agentName,
       agent_id: agentId,
       status: payment.status || 'Pagado',
+      is_mass_payment: isMassFlag,
       liquidado: false,
       signature: signature,
       supervisor_id: supId,
       created_at: now.toISOString()
     };
 
-    // 1. Registrar pago
-    let { data, error: payError } = await supabase
-      .from('payments')
-      .insert([newPayment])
-      .select();
+    // 1. Registrar pago (con reintento automático si alguna columna opcional no existe en el esquema remoto)
+    const optionalPayCols = ['is_mass_payment', 'liquidado', 'route_id', 'credit_id'];
+    let insertPayload = { ...newPayment };
+    let data = null;
+    let payError = null;
+    for (let attempt = 0; attempt <= optionalPayCols.length; attempt++) {
+      const res = await supabase
+        .from('payments')
+        .insert([insertPayload])
+        .select();
+      data = res.data;
+      payError = res.error;
+      if (!payError) break;
+      const errMsg = String(payError.message || '').toLowerCase();
+      const missingCol = optionalPayCols.find(col => (col in insertPayload) && (payError.code === 'PGRST204' || errMsg.includes(col.toLowerCase())));
+      if (!missingCol) break;
+      delete insertPayload[missingCol];
+    }
 
     if (payError) {
-      if (payError.code === 'PGRST204' || (payError.message && payError.message.includes('liquidado'))) {
-        delete newPayment.liquidado;
-        const retryRes = await supabase.from('payments').insert([newPayment]).select();
-        if (retryRes.error) {
-          console.error("Error al registrar pago en Supabase (retry):", retryRes.error);
-          throw retryRes.error;
-        }
-      } else {
-        console.error("Error al registrar pago en Supabase:", payError);
-        throw payError;
-      }
+      console.error("Error al registrar pago en Supabase:", payError);
+      throw payError;
     }
 
     // Invalidar cachés para que el nuevo pago se refleje de inmediato en tiempo real

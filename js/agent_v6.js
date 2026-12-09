@@ -2240,6 +2240,8 @@ const agentModule = {
       // Solo liquidar si la deuda inicial era mayor a cero Y el pago real cancela la totalidad de la deuda
       const isFinalPayment = (currentDebt > 0 && newBalance <= 0);
 
+      const resolvedMassRouteId = this.currentClient.routeId || this.currentClient.route_id || currentUser.routeId || currentUser.route_id || null;
+      const resolvedMassAgentId = currentUser.username || currentUser.id || null;
       let lastPayment = null;
       // Procesar en lote (una sola vez por cuota única seleccionada)
       for (const cuota of uniqueInstallments) {
@@ -2248,6 +2250,8 @@ const agentModule = {
           clientCedula: this.currentClient.cedula,
           carton_id: cartonId,
           credit_id: cartonId,
+          route_id: resolvedMassRouteId,
+          agent_id: resolvedMassAgentId,
           installmentNumber: cuota.number,
           amount: cuotaAmt,
           date: todayStr,
@@ -2329,6 +2333,10 @@ const agentModule = {
         };
       }
       this.currentClient = updatedClient;
+
+      // Sincronizar de inmediato el Capital Disponible en Caja del agente (encabezado + Registrar Cliente)
+      // con el 100% del pago masivo recién cobrado
+      await this.updateCashViews();
       
       if (isFinalPayment) {
         this.showSuccessLiquidationModal(updatedClient);
@@ -4322,6 +4330,10 @@ const agentModule = {
         };
       }
       this.currentClient = updatedClient;
+
+      // Sincronizar de inmediato el Capital Disponible en Caja del agente (encabezado + Registrar Cliente)
+      // con el 100% del pago masivo recién cobrado
+      await this.updateCashViews();
       
       if (isFinalPayment) {
         this.showSuccessLiquidationModal(updatedClient);
