@@ -5538,15 +5538,21 @@ return {
       if (forceRefresh) {
         this.invalidateCache('routes_');
         this.invalidateCache('scope_');
+        this.invalidateCache('payments_');
+        this.invalidateCache('cartones_');
+        this.invalidateCache('active_credits_');
       }
       const data = await this.getCierreCajaDataForRoute(routeId, agentUserObj);
+      const recaudoDisponibleHoy = Math.max(0, Math.round(Number(data.recaudoDisponible || 0)));
+      const capitalAsignadoRemanente = Math.max(0, Math.round(Number(data.capitalAsignadoRemanente || 0)));
       return {
         routeId: data.routeId,
         shiftDateStr: data.dateStr,
         recaudoTotalHoy: Number(data.totalRecaudado || 0),
-        recaudoDisponibleHoy: Number(data.recaudoDisponible || 0),
+        recaudoDisponibleHoy: recaudoDisponibleHoy,
         capitalAsignadoInicial: Number(data.efectivoInicial || 0),
-        capitalAsignadoRemanente: Number(data.capitalAsignadoRemanente || 0),
+        capitalAsignadoRemanente: capitalAsignadoRemanente,
+        capitalDisponibleTotal: capitalAsignadoRemanente + recaudoDisponibleHoy,
         capitalAsignadoUtilizadoHoy: Number(data.capitalAsignadoUtilizado || 0),
         totalDesembolsadoHoy: Number(data.totalDesembolsado || 0),
         totalEntregar: Number(data.totalEntregar || 0)
@@ -5560,6 +5566,7 @@ return {
         recaudoDisponibleHoy: 0,
         capitalAsignadoInicial: 0,
         capitalAsignadoRemanente: 0,
+        capitalDisponibleTotal: 0,
         capitalAsignadoUtilizadoHoy: 0,
         totalDesembolsadoHoy: 0,
         totalEntregar: 0
