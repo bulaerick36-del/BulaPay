@@ -3263,11 +3263,568 @@ header span[id*="vigencia"] {
 
   body.supervisor-route-input-focused #modal-orientation-warning,
   body.supervisor-route-input-focused .pwa-install-banner,
-  body.supervisor-route-input-focused #supervisor-realtime-alerts-container {
+  body.supervisor-route-input-focused #supervisor-realtime-alerts-container,
+  body.supervisor-route-input-focused #supervisor-mobile-bottom-nav {
     display: none !important;
   }
 
   body.supervisor-route-input-focused #route-tab-content-create {
     padding-bottom: 45vh;
+  }
+}
+
+/* ==========================================================================
+   REMODELACIÓN MODERNA MOBILE-FIRST DEL PANEL SUPERVISOR (#view-supervisor)
+   ========================================================================== */
+#view-supervisor.supervisor-modern-view {
+  max-width: 960px;
+  margin: 0 auto;
+  padding-bottom: 2.5rem;
+}
+
+.supervisor-top-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1.15rem;
+}
+
+.supervisor-welcome-row {
+  cursor: pointer;
+  width: 100%;
+  transition: opacity 0.2s ease;
+}
+
+.supervisor-welcome-row:hover {
+  opacity: 0.85;
+}
+
+.supervisor-welcome-text {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.55;
+  color: #334155;
+  font-weight: 500;
+}
+
+.supervisor-top-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.supervisor-schedule-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.95rem;
+  background: #ffffff;
+  color: #0f766e;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: all 0.2s ease;
+}
+
+.supervisor-schedule-pill:hover {
+  border-color: #0f9d76;
+  background: #f0fdf4;
+}
+
+/* Grid 2x2 de KPIs (siempre 2 columnas en móvil, 4 en escritorio ancho) */
+.supervisor-kpi-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 0.8rem !important;
+  margin-bottom: 1.1rem !important;
+}
+
+@media (min-width: 901px) {
+  .supervisor-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+
+.sup-kpi-card {
+  display: flex !important;
+  align-items: center !important;
+  gap: 0.75rem !important;
+  padding: 0.95rem 0.9rem !important;
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+  min-height: 86px;
+  margin: 0 !important;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.sup-kpi-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07) !important;
+  border-color: #cbd5e1 !important;
+}
+
+.sup-kpi-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  flex-shrink: 0;
+}
+
+.sup-kpi-icon-agents {
+  background: #f3e8ff;
+  border: 1px solid #e9d5ff;
+}
+
+.sup-kpi-icon-capital {
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+}
+
+.sup-kpi-icon-cierre {
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+}
+
+.sup-kpi-icon-blacklist {
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+}
+
+.sup-kpi-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.sup-kpi-info h4 {
+  margin: 0 !important;
+  font-size: 0.72rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.02em;
+  line-height: 1.25 !important;
+  color: #334155 !important;
+  text-transform: uppercase;
+}
+
+.sup-kpi-value {
+  margin: 0 !important;
+  font-size: 1.3rem !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+  line-height: 1.15 !important;
+}
+
+.sup-kpi-masked {
+  font-size: 1.05rem !important;
+  letter-spacing: 0.04em;
+}
+
+.sup-kpi-sub {
+  margin: 0 !important;
+  font-size: 0.92rem !important;
+  font-weight: 500 !important;
+  color: #475569 !important;
+  line-height: 1.2 !important;
+}
+
+.sup-kpi-card-blacklist {
+  background: #fff1f2 !important;
+  border: 1px solid #fecdd3 !important;
+}
+
+.sup-kpi-card-blacklist .sup-kpi-info h4 {
+  color: #9f1239 !important;
+}
+
+.sup-kpi-value-danger {
+  color: #b91c1c !important;
+}
+
+/* Botones de acción rápida (+ Crear Ruta, Gestionar Rutas, Ver agente en mapa) */
+.supervisor-quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.supervisor-quick-actions .route-action-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.supervisor-quick-actions .route-action-btn-create {
+  background: #0f9d76 !important;
+  border: 1.5px solid #0f9d76 !important;
+  color: #ffffff !important;
+  border-radius: 12px !important;
+  padding: 0.78rem 0.9rem !important;
+  font-size: 0.9rem !important;
+  font-weight: 700 !important;
+  box-shadow: 0 3px 10px rgba(15, 157, 118, 0.22);
+}
+
+.supervisor-quick-actions .route-action-btn-create:hover,
+.supervisor-quick-actions .route-action-btn-create.active {
+  background: #047857 !important;
+  border-color: #047857 !important;
+  color: #ffffff !important;
+}
+
+.supervisor-quick-actions .btn-plus-icon {
+  font-size: 1.15rem;
+  line-height: 1;
+  font-weight: 600;
+}
+
+.supervisor-quick-actions .route-action-btn-manage {
+  background: #ffffff !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+  border-radius: 12px !important;
+  padding: 0.78rem 0.9rem !important;
+  font-size: 0.9rem !important;
+  font-weight: 700 !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.supervisor-quick-actions .route-action-btn-manage:hover {
+  border-color: #0f9d76 !important;
+  color: #0f766e !important;
+}
+
+.supervisor-quick-actions .route-action-btn-manage.active {
+  background: #f0fdf4 !important;
+  border-color: #0f9d76 !important;
+  color: #047857 !important;
+}
+
+.supervisor-map-btn-row {
+  display: flex;
+  justify-content: center;
+}
+
+.supervisor-map-btn-row .supervisor-map-toggle-btn {
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #1e293b !important;
+  border-radius: 12px !important;
+  padding: 0.62rem 1.2rem !important;
+  font-size: 0.88rem !important;
+  font-weight: 600 !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  flex: 0 0 auto !important;
+}
+
+.supervisor-map-btn-row .supervisor-map-toggle-btn:hover {
+  border-color: #0f9d76 !important;
+  color: #0f766e !important;
+}
+
+.supervisor-map-btn-row .supervisor-map-toggle-btn.active {
+  background: #0f9d76 !important;
+  border-color: #0f9d76 !important;
+  color: #ffffff !important;
+}
+
+.supervisor-panel-card {
+  margin-top: 0 !important;
+  margin-bottom: 1.25rem !important;
+  padding: 1.15rem !important;
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 16px !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06) !important;
+}
+
+.supervisor-map-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+/* Sección Rutas Activas (N) */
+.supervisor-active-routes-section {
+  margin-bottom: 1.15rem;
+}
+
+.supervisor-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+  padding: 0 0.15rem;
+}
+
+.supervisor-section-header h3 {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  font-size: 1.05rem !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+}
+
+.supervisor-link-btn {
+  background: transparent;
+  border: none;
+  color: #0f766e;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.2rem 0.35rem;
+}
+
+.supervisor-link-btn:hover {
+  text-decoration: underline;
+}
+
+.supervisor-route-cards-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.85rem;
+}
+
+@media (min-width: 820px) {
+  .supervisor-route-cards-grid {
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  }
+}
+
+.sup-route-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 1rem 1.1rem;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sup-route-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.sup-route-card-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.sup-route-card-agent {
+  margin: 0.2rem 0 0 0;
+  font-size: 0.84rem;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.sup-route-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.7rem;
+  border-radius: 9999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sup-route-status-pill.en-ruta {
+  background: #f3e8ff;
+  color: #7c3aed;
+}
+
+.sup-route-status-pill.completado {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.sup-route-status-pill.incidencia {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.sup-route-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+
+.sup-route-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.sup-route-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.sup-route-metric-label {
+  font-size: 0.76rem;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.sup-route-metric-value {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.sup-route-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 0.7rem;
+  border-top: 1px solid #f1f5f9;
+}
+
+.sup-route-card-action {
+  background: transparent;
+  border: none;
+  color: #0f766e;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.15rem 0;
+}
+
+.sup-route-card-action:hover {
+  color: #047857;
+  text-decoration: underline;
+}
+
+.supervisor-table-wrapper {
+  margin-top: 0.85rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 0.75rem;
+}
+
+/* Tarjeta Progreso en Vivo */
+.supervisor-live-feed-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 16px !important;
+  padding: 0.9rem 1rem !important;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
+  margin-bottom: 1rem !important;
+}
+
+.supervisor-live-feed-header {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  margin-bottom: 0.65rem;
+  text-align: left;
+}
+
+.supervisor-live-feed-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.supervisor-live-feed-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.supervisor-live-feed-body {
+  font-size: 0.83rem;
+  color: #0f172a;
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-right: 0.25rem;
+}
+
+/* Barra de Navegación Inferior Móvil del Supervisor */
+.supervisor-mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  #view-supervisor.supervisor-modern-view {
+    padding-bottom: 5.5rem;
+  }
+
+  .supervisor-mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 900;
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+    padding: 0.45rem 0.25rem calc(0.45rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .sup-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    background: transparent;
+    border: none;
+    color: #64748b;
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.25rem 0.15rem;
+    cursor: pointer;
+    transition: color 0.15s ease;
+  }
+
+  .sup-nav-item.active {
+    color: #0f9d76;
+    font-weight: 700;
   }
 }

@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9011">
+  <link rel="stylesheet" href="css/style.css?v=9012">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -690,20 +690,16 @@
     </section>
 
 
-    <!-- 2. PANEL DE CONTROL DEL USUARIO SUPERVISOR (DASHBOARD) -->
-    <section id="view-supervisor" class="view-section">
-      <div style="margin-bottom: 2rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
-        <div>
-          <h1 class="title-gradient" style="margin-bottom: 0.25rem;">Gestión de Cartera</h1>
-          <div id="supervisor-profile-trigger" style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; width: fit-content; transition: opacity 0.2s;" onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1;">
-            <!-- Ícono de Usuario (Avatar SVG) -->
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-            <p style="color: var(--text-secondary); margin: 0; font-size: 0.9rem;" id="supervisor-welcome-msg">Bienvenido, Usuario Supervisor</p>
-          </div>
+    <!-- 2. PANEL DE CONTROL DEL USUARIO SUPERVISOR (DASHBOARD REMODELADO MOBILE-FIRST) -->
+    <section id="view-supervisor" class="view-section supervisor-modern-view">
+      <div class="supervisor-top-bar">
+        <div id="supervisor-profile-trigger" class="supervisor-welcome-row" title="Ver perfil de supervisor">
+          <p class="supervisor-welcome-text" id="supervisor-welcome-msg">Bienvenido, Usuario Supervisor</p>
         </div>
-        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-          <button id="btn-schedule-config" class="btn btn-secondary" onclick="supervisorModule.openScheduleModal()" style="width: auto; padding: 0.6rem 1.2rem; font-size: 0.85rem; border-color: rgba(0, 245, 212, 0.3); color: var(--accent); display: flex; align-items: center; gap: 0.5rem;">
-            ⚙️ Configurar Horario de Rutas
+        <div class="supervisor-top-actions">
+          <button id="btn-schedule-config" type="button" class="supervisor-schedule-pill" onclick="supervisorModule.openScheduleModal()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            <span>Configurar Horario de Rutas</span>
           </button>
         </div>
       </div>
@@ -711,192 +707,231 @@
       <!-- VISTA ESTÁNDAR SUPERVISOR -->
       <div id="supervisor-dashboard-standard">
         
-        <!-- KPIs Dashboard (Modelo de Auditoría y Rastreo) -->
-        <div class="dashboard-grid">
+        <!-- KPIs Dashboard 2x2 -->
+        <div class="dashboard-grid supervisor-kpi-grid">
           <!-- Tarjeta 1: Agentes Activos -->
-          <div class="card kpi-card kpi-card-clickable" onclick="supervisorModule.openKpiModal('agents')">
-            <div class="kpi-icon">📋</div>
-            <div class="kpi-info">
-              <h4>Agentes Activos</h4>
-              <p id="kpi-active-agents">0</p>
+          <div class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openKpiModal('agents')">
+            <div class="sup-kpi-icon sup-kpi-icon-agents">📋</div>
+            <div class="kpi-info sup-kpi-info">
+              <h4>AGENTES ACTIVOS</h4>
+              <p id="kpi-active-agents" class="sup-kpi-value">0</p>
             </div>
           </div>
 
-          <!-- Tarjeta 2: Capital Asignado (Auditoría de Ruta) -->
-          <div class="card kpi-card kpi-card-clickable" onclick="supervisorModule.openKpiModal('capital')" title="Consultar Capital Asignado">
-            <div class="kpi-icon">💰</div>
-            <div class="kpi-info">
-              <h4 style="font-size: 0.95rem; font-weight: 800; color: var(--text-primary); margin: 0;">Capital Asignado</h4>
+          <!-- Tarjeta 2: Capital Asignado -->
+          <div class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openKpiModal('capital')" title="Consultar Capital Asignado">
+            <div class="sup-kpi-icon sup-kpi-icon-capital">💰</div>
+            <div class="kpi-info sup-kpi-info">
+              <h4>CAPITAL ASIGNADO</h4>
+              <p class="sup-kpi-value sup-kpi-masked">$ •••.•••</p>
             </div>
           </div>
 
           <!-- Tarjeta 3: Cierre de Caja Diario -->
-          <div class="card kpi-card kpi-card-clickable" onclick="supervisorModule.openCierreCajaModal()" title="Arqueo y Cierre de Caja Diario">
-            <div class="kpi-icon">📈</div>
-            <div class="kpi-info">
-              <h4 style="font-size: 0.95rem; font-weight: 800; color: var(--text-primary); margin: 0;">Cierre de Caja Diario</h4>
+          <div class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openCierreCajaModal()" title="Arqueo y Cierre de Caja Diario">
+            <div class="sup-kpi-icon sup-kpi-icon-cierre">📈</div>
+            <div class="kpi-info sup-kpi-info">
+              <h4>CIERRE DE CAJA DIARIO</h4>
+              <p class="sup-kpi-sub">Consultar</p>
             </div>
           </div>
 
-          <!-- Tarjeta 4: Lista Negra (Morosos) -->
-          <div class="card kpi-card kpi-card-clickable" onclick="supervisorModule.openKpiModal('blacklist')" style="background: linear-gradient(135deg, rgba(239,68,68,0.12) 0%, rgba(185,28,28,0.2) 100%); border: 1px solid rgba(239,68,68,0.4);">
-            <div class="kpi-icon">🚨</div>
-            <div class="kpi-info">
-              <h4 style="color: #f87171; font-weight: 800;">Lista Negra</h4>
-              <p id="kpi-blacklist-count" style="font-size: 1.5rem; font-weight: 900; color: #ffffff;">0</p>
+          <!-- Tarjeta 4: Lista Negra -->
+          <div class="card kpi-card kpi-card-clickable sup-kpi-card sup-kpi-card-blacklist" onclick="supervisorModule.openKpiModal('blacklist')">
+            <div class="sup-kpi-icon sup-kpi-icon-blacklist">🚨</div>
+            <div class="kpi-info sup-kpi-info">
+              <h4>LISTA NEGRA</h4>
+              <p id="kpi-blacklist-count" class="sup-kpi-value sup-kpi-value-danger">0</p>
             </div>
           </div>
         </div>
 
-        <!-- Vista Principal: Rutas y Monitoreo (Fija y Única) -->
+        <!-- Vista Principal: Acciones, Paneles Colapsables, Rutas Activas y Progreso en Vivo -->
         <div class="supervisor-tab-panel active" id="panel-sup-routes" style="display: block;">
-          <!-- Acciones de Supervisor -->
-          <div class="supervisor-actions">
-          
-            <!-- Crear Ruta Logística con Múltiples Agentes y Calculadora (Paneles Colapsables) -->
-            <div class="card route-form-container">
-              <div class="sub-tabs-container route-action-buttons" role="group" aria-label="Acciones de rutas logísticas">
-                <button type="button" id="btn-route-tab-create" class="sub-tab route-action-btn" aria-expanded="false" aria-controls="route-tab-content-create">➕ Crear Ruta</button>
-                <button type="button" id="btn-route-tab-manage" class="sub-tab route-action-btn" aria-expanded="false" aria-controls="route-tab-content-manage">⚙️ Gestionar Rutas</button>
-              </div>
-
-              <!-- Contenedor de Crear Ruta (Oculto por defecto) -->
-              <div id="route-tab-content-create" class="route-collapsible-panel" style="display: none;">
-                <h3>Crear Nueva Ruta Logística</h3>
-                <form id="form-create-route">
-                  <div class="form-group">
-                    <label for="route-name">Nombre de la Ruta</label>
-                    <input type="text" id="route-name" placeholder="Ej. Maicao" required>
-                  </div>
-                  
-                  <!-- Campos de capital y porcentaje -->
-                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                    <div class="form-group">
-                      <label for="route-capital">Capital Asignado</label>
-                      <input type="text" id="route-capital" placeholder="Ej. 1.000.000" required inputmode="numeric" style="font-weight: 600;">
-                    </div>
-                    <div class="form-group">
-                      <label for="route-margin">Porcentaje (%)</label>
-                      <input type="number" id="route-margin" placeholder="Ej. 20" required min="0" value="20">
-                    </div>
-                  </div>
-
-                  <!-- Registro Múltiple de Agentes -->
-                  <h4 style="font-size: 0.85rem; color: var(--accent); margin: 1.5rem 0 0.5rem 0; text-transform: uppercase;">
-                    Asignación de Agentes de Ruta
-                  </h4>
-
-                  <div id="route-agents-list" style="margin-bottom: 1rem;">
-                    <div class="agent-fields-group" style="background: rgba(255,255,255,0.01); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem;">
-                      <h5 style="color: var(--text-secondary); font-size: 0.75rem; margin-bottom: 0.5rem;">Agente Principal</h5>
-                      <div class="form-group" style="margin-bottom: 0.75rem;">
-                        <label style="font-size: 0.7rem;">Nombre Completo del Agente</label>
-                        <input type="text" class="route-agent-name" placeholder="Ej. Juan Pérez" required style="padding: 0.5rem; font-size: 0.85rem;">
-                      </div>
-                      <div class="form-group" style="margin-bottom: 0.75rem;">
-                        <label style="font-size: 0.7rem;">Número de Cédula</label>
-                        <input type="text" class="route-agent-cedula" placeholder="Ej. 12345678" required style="padding: 0.5rem; font-size: 0.85rem;">
-                      </div>
-                      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                        <div class="form-group" style="margin-bottom: 0;">
-                          <label style="font-size: 0.7rem;">Usuario (Login)</label>
-                          <input type="text" class="route-agent-username" placeholder="Usuario" required autocomplete="username" style="padding: 0.5rem; font-size: 0.85rem;">
-                        </div>
-                        <div class="form-group" style="margin-bottom: 0;">
-                          <label style="font-size: 0.7rem;">Contraseña</label>
-                          <input type="password" class="route-agent-password" placeholder="Contraseña" required autocomplete="new-password" style="padding: 0.5rem; font-size: 0.85rem;">
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button type="button" class="btn btn-secondary" onclick="supervisorModule.addAgentFieldGroup()" style="padding: 0.4rem 0.8rem; font-size: 0.75rem; width: auto; margin-bottom: 1.5rem; border-color: rgba(0, 245, 212, 0.3); color: var(--accent); align-self: flex-start; display: block;">
-                    ➕ Agregar otro agente
-                  </button>
-
-                  <button type="submit" class="btn btn-primary" style="margin-top: 0.5rem;">Crear Ruta y Agentes</button>
-                </form>
-              </div>
-
-              <!-- Contenedor de Gestionar Rutas (Oculto por defecto) -->
-              <div id="route-tab-content-manage" class="route-collapsible-panel" style="display: none;">
-                <h3>Gestionar Rutas Logísticas</h3>
-                <div id="manage-routes-list" style="max-height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; padding-right: 0.25rem;">
-                  <!-- Se poblará dinámicamente -->
-                </div>
-              </div>
+          <!-- Botones de Acción Rápida -->
+          <div class="supervisor-quick-actions">
+            <div class="sub-tabs-container route-action-buttons" role="group" aria-label="Acciones de rutas logísticas">
+              <button type="button" id="btn-route-tab-create" class="sub-tab route-action-btn route-action-btn-create" aria-expanded="false" aria-controls="route-tab-content-create">
+                <span class="btn-plus-icon" aria-hidden="true">+</span>
+                <span>Crear Ruta</span>
+              </button>
+              <button type="button" id="btn-route-tab-manage" class="sub-tab route-action-btn route-action-btn-manage" aria-expanded="false" aria-controls="route-tab-content-manage">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                <span>Gestionar Rutas</span>
+              </button>
             </div>
 
-            <!-- Consultar Ruta en Vivo con Bloque de Mapa Colapsable (Filtro + Mapa + Agentes) y Feed de Progreso -->
-            <div class="card route-query-container">
-              <div class="route-query-header">
-                <h3 style="margin-bottom: 0;">Consulta de Rutas en Tiempo Real</h3>
-                <div class="route-query-controls">
-                  <button type="button" id="btn-toggle-supervisor-map" class="btn btn-secondary supervisor-map-toggle-btn" onclick="supervisorModule.toggleSupervisorMap()" aria-expanded="false" aria-controls="supervisor-map-collapsible">
-                    🗺️ Ver agente en mapa
-                  </button>
-                </div>
+            <div class="supervisor-map-btn-row">
+              <button type="button" id="btn-toggle-supervisor-map" class="btn btn-secondary supervisor-map-toggle-btn" onclick="supervisorModule.toggleSupervisorMap()" aria-expanded="false" aria-controls="supervisor-map-collapsible">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
+                <span>Ver agente en mapa</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Paneles Colapsables de Crear Ruta / Gestionar Rutas (Ocultos por defecto) -->
+          <div id="route-tab-content-create" class="card route-collapsible-panel supervisor-panel-card" style="display: none;">
+            <h3>Crear Nueva Ruta Logística</h3>
+            <form id="form-create-route">
+              <div class="form-group">
+                <label for="route-name">Nombre de la Ruta</label>
+                <input type="text" id="route-name" placeholder="Ej. Maicao" required>
               </div>
               
-              <!-- Contenedor Colapsable Completo: Filtro de Rutas + Mapa GPS Leaflet + Tarjetas de Agentes (Oculto por defecto) -->
-              <div id="supervisor-map-collapsible" style="display: none;">
-                <div class="supervisor-map-filter-bar">
-                  <div class="form-group" style="margin-bottom: 0; display: flex; align-items: center; gap: 0.5rem; width: auto;">
-                    <label for="map-route-filter" style="margin-bottom: 0; font-size: 0.75rem; white-space: nowrap; color: var(--text-secondary);">Filtro:</label>
-                    <select id="map-route-filter" onchange="supervisorModule.centerMapOnRoute()" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; width: 180px; background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px;">
-                      <option value="Todos">Todas las Rutas</option>
-                    </select>
-                  </div>
+              <!-- Campos de capital y porcentaje -->
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                <div class="form-group">
+                  <label for="route-capital">Capital Asignado</label>
+                  <input type="text" id="route-capital" placeholder="Ej. 1.000.000" required inputmode="numeric" style="font-weight: 600;">
                 </div>
+                <div class="form-group">
+                  <label for="route-margin">Porcentaje (%)</label>
+                  <input type="number" id="route-margin" placeholder="Ej. 20" required min="0" value="20">
+                </div>
+              </div>
 
-                <div id="live-gps-map" style="height: 400px; width: 100%; border-radius: 12px; border: 1px solid var(--border-color); background-color: var(--bg-secondary); margin-bottom: 1.5rem; position: relative; z-index: 1;"></div>
+              <!-- Registro Múltiple de Agentes -->
+              <h4 style="font-size: 0.85rem; color: var(--accent); margin: 1.5rem 0 0.5rem 0; text-transform: uppercase;">
+                Asignación de Agentes de Ruta
+              </h4>
 
-                <!-- Panel Inferior de Agentes (Filtro por Ruta) -->
-                <div id="supervisor-agents-panel" style="margin-bottom: 1.5rem; display: none;">
-                  <h4 style="font-size: 0.9rem; color: var(--text-primary); margin-bottom: 0.75rem;">Agentes en esta Ruta</h4>
-                  <div id="supervisor-agents-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem;">
-                    <!-- Tarjetas dinámicas -->
+              <div id="route-agents-list" style="margin-bottom: 1rem;">
+                <div class="agent-fields-group" style="background: rgba(255,255,255,0.01); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem;">
+                  <h5 style="color: var(--text-secondary); font-size: 0.75rem; margin-bottom: 0.5rem;">Agente Principal</h5>
+                  <div class="form-group" style="margin-bottom: 0.75rem;">
+                    <label style="font-size: 0.7rem;">Nombre Completo del Agente</label>
+                    <input type="text" class="route-agent-name" placeholder="Ej. Juan Pérez" required style="padding: 0.5rem; font-size: 0.85rem;">
+                  </div>
+                  <div class="form-group" style="margin-bottom: 0.75rem;">
+                    <label style="font-size: 0.7rem;">Número de Cédula</label>
+                    <input type="text" class="route-agent-cedula" placeholder="Ej. 12345678" required style="padding: 0.5rem; font-size: 0.85rem;">
+                  </div>
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+                    <div class="form-group" style="margin-bottom: 0;">
+                      <label style="font-size: 0.7rem;">Usuario (Login)</label>
+                      <input type="text" class="route-agent-username" placeholder="Usuario" required autocomplete="username" style="padding: 0.5rem; font-size: 0.85rem;">
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                      <label style="font-size: 0.7rem;">Contraseña</label>
+                      <input type="password" class="route-agent-password" placeholder="Contraseña" required autocomplete="new-password" style="padding: 0.5rem; font-size: 0.85rem;">
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Feed de Progreso en Vivo -->
-              <div class="live-feed-container" style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 0.75rem 1.25rem; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);">
-                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-                  <span style="font-size: 0.75rem; font-weight: 800; color: #047857; text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; gap: 0.35rem;">
-                    <span class="live-feed-pulse-dot" style="display: inline-block; width: 6px; height: 6px; background-color: #10b981; border-radius: 50%; box-shadow: 0 0 6px #10b981;"></span>
-                    Progreso en Vivo
-                  </span>
-                  <span style="font-size: 0.7rem; font-weight: 600; color: #334155;" id="live-feed-time">Iniciando...</span>
-                </div>
-                <div id="live-feed-content" style="font-size: 0.82rem; color: #0f172a; max-height: 95px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.4rem; padding-right: 0.5rem;">
-                  <!-- logs de simulación se inyectan aquí -->
-                </div>
-              </div>
+              <button type="button" class="btn btn-secondary" onclick="supervisorModule.addAgentFieldGroup()" style="padding: 0.4rem 0.8rem; font-size: 0.75rem; width: auto; margin-bottom: 1.5rem; border-color: rgba(0, 245, 212, 0.3); color: var(--accent); align-self: flex-start; display: block;">
+                ➕ Agregar otro agente
+              </button>
 
-              <!-- Tabla de Estado de Cobradores -->
-              <div class="table-wrapper">
-                <table class="route-table" id="table-routes-progress">
-                  <thead>
-                    <tr>
-                      <th>Nombre de Ruta</th>
-                      <th>Agente(s) Asignado(s)</th>
-                      <th>Capital de Trabajo</th>
-                      <th>Recaudo Recibido</th>
-                      <th>Estado del Agente</th>
-                      <th>Tiempo de Operación</th>
-                      <th>Eficiencia</th>
-                    </tr>
-                  </thead>
-                  <tbody id="routes-tbody">
-                    <!-- Se inyecta dinámicamente con JavaScript -->
-                  </tbody>
-                </table>
+              <button type="submit" class="btn btn-primary" style="margin-top: 0.5rem;">Crear Ruta y Agentes</button>
+            </form>
+          </div>
+
+          <!-- Contenedor de Gestionar Rutas (Oculto por defecto) -->
+          <div id="route-tab-content-manage" class="card route-collapsible-panel supervisor-panel-card" style="display: none;">
+            <h3>Gestionar Rutas Logísticas</h3>
+            <div id="manage-routes-list" style="max-height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; padding-right: 0.25rem;">
+              <!-- Se poblará dinámicamente -->
+            </div>
+          </div>
+
+          <!-- Contenedor Colapsable Completo: Filtro de Rutas + Mapa GPS Leaflet + Tarjetas de Agentes (Oculto por defecto) -->
+          <div id="supervisor-map-collapsible" class="card supervisor-panel-card" style="display: none;">
+            <div class="supervisor-map-panel-header">
+              <h3 style="margin: 0; font-size: 1rem;">Mapa de Rutas en Tiempo Real</h3>
+              <div class="form-group" style="margin-bottom: 0; display: flex; align-items: center; gap: 0.5rem; width: auto;">
+                <label for="map-route-filter" style="margin-bottom: 0; font-size: 0.75rem; white-space: nowrap; color: var(--text-secondary);">Filtro:</label>
+                <select id="map-route-filter" onchange="supervisorModule.centerMapOnRoute()" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; width: 170px; background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px;">
+                  <option value="Todos">Todas las Rutas</option>
+                </select>
               </div>
             </div>
 
-          </div> <!-- Cierra supervisor-actions -->
+            <div id="live-gps-map" style="height: 360px; width: 100%; border-radius: 12px; border: 1px solid var(--border-color); background-color: var(--bg-secondary); margin-bottom: 1.25rem; position: relative; z-index: 1;"></div>
+
+            <!-- Panel Inferior de Agentes (Filtro por Ruta) -->
+            <div id="supervisor-agents-panel" style="display: none;">
+              <h4 style="font-size: 0.9rem; color: var(--text-primary); margin-bottom: 0.75rem;">Agentes en esta Ruta</h4>
+              <div id="supervisor-agents-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.85rem;">
+                <!-- Tarjetas dinámicas -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Sección Rutas Activas (Tarjetas Modernas + Tabla Opcional) -->
+          <section class="supervisor-active-routes-section" id="supervisor-active-routes-section">
+            <div class="supervisor-section-header">
+              <h3>Rutas Activas (<span id="supervisor-active-routes-count">0</span>)</h3>
+              <button type="button" id="btn-toggle-routes-view" class="supervisor-link-btn" onclick="supervisorModule.toggleRoutesTableMode()">Ver tabla</button>
+            </div>
+
+            <div id="routes-cards-container" class="supervisor-route-cards-grid">
+              <!-- Tarjetas de rutas activas inyectadas dinámicamente -->
+            </div>
+
+            <!-- Tabla Completa de Estado de Cobradores (Alternable) -->
+            <div class="table-wrapper supervisor-table-wrapper" id="routes-table-wrapper" style="display: none;">
+              <table class="route-table" id="table-routes-progress">
+                <thead>
+                  <tr>
+                    <th>Nombre de Ruta</th>
+                    <th>Agente(s) Asignado(s)</th>
+                    <th>Capital de Trabajo</th>
+                    <th>Recaudo Recibido</th>
+                    <th>Estado del Agente</th>
+                    <th>Tiempo de Operación</th>
+                    <th>Eficiencia</th>
+                  </tr>
+                </thead>
+                <tbody id="routes-tbody">
+                  <!-- Se inyecta dinámicamente con JavaScript -->
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Tarjeta de Progreso en Vivo -->
+          <div class="live-feed-container supervisor-live-feed-card">
+            <button type="button" class="supervisor-live-feed-header" onclick="supervisorModule.toggleLiveFeedBody()" aria-expanded="true" aria-controls="live-feed-content">
+              <span class="supervisor-live-feed-title">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0f9d76" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                <span>Progreso en Vivo</span>
+              </span>
+              <span class="supervisor-live-feed-meta">
+                <span id="live-feed-time">Último evento: --:--:--</span>
+                <svg id="live-feed-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </span>
+            </button>
+            <div id="live-feed-content" class="supervisor-live-feed-body">
+              <!-- logs en tiempo real se inyectan aquí -->
+            </div>
+          </div>
+
         </div> <!-- Cierra panel-sup-routes -->
+
+        <!-- Barra de Navegación Inferior Móvil del Supervisor -->
+        <nav id="supervisor-mobile-bottom-nav" class="supervisor-mobile-bottom-nav" aria-label="Navegación principal supervisor">
+          <button type="button" class="sup-nav-item active" data-sup-nav="inicio" onclick="supervisorModule.handleMobileNav('inicio')">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+            <span>Inicio</span>
+          </button>
+          <button type="button" class="sup-nav-item" data-sup-nav="rutas" onclick="supervisorModule.handleMobileNav('rutas')">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
+            <span>Rutas</span>
+          </button>
+          <button type="button" class="sup-nav-item" data-sup-nav="caja" onclick="supervisorModule.handleMobileNav('caja')">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+            <span>Caja</span>
+          </button>
+          <button type="button" class="sup-nav-item" data-sup-nav="clientes" onclick="supervisorModule.handleMobileNav('clientes')">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+            <span>Clientes</span>
+          </button>
+          <button type="button" class="sup-nav-item" data-sup-nav="ajustes" onclick="supervisorModule.handleMobileNav('ajustes')">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            <span>Ajustes</span>
+          </button>
+        </nav>
       </div> <!-- Cierra supervisor-dashboard-standard -->
 
       <!-- VISTA DE COMERCIO (OTROS) -->
@@ -2300,7 +2335,7 @@
   <script src="js/db.js?v=11063"></script>
   <script src="js/ads.js?v=11053"></script>
   <script src="js/auth.js?v=11053"></script>
-  <script src="js/supervisor.js?v=11067"></script>
+  <script src="js/supervisor.js?v=11068"></script>
   <script src="js/agent_v6.js?v=11060"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11053"></script>

@@ -679,7 +679,12 @@ const supervisorModule = {
     if (toggleBtn) {
       toggleBtn.classList.toggle('active', show);
       toggleBtn.setAttribute('aria-expanded', show ? 'true' : 'false');
-      toggleBtn.textContent = show ? '🗺️ Ocultar mapa' : '🗺️ Ver agente en mapa';
+      const labelSpan = toggleBtn.querySelector('span');
+      if (labelSpan) {
+        labelSpan.textContent = show ? 'Ocultar mapa' : 'Ver agente en mapa';
+      } else {
+        toggleBtn.textContent = show ? '🗺️ Ocultar mapa' : '🗺️ Ver agente en mapa';
+      }
     }
 
     if (show) {
@@ -708,6 +713,91 @@ const supervisorModule = {
     const collapsible = document.getElementById('supervisor-map-collapsible');
     const isCurrentlyVisible = collapsible && collapsible.style.display !== 'none';
     this.setSupervisorMapVisible(!isCurrentlyVisible);
+  },
+
+  toggleRoutesTableMode() {
+    const tableWrap = document.getElementById('routes-table-wrapper');
+    const cardsWrap = document.getElementById('routes-cards-container');
+    const btn = document.getElementById('btn-toggle-routes-view');
+    if (!tableWrap) return;
+
+    const showTable = tableWrap.style.display === 'none';
+    tableWrap.style.display = showTable ? 'block' : 'none';
+    if (cardsWrap) cardsWrap.style.display = showTable ? 'none' : 'grid';
+    if (btn) btn.textContent = showTable ? 'Ver tarjetas' : 'Ver tabla';
+  },
+
+  toggleLiveFeedBody() {
+    const body = document.getElementById('live-feed-content');
+    const chevron = document.getElementById('live-feed-chevron');
+    const headerBtn = body ? body.previousElementSibling : null;
+    if (!body) return;
+
+    const isHidden = body.style.display === 'none';
+    body.style.display = isHidden ? 'flex' : 'none';
+    if (chevron) {
+      chevron.style.transform = isHidden ? 'rotate(0deg)' : 'rotate(-90deg)';
+      chevron.style.transition = 'transform 0.2s ease';
+    }
+    if (headerBtn) {
+      headerBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+    }
+  },
+
+  async openRouteCardDetails(routeId, agentUsername = '') {
+    await this.openKpiModal('agents');
+    if (agentUsername) {
+      await this.showModalAgentDetail(agentUsername);
+    }
+  },
+
+  focusRouteOnMap(routeId) {
+    const filter = document.getElementById('map-route-filter');
+    if (filter && routeId) {
+      const hasOption = Array.from(filter.options || []).some(o => String(o.value) === String(routeId));
+      if (hasOption) filter.value = String(routeId);
+    }
+    this.setSupervisorMapVisible(true);
+    setTimeout(() => {
+      if (typeof this.centerMapOnRoute === 'function') {
+        this.centerMapOnRoute();
+      }
+      const mapPanel = document.getElementById('supervisor-map-collapsible');
+      if (mapPanel && typeof mapPanel.scrollIntoView === 'function') {
+        mapPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 200);
+  },
+
+  async handleMobileNav(tab) {
+    const navItems = document.querySelectorAll('#supervisor-mobile-bottom-nav .sup-nav-item');
+    navItems.forEach(item => {
+      item.classList.toggle('active', item.getAttribute('data-sup-nav') === tab);
+    });
+
+    if (tab === 'inicio') {
+      await this.setRouteActionPanel(null);
+      this.setSupervisorMapVisible(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (tab === 'rutas') {
+      await this.setRouteActionPanel('manage');
+      const manageEl = document.getElementById('route-tab-content-manage');
+      if (manageEl && typeof manageEl.scrollIntoView === 'function') {
+        manageEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } else if (tab === 'caja') {
+      if (typeof this.openCierreCajaModal === 'function') {
+        this.openCierreCajaModal();
+      }
+    } else if (tab === 'clientes') {
+      if (typeof this.openKpiModal === 'function') {
+        this.openKpiModal('agents');
+      }
+    } else if (tab === 'ajustes') {
+      if (typeof this.openScheduleModal === 'function') {
+        this.openScheduleModal();
+      }
+    }
   },
 
   bindEvents() {
@@ -5848,14 +5938,25 @@ const supervisorModule = {
 
   async renderRoutesTable(routes) {
     const tbody = this.routesTbody || document.getElementById('routes-tbody');
-    if (!tbody) return;
+    const cardsContainer = document.getElementById('routes-cards-container');
+    const routesCountEl = document.getElementById('supervisor-active-routes-count');
+    if (!tbody && !cardsContainer) return;
     this.routesTbody = tbody;
 
     const renderSeq = ++this._routesTableRenderSeq;
     const uniqueRoutes = this.dedupeRoutesById(routes);
 
+    if (routesCountEl) {
+      routesCountEl.textContent = String(uniqueRoutes.length);
+    }
+
     if (uniqueRoutes.length === 0) {
-      this.routesTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No hay rutas creadas en el sistema.</td></tr>`;
+      if (this.routesTbody) {
+        this.routesTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 1.5rem;">No hay rutas creadas en el sistema.</td></tr>`;
+      }
+      if (cardsContainer) {
+        cardsContainer.innerHTML = `<div class="sup-route-card" style="text-align: center; color: #64748b; padding: 1.5rem;">No hay rutas activas registradas. Pulsa <strong>+ Crear Ruta</strong> para comenzar.</div>`;
+      }
       return;
     }
 
@@ -5931,6 +6032,8 @@ const supervisorModule = {
     if (renderSeq !== this._routesTableRenderSeq) return;
 
     const fragment = document.createDocumentFragment();
+    const cardsFragment = document.createDocumentFragment();
+    let renderedGroupsCount = 0;
 
     for (const groupKey in groupedRoutes) {
       const gRoute = groupedRoutes[groupKey];
@@ -6140,11 +6243,62 @@ const supervisorModule = {
         </td>
       `;
       fragment.appendChild(tr);
+
+      // Tarjeta moderna de Ruta Activa (misma data deduplicada)
+      renderedGroupsCount++;
+      const primaryRouteId = (gRoute.routeIds && gRoute.routeIds[0]) ? String(gRoute.routeIds[0]) : '';
+      const primaryAgentUsername = routeAgents.length > 0
+        ? String(routeAgents[0].username || routeAgents[0].id || '')
+        : '';
+      const safeRouteIdAttr = primaryRouteId.replace(/'/g, "\\'");
+      const safeAgentAttr = primaryAgentUsername.replace(/'/g, "\\'");
+      const cardEl = document.createElement('div');
+      cardEl.className = 'sup-route-card';
+      cardEl.innerHTML = `
+        <div class="sup-route-card-top">
+          <div>
+            <h4 class="sup-route-card-title">${gRoute.name}</h4>
+            <p class="sup-route-card-agent">${agentsDisplayHtml}</p>
+          </div>
+          <span class="sup-route-status-pill ${statusClass}">
+            <span class="sup-route-status-dot"></span>
+            ${displayStatus}
+          </span>
+        </div>
+        <div class="sup-route-metrics-row">
+          <div class="sup-route-metric">
+            <span class="sup-route-metric-label">Capital:</span>
+            <span class="sup-route-metric-value">$${Number(gRoute.capital).toLocaleString('es-CO')}</span>
+          </div>
+          <div class="sup-route-metric">
+            <span class="sup-route-metric-label">Recaudo:</span>
+            <span class="sup-route-metric-value">$${totalRouteDisplayCollected.toLocaleString('es-CO')}</span>
+          </div>
+          <div class="sup-route-metric">
+            <span class="sup-route-metric-label">Eficiencia:</span>
+            <span class="sup-route-metric-value">${progress}%</span>
+          </div>
+        </div>
+        <div class="sup-route-card-footer">
+          <button type="button" class="sup-route-card-action" onclick="supervisorModule.openRouteCardDetails('${safeRouteIdAttr}', '${safeAgentAttr}')">Ver detalles</button>
+          <button type="button" class="sup-route-card-action" onclick="supervisorModule.focusRouteOnMap('${safeRouteIdAttr}')">Centrar Mapa</button>
+        </div>
+      `;
+      cardsFragment.appendChild(cardEl);
     }
 
     if (renderSeq !== this._routesTableRenderSeq) return;
-    this.routesTbody.innerHTML = '';
-    this.routesTbody.appendChild(fragment);
+    if (routesCountEl) {
+      routesCountEl.textContent = String(renderedGroupsCount);
+    }
+    if (this.routesTbody) {
+      this.routesTbody.innerHTML = '';
+      this.routesTbody.appendChild(fragment);
+    }
+    if (cardsContainer) {
+      cardsContainer.innerHTML = '';
+      cardsContainer.appendChild(cardsFragment);
+    }
 
     this.updateOperatingTimes();
   },
@@ -8128,19 +8282,9 @@ const supervisorModule = {
       return;
     }
 
-    const isMobile = window.innerWidth <= 768 || ('ontouchstart' in window && window.innerWidth <= 900);
-    const isPortrait = window.innerHeight > window.innerWidth;
-
-    if (isMobile && isPortrait) {
-      if (!this.isOrientationDismissed) {
-        this.showOrientationWarning();
-      }
-    } else {
-      // Al cambiar a horizontal (landscape) o pantalla grande
-      this.isOrientationDismissed = false; // Resetear descarte al rotar a horizontal
-      this.hideOrientationWarning();
-      this.adjustContainersForLandscape();
-    }
+    // La interfaz del supervisor es mobile-first (funciona en vertical y horizontal), sin bloquear con aviso de giro
+    this.hideOrientationWarning();
+    this.adjustContainersForLandscape();
   },
 
   showOrientationWarning() {
