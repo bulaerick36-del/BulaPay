@@ -1779,8 +1779,9 @@ const supervisorModule = {
       document.body.appendChild(overlay);
     }
 
-    if (!preserveLedger && ledgerContainer) ledgerContainer.style.display = 'none';
     if (!preserveLedger) {
+      overlay.classList.remove('mobile-showing-ledger');
+      if (ledgerContainer) ledgerContainer.style.display = 'none';
       listContainer.innerHTML = '<div style="color: var(--text-secondary); text-align: center; font-size: 0.85rem; padding: 1rem;">Cargando cartera...</div>';
     }
 
@@ -2032,8 +2033,13 @@ const supervisorModule = {
       const btnBackAudit = document.getElementById('btn-back-to-audit-clients');
       if (btnBackAudit) {
         btnBackAudit.onclick = () => {
+          overlay.classList.remove('mobile-showing-ledger');
           if (ledgerContainer) ledgerContainer.style.display = 'none';
-          if (listContainer) listContainer.scrollIntoView({ behavior: 'smooth' });
+          const modalCard = overlay.querySelector('.audit-portfolio-modal-card, .supervisor-modal-card');
+          if (modalCard) modalCard.scrollTop = 0;
+          if (listContainer && window.innerWidth > 768) {
+            listContainer.scrollIntoView({ behavior: 'smooth' });
+          }
         };
       }
 
@@ -2060,7 +2066,13 @@ const supervisorModule = {
     this.currentAuditCedula = cedStr;
     this.currentAuditCartonId = targetCartonId;
 
-    // Mostrar contenedor e indicador de carga fresca
+    // Mostrar contenedor e indicador de carga fresca (en móvil activa vista detalle a ancho completo)
+    const auditOverlay = document.getElementById('modal-agent-audit-portfolio');
+    if (auditOverlay) {
+      auditOverlay.classList.add('mobile-showing-ledger');
+      const modalCard = auditOverlay.querySelector('.audit-portfolio-modal-card, .supervisor-modal-card');
+      if (modalCard) modalCard.scrollTop = 0;
+    }
     ledgerContainer.style.display = 'block';
     gridEl.innerHTML = '<div style="color: var(--text-secondary); text-align: center; font-size: 0.85rem; padding: 1.5rem; grid-column: 1 / -1;">⏳ Cargando datos del cartón en tiempo real...</div>';
 
@@ -2401,6 +2413,7 @@ const supervisorModule = {
     const overlay = document.getElementById('modal-agent-audit-portfolio');
     if (overlay) {
       overlay.classList.remove('active');
+      overlay.classList.remove('mobile-showing-ledger');
       overlay.style.display = 'none';
     }
   },

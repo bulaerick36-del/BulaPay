@@ -3828,3 +3828,102 @@ header span[id*="vigencia"] {
     font-weight: 700;
   }
 }
+
+/* ==========================================================================
+   MODAL CARTERA DE CLIENTES: ESCRITORIO 2 COLUMNAS / MÓVIL MAESTRO-DETALLE
+   ========================================================================== */
+#modal-agent-audit-portfolio .audit-portfolio-split {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+#modal-agent-audit-portfolio .audit-portfolio-list-panel {
+  min-width: 0;
+}
+
+#modal-agent-audit-portfolio .audit-portfolio-ledger-panel {
+  border-left: 1px solid var(--border-color);
+  padding-left: 1.5rem;
+  min-height: 300px;
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  #modal-agent-audit-portfolio {
+    padding: 0.65rem !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-agent-audit-portfolio .audit-portfolio-modal-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 92vh !important;
+    padding: 1rem !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-agent-audit-portfolio .audit-portfolio-split {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-agent-audit-portfolio .audit-portfolio-list-panel {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  #modal-agent-audit-portfolio .audit-portfolio-ledger-panel {
+    display: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    border-left: none !important;
+    padding-left: 0 !important;
+    min-height: auto !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-agent-audit-portfolio.mobile-showing-ledger .audit-portfolio-list-panel {
+    display: none !important;
+  }
+
+  #modal-agent-audit-portfolio.mobile-showing-ledger .audit-portfolio-ledger-panel {
+    display: block !important;
+  }
+
+  #modal-agent-audit-portfolio #input-filter-audit-clients {
+    font-size: 16px !important;
+    padding: 0.55rem 0.75rem !important;
+  }
+
+  #modal-agent-audit-portfolio #agent-audit-clients-list {
+    max-height: 56vh !important;
+    padding-right: 0 !important;
+    width: 100% !important;
+  }
+
+  #modal-agent-audit-portfolio #btn-back-to-audit-clients {
+    width: 100% !important;
+    justify-content: center !important;
+    padding: 0.6rem 0.9rem !important;
+    font-size: 0.85rem !important;
+    font-weight: 700 !important;
+    margin-bottom: 0.9rem !important;
+  }
+
+  #modal-agent-audit-portfolio #agent-audit-ledger-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.55rem !important;
+    max-height: none !important;
+    overflow-y: visible !important;
+    padding-right: 0 !important;
+    width: 100% !important;
+  }
+}
