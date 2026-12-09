@@ -752,6 +752,65 @@ const supervisorModule = {
       }
 
       if (this.formCreateRoute) {
+        const scrollFocusedRouteField = (field) => {
+          if (!field || typeof field.scrollIntoView !== 'function') return;
+          const isMobileOrLandscape = window.innerWidth <= 1024 || window.innerHeight <= 600 || ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+          if (!isMobileOrLandscape) return;
+          try {
+            field.scrollIntoView({ block: 'center', behavior: 'smooth', inline: 'nearest' });
+          } catch (_) {
+            try { field.scrollIntoView({ block: 'center' }); } catch (__) {}
+          }
+        };
+
+        this._routeFieldScrollTimer = null;
+        this._routeFieldBlurTimer = null;
+        this._activeCreateRouteField = null;
+
+        if (window.visualViewport && !this._routeVisualViewportHandler) {
+          this._routeVisualViewportHandler = () => {
+            if (this._activeCreateRouteField && document.body.classList.contains('supervisor-route-input-focused')) {
+              scrollFocusedRouteField(this._activeCreateRouteField);
+            }
+          };
+          window.visualViewport.addEventListener('resize', this._routeVisualViewportHandler);
+        }
+
+        this.formCreateRoute.addEventListener('focusin', (e) => {
+          const target = e.target;
+          if (!target || !target.matches || !target.matches('input, select, textarea')) return;
+          const isMobileOrLandscape = window.innerWidth <= 1024 || window.innerHeight <= 600 || ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+          if (!isMobileOrLandscape) return;
+
+          if (this._routeFieldBlurTimer) {
+            clearTimeout(this._routeFieldBlurTimer);
+            this._routeFieldBlurTimer = null;
+          }
+          this._activeCreateRouteField = target;
+          document.body.classList.add('supervisor-route-input-focused');
+          this.hideOrientationWarning();
+
+          scrollFocusedRouteField(target);
+          if (this._routeFieldScrollTimer) clearTimeout(this._routeFieldScrollTimer);
+          this._routeFieldScrollTimer = setTimeout(() => {
+            if (document.activeElement === target) {
+              scrollFocusedRouteField(target);
+            }
+          }, 300);
+        });
+
+        this.formCreateRoute.addEventListener('focusout', () => {
+          if (this._routeFieldBlurTimer) clearTimeout(this._routeFieldBlurTimer);
+          this._routeFieldBlurTimer = setTimeout(() => {
+            const active = document.activeElement;
+            const stillInside = !!(active && this.formCreateRoute && this.formCreateRoute.contains(active) && active.matches && active.matches('input, select, textarea'));
+            if (!stillInside) {
+              this._activeCreateRouteField = null;
+              document.body.classList.remove('supervisor-route-input-focused');
+            }
+          }, 120);
+        });
+
         const createRouteSubmitBtn = this.formCreateRoute.querySelector('button[type="submit"]');
         if (createRouteSubmitBtn) {
           createRouteSubmitBtn.addEventListener('click', async (e) => {
@@ -8058,6 +8117,17 @@ const supervisorModule = {
       return;
     }
 
+    // No mostrar modal de orientación mientras un campo de "Crear Nueva Ruta Logística" tiene el foco en móvil
+    const activeEl = document.activeElement;
+    const isTypingInCreateRoute = !!(
+      document.body.classList.contains('supervisor-route-input-focused') ||
+      (activeEl && this.formCreateRoute && this.formCreateRoute.contains(activeEl) && activeEl.matches && activeEl.matches('input, select, textarea'))
+    );
+    if (isTypingInCreateRoute) {
+      this.hideOrientationWarning();
+      return;
+    }
+
     const isMobile = window.innerWidth <= 768 || ('ontouchstart' in window && window.innerWidth <= 900);
     const isPortrait = window.innerHeight > window.innerWidth;
 
@@ -8423,6 +8493,17 @@ const supervisorModule = {
     this._routesTableRenderSeq++;
     this._manageRoutesRenderSeq++;
     this._mapRouteFilterSeq++;
+
+    if (this._routeFieldScrollTimer) {
+      clearTimeout(this._routeFieldScrollTimer);
+      this._routeFieldScrollTimer = null;
+    }
+    if (this._routeFieldBlurTimer) {
+      clearTimeout(this._routeFieldBlurTimer);
+      this._routeFieldBlurTimer = null;
+    }
+    this._activeCreateRouteField = null;
+    document.body.classList.remove('supervisor-route-input-focused');
 
     if (this._orientationHandler) {
       window.removeEventListener('resize', this._orientationHandler);

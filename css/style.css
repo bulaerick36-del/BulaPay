@@ -3237,3 +3237,30 @@ header span[id*="vigencia"] {
     flex: 1 1 auto;
   }
 }
+
+/* Optimización de escritura móvil / orientación horizontal (landscape) en Crear Nueva Ruta Logística */
+@media (max-width: 1024px), (orientation: landscape) and (max-height: 600px), (hover: none) and (pointer: coarse) {
+  #form-create-route input,
+  #form-create-route select,
+  #form-create-route textarea {
+    font-size: 16px !important;
+    line-height: 1.35;
+    scroll-margin-top: 2.5rem;
+    scroll-margin-bottom: 3rem;
+  }
+
+  body.supervisor-route-input-focused header {
+    position: relative !important;
+    top: auto !important;
+  }
+
+  body.supervisor-route-input-focused #modal-orientation-warning,
+  body.supervisor-route-input-focused .pwa-install-banner,
+  body.supervisor-route-input-focused #supervisor-realtime-alerts-container {
+    display: none !important;
+  }
+
+  body.supervisor-route-input-focused #route-tab-content-create {
+    padding-bottom: 45vh;
+  }
+}
