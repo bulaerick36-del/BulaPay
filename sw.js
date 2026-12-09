@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bulapay-cache-v51';
+const CACHE_NAME = 'bulapay-cache-v52';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

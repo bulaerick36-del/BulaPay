@@ -582,10 +582,36 @@ const db = {
     const shiftEnd = new Date(shiftStart.getTime() + (24 * 60 * 60 * 1000));
     let effectiveStart = shiftStart;
 
+    // Respaldo inmediato desde localStorage (por si routes.fecha_ultimo_cierre no existe en Supabase)
+    // REGLA CRÍTICA: Solo un cierre MANUAL de ESTA MISMA fecha de jornada (fecha_jornada === shiftDateStr)
+    // puede adelantar effectiveStart. Un auto-archivo de jornadas anteriores (tipo_cierre === 'automatico_reinicio'
+    // o fecha_jornada !== shiftDateStr) JAMÁS debe recortar las transacciones cobradas hoy.
+    let localHistForRoute = [];
+    if (routeObj && routeObj.id && typeof localStorage !== 'undefined') {
+      try {
+        const localHist = JSON.parse(localStorage.getItem('bulapay_cierres_jornada') || '[]');
+        localHistForRoute = (Array.isArray(localHist) ? localHist : []).filter(
+          item => item && String(item.route_id || '') === String(routeObj.id)
+        );
+      } catch (_) {
+        localHistForRoute = [];
+      }
+    }
+
     let fechaUltimoCierre = null;
     if (routeObj && routeObj.fecha_ultimo_cierre) {
       const fCierre = new Date(routeObj.fecha_ultimo_cierre);
-      if (!isNaN(fCierre.getTime())) {
+      const isPoisonedByPastArchive = (
+        (routeObj.ultimo_cierre_fecha_jornada && String(routeObj.ultimo_cierre_fecha_jornada).trim() !== shiftDateStr) ||
+        localHistForRoute.some(item => {
+          const isAutoOrPast = String(item.tipo_cierre || '').toLowerCase() === 'automatico_reinicio' ||
+            (item.fecha_jornada && String(item.fecha_jornada).trim() !== shiftDateStr);
+          if (!isAutoOrPast) return false;
+          const tItem = new Date(item.fecha_cierre || item.created_at || 0).getTime();
+          return !isNaN(tItem) && !isNaN(fCierre.getTime()) && Math.abs(tItem - fCierre.getTime()) <= 10000;
+        })
+      );
+      if (!isPoisonedByPastArchive && !isNaN(fCierre.getTime())) {
         fechaUltimoCierre = fCierre;
         if (fCierre.getTime() >= shiftStart.getTime() && fCierre.getTime() <= Date.now()) {
           effectiveStart = fCierre;
@@ -593,25 +619,22 @@ const db = {
       }
     }
 
-    // Respaldo inmediato desde localStorage (por si routes.fecha_ultimo_cierre no existe en Supabase)
-    if (routeObj && routeObj.id && typeof localStorage !== 'undefined') {
-      try {
-        const localHist = JSON.parse(localStorage.getItem('bulapay_cierres_jornada') || '[]');
-        for (const item of localHist) {
-          if (!item || String(item.route_id || '') !== String(routeObj.id)) continue;
-          const rawCierre = item.fecha_cierre || item.created_at;
-          if (!rawCierre) continue;
-          const fLoc = new Date(rawCierre);
-          if (!isNaN(fLoc.getTime()) && fLoc.getTime() >= shiftStart.getTime() && fLoc.getTime() <= Date.now()) {
-            if (!fechaUltimoCierre || fLoc.getTime() > fechaUltimoCierre.getTime()) {
-              fechaUltimoCierre = fLoc;
-            }
-            if (fLoc.getTime() > effectiveStart.getTime()) {
-              effectiveStart = fLoc;
-            }
-          }
+    for (const item of localHistForRoute) {
+      const tipoLow = String(item.tipo_cierre || '').trim().toLowerCase();
+      if (tipoLow === 'automatico_reinicio') continue;
+      const itemFechaJornada = String(item.fecha_jornada || item.detalles?.fecha_jornada || '').trim();
+      if (itemFechaJornada && itemFechaJornada !== shiftDateStr) continue;
+      const rawCierre = item.fecha_cierre || item.created_at;
+      if (!rawCierre) continue;
+      const fLoc = new Date(rawCierre);
+      if (!isNaN(fLoc.getTime()) && fLoc.getTime() >= shiftStart.getTime() && fLoc.getTime() <= Date.now()) {
+        if (!fechaUltimoCierre || fLoc.getTime() > fechaUltimoCierre.getTime()) {
+          fechaUltimoCierre = fLoc;
         }
-      } catch (_) {}
+        if (fLoc.getTime() > effectiveStart.getTime()) {
+          effectiveStart = fLoc;
+        }
+      }
     }
 
     return {
@@ -5730,6 +5753,15 @@ return {
     const targetDate = detalles.fecha_operativa || null;
     const data = await this.getCierreCajaDataForRoute(routeId, agentId ? { username: agentId } : currentUser, targetDate);
     const now = new Date();
+    const currentOperationalDate = this.getColombiaOperationalDateStr(now);
+    const isPastDayArchive = Boolean(
+      tipoCierre === 'automatico_reinicio' ||
+      (targetDate && String(targetDate).trim() !== currentOperationalDate) ||
+      (data.dateStr && String(data.dateStr).trim() !== currentOperationalDate)
+    );
+    const cierreTimestampIso = isPastDayArchive && data.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(String(data.dateStr).trim())
+      ? new Date(`${String(data.dateStr).trim()}T23:59:59-05:00`).toISOString()
+      : now.toISOString();
     const cleanRouteId = (data.routeId && data.routeId !== 'ALL') ? data.routeId : (routeId && routeId !== 'ALL' ? routeId : null);
     const cierreId = `cierre_${cleanRouteId || 'gral'}_${data.dateStr}_${now.getTime()}`;
 
@@ -5785,14 +5817,14 @@ return {
       hora_apertura: data.openingTime || '06:00',
       inicio_jornada: data.shiftStart,
       fin_jornada: data.shiftEnd,
-      fecha_cierre: now.toISOString(),
+      fecha_cierre: cierreTimestampIso,
       total_recaudado: recaudoTotal,
       total_prestado: totalPrestado,
       efectivo_inicial: efectivoInicial,
       efectivo_entregar: efectivoEntregar,
       detalles: snapshotCompleto,
       tipo_cierre: tipoCierre,
-      created_at: now.toISOString()
+      created_at: cierreTimestampIso
     };
 
     // 2. Persistir en la base de datos (cierres_jornada y/o jornadas_archivadas)
@@ -5831,32 +5863,50 @@ return {
       localStorage.setItem('bulapay_cierres_jornada', JSON.stringify(filtered.slice(0, 100)));
     } catch (eLoc) {}
 
-    // 3. Reiniciar contadores diarios a $0 y actualizar el remanente de capital en bolsillo para el día siguiente
+    // 3. Reiniciar contadores diarios a $0 y actualizar el remanente de capital en bolsillo ÚNICAMENTE en cierres de la jornada actual
+    // (Un auto-archivo de jornadas pasadas jamás debe resetear el recaudo/capital de hoy ni mover fecha_ultimo_cierre a hoy)
     if (cleanRouteId) {
-      const routeBaseUpdate = {
-        collected: 0
-      };
-      if (data.capitalAsignadoRemanente !== undefined && data.capitalAsignadoRemanente !== null) {
-        routeBaseUpdate.capital = Math.max(0, Math.round(Number(data.capitalAsignadoRemanente)));
-      }
+      if (!isPastDayArchive) {
+        const routeBaseUpdate = {
+          collected: 0
+        };
+        if (data.capitalAsignadoRemanente !== undefined && data.capitalAsignadoRemanente !== null) {
+          routeBaseUpdate.capital = Math.max(0, Math.round(Number(data.capitalAsignadoRemanente)));
+        }
 
-      try {
-        let qR1 = supabase.from('routes').update(routeBaseUpdate).eq('id', cleanRouteId);
-        if (effectiveSupId) qR1 = qR1.eq('supervisor_id', effectiveSupId);
-        await qR1;
-      } catch (eUp) {
-        console.warn("Aviso actualizando ruta tras cierre:", eUp);
-      }
+        try {
+          let qR1 = supabase.from('routes').update(routeBaseUpdate).eq('id', cleanRouteId);
+          if (effectiveSupId) qR1 = qR1.eq('supervisor_id', effectiveSupId);
+          await qR1;
+        } catch (eUp) {
+          console.warn("Aviso actualizando ruta tras cierre:", eUp);
+        }
 
-      // Intentar guardar columnas opcionales si existen en la tabla routes
-      try {
-        let qR2 = supabase.from('routes').update({
-          fecha_ultimo_cierre: now.toISOString(),
-          ultimo_recaudo_cierre: recaudoTotal
-        }).eq('id', cleanRouteId);
-        if (effectiveSupId) qR2 = qR2.eq('supervisor_id', effectiveSupId);
-        await qR2;
-      } catch (_) {}
+        // Intentar guardar columnas opcionales si existen en la tabla routes
+        try {
+          let qR2 = supabase.from('routes').update({
+            fecha_ultimo_cierre: cierreTimestampIso,
+            ultimo_recaudo_cierre: recaudoTotal
+          }).eq('id', cleanRouteId);
+          if (effectiveSupId) qR2 = qR2.eq('supervisor_id', effectiveSupId);
+          await qR2;
+        } catch (_) {}
+
+        try {
+          const localRoutes = JSON.parse(localStorage.getItem('bulapay_routes') || '[]');
+          const idx = localRoutes.findIndex(r => r.id === cleanRouteId);
+          if (idx !== -1) {
+            localRoutes[idx] = {
+              ...localRoutes[idx],
+              ...routeBaseUpdate,
+              fecha_ultimo_cierre: cierreTimestampIso,
+              ultimo_cierre_fecha_jornada: data.dateStr,
+              ultimo_recaudo_cierre: recaudoTotal
+            };
+            localStorage.setItem('bulapay_routes', JSON.stringify(localRoutes));
+          }
+        } catch (eLocR) {}
+      }
 
       // Persistir marca de cierre en caja_movimientos (tabla existente en Supabase) para sincronizar entre dispositivos
       try {
@@ -5868,7 +5918,7 @@ return {
           route_id: String(cleanRouteId),
           supervisor_id: effectiveSupId || null,
           date: data.dateStr,
-          created_at: now.toISOString()
+          created_at: cierreTimestampIso
         };
         let { error: cErr } = await supabase.from('caja_movimientos').insert([movCierre]);
         if (cErr && String(cErr.message || '').toLowerCase().includes('supervisor_id')) {
@@ -5880,27 +5930,20 @@ return {
       this.invalidateCache('routes_');
       this.invalidateCache(`cierre_mov_${cleanRouteId}`);
 
-      try {
-        const localRoutes = JSON.parse(localStorage.getItem('bulapay_routes') || '[]');
-        const idx = localRoutes.findIndex(r => r.id === cleanRouteId);
-        if (idx !== -1) {
-          localRoutes[idx] = { ...localRoutes[idx], ...routeBaseUpdate, fecha_ultimo_cierre: now.toISOString(), ultimo_recaudo_cierre: recaudoTotal };
-          localStorage.setItem('bulapay_routes', JSON.stringify(localRoutes));
+      // Notificar al supervisor del cierre de jornada en tiempo real (solo en cierres de jornada actual)
+      if (!isPastDayArchive) {
+        try {
+          await this.notificarCierreJornadaSupervisor({
+            routeId: cleanRouteId,
+            routeName: (data.routeName || cleanRouteId),
+            agentId: data.agentId,
+            agentName: data.agentName || 'Agente de Ruta',
+            totalRecaudado: recaudoTotal,
+            totalEntregar: efectivoEntregar
+          });
+        } catch (eNotifCls) {
+          console.warn("Aviso al notificar cierre al supervisor:", eNotifCls);
         }
-      } catch (eLocR) {}
-
-      // Notificar al supervisor del cierre de jornada en tiempo real
-      try {
-        await this.notificarCierreJornadaSupervisor({
-          routeId: cleanRouteId,
-          routeName: (data.routeName || cleanRouteId),
-          agentId: data.agentId,
-          agentName: data.agentName || 'Agente de Ruta',
-          totalRecaudado: recaudoTotal,
-          totalEntregar: efectivoEntregar
-        });
-      } catch (eNotifCls) {
-        console.warn("Aviso al notificar cierre al supervisor:", eNotifCls);
       }
     }
 
@@ -5983,6 +6026,45 @@ return {
           dbSuccess = true;
         }
       } catch (e2) {}
+    }
+
+    // 2.5 Si cierres_jornada/jornadas_archivadas no existen en Supabase, incluir cierres registrados en caja_movimientos
+    // para evitar que verificarYAutoCerrarJornadaPrevia vuelva a re-archivar días anteriores ya cerrados.
+    if (!dbSuccess || records.length === 0) {
+      try {
+        const supabase = await initSupabase();
+        if (supabase) {
+          let qMov = applyScopeFilter(
+            supabase
+              .from('caja_movimientos')
+              .select('*')
+              .eq('type', 'cierre_jornada')
+              .order('created_at', { ascending: false })
+          );
+          if (routeId && routeId !== 'ALL') qMov = qMov.eq('route_id', routeId);
+          if (agentId && agentId !== 'ALL') qMov = qMov.eq('agent_id', agentId);
+          if (dateFilter) qMov = qMov.eq('date', dateFilter);
+          const { data: movCierres, error: movErr } = await qMov;
+          if (!movErr && Array.isArray(movCierres) && movCierres.length > 0) {
+            records = movCierres
+              .filter(m => scope.isMaster || this.recordBelongsToScope(m, scope))
+              .map(m => ({
+                id: m.id,
+                route_id: m.route_id || m.routeId || null,
+                agent_id: m.agent_id || null,
+                supervisor_id: m.supervisor_id || null,
+                fecha_jornada: String(m.date || '').split('T')[0],
+                fecha_cierre: m.created_at || m.date,
+                total_recaudado: Number(m.amount || 0),
+                efectivo_entregar: Number(m.amount || 0),
+                total_prestado: 0,
+                tipo_cierre: 'automatico_reinicio',
+                created_at: m.created_at || m.date
+              }));
+            dbSuccess = true;
+          }
+        }
+      } catch (_) {}
     }
 
     // 3. Fusionar con registros en localStorage (aislado por supervisor actual)
