@@ -1761,16 +1761,21 @@
           </form>
         </div>
 
-        <!-- Tarjeta de Encabezado (Oculta por defecto) -->
-        <div class="card customer-header-card" id="customer-statement-header" style="display: none; margin-bottom: 2rem;">
+        <!-- Tarjeta Principal Unificada del Estado de Cuenta y Cuadrícula de Cuotas (Oculta por defecto) -->
+        <div class="card customer-header-card digital-ledger-container" id="customer-statement-header" style="display: none; margin-bottom: 2rem;">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem;">
             <div>
-              <span style="font-size: 0.8rem; color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
+              <span id="cust-primary-carton-eyebrow" style="font-size: 0.8rem; color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
                 Cartón de Estado de Cuenta Digital
               </span>
               <h2 class="title-gradient" id="cust-client-name" style="margin-top: 0.5rem; margin-bottom: 0.5rem; text-transform: capitalize;">Cargando Cliente...</h2>
             </div>
-            <button type="button" id="cust-header-status-badge" disabled aria-disabled="true" style="display: none; pointer-events: none; cursor: default;"></button>
+            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+              <button type="button" id="cust-header-status-badge" disabled aria-disabled="true" style="display: none; pointer-events: none; cursor: default;"></button>
+              <span class="read-only-badge" style="background-color: rgba(79, 70, 229, 0.15); color: var(--accent); padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.7rem; border: 1px solid rgba(79, 70, 229, 0.3); display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; text-transform: uppercase;">
+                🔒 Solo Lectura
+              </span>
+            </div>
           </div>
           <p style="color: var(--text-secondary); font-size: 0.9rem;" id="cust-client-meta">Cédula: - | Agente Asignado: -</p>
           
@@ -1809,33 +1814,24 @@
             <span class="client-detail-label" style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary);">Días de Mora (Calendario de Pagos):</span>
             <div id="customer-overdue-days-list" style="display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.25rem; width: 100%;"></div>
           </div>
-        </div>
 
-        <!-- Espacio Publicitario Disponible (Arriba del Cartón) -->
-        <div class="ad-banner-placeholder" id="customer-ad-top" style="display: none;">
-          Espacio Publicitario Disponible
-        </div>
-
-        <!-- Cartón de Pagos Digital (Oculto por defecto) -->
-        <div class="card digital-ledger-container" id="customer-statement-ledger" style="display: none; margin-bottom: 2rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem;">
-            <h3 style="margin-bottom: 0;">
-              <span>🎴</span> <span id="cust-ledger-title">Cartón de Control de Pagos</span>
+          <!-- Cuadrícula de Cuotas integrada en la misma tarjeta principal (Solo Lectura) -->
+          <div id="customer-primary-ledger-section" style="margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border-color);">
+            <h3 style="margin-bottom: 0.35rem; font-size: 1rem;">
+              <span>🎴</span> <span id="cust-ledger-title">Control de Pagos</span>
             </h3>
-            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-              <button type="button" id="cust-ledger-status-badge" disabled aria-disabled="true" style="display: none; pointer-events: none; cursor: default;"></button>
-              <span class="read-only-badge" style="background-color: rgba(79, 70, 229, 0.15); color: var(--accent); padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.7rem; border: 1px solid rgba(79, 70, 229, 0.3); display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; text-transform: uppercase;">
-                🔒 Solo Lectura
-              </span>
+            <p style="color: var(--text-secondary); font-size: 0.82rem; margin-bottom: 1.25rem;">
+              Aquí puede visualizar el registro detallado de las cuotas abonadas y el saldo restante. Cada cuota cuenta con una firma digital del agente de BulaPay.
+            </p>
+            <div class="digital-ledger-grid" id="customer-ledger-grid">
+              <!-- Cuadrícula de cuotas inyectada dinámicamente -->
             </div>
           </div>
-          <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1.5rem;">
-            Aquí puede visualizar el registro detallado de las cuotas abonadas y el saldo restante. Cada cuota cuenta con una firma digital del agente de BulaPay.
-          </p>
+        </div>
 
-          <div class="digital-ledger-grid" id="customer-ledger-grid">
-            <!-- Cuadrícula de cuotas inyectada dinámicamente -->
-          </div>
+        <!-- Espacio Publicitario Disponible -->
+        <div class="ad-banner-placeholder" id="customer-ad-top" style="display: none;">
+          Espacio Publicitario Disponible
         </div>
 
         <!-- Cartones adicionales / históricos del cliente (Solo Lectura) -->
@@ -2349,7 +2345,7 @@
   <script src="js/supervisor.js?v=11070"></script>
   <script src="js/agent_v6.js?v=11064"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
-  <script src="js/customer.js?v=11055"></script>
+  <script src="js/customer.js?v=11056"></script>
   <script src="js/superadmin.js?v=11053"></script>
   <!-- Controlador Principal -->
   <script src="js/app.js?v=11053"></script>

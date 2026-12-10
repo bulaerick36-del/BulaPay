@@ -13,9 +13,8 @@ const customerModule = {
     this.inputDocType = document.getElementById('cust-doc-type');
     this.inputDocNumber = document.getElementById('cust-doc-number');
     
-    // Contenedores del estado de cuenta
+    // Contenedores del estado de cuenta (tarjeta principal unificada + historial)
     this.statementHeader = document.getElementById('customer-statement-header');
-    this.statementLedger = document.getElementById('customer-statement-ledger');
     this.adTop = document.getElementById('customer-ad-top');
     this.adBottom = document.getElementById('customer-ad-bottom');
 
@@ -27,7 +26,7 @@ const customerModule = {
     this.custTotalAbonado = document.getElementById('cust-total-abonado');
     this.custSaldoPendiente = document.getElementById('cust-saldo-pendiente');
     this.custHeaderStatusBadge = document.getElementById('cust-header-status-badge');
-    this.custLedgerStatusBadge = document.getElementById('cust-ledger-status-badge');
+    this.custPrimaryEyebrow = document.getElementById('cust-primary-carton-eyebrow');
     this.custLedgerTitle = document.getElementById('cust-ledger-title');
     this.extraCartonesContainer = document.getElementById('customer-extra-cartones-container');
 
@@ -48,11 +47,9 @@ const customerModule = {
 
   _clearStatementViews() {
     if (this.statementHeader) this.statementHeader.style.display = 'none';
-    if (this.statementLedger) this.statementLedger.style.display = 'none';
     if (this.adTop) this.adTop.style.display = 'none';
     if (this.adBottom) this.adBottom.style.display = 'none';
     if (this.custHeaderStatusBadge) this.custHeaderStatusBadge.style.display = 'none';
-    if (this.custLedgerStatusBadge) this.custLedgerStatusBadge.style.display = 'none';
     if (this.extraCartonesContainer) {
       this.extraCartonesContainer.innerHTML = '';
       this.extraCartonesContainer.style.display = 'none';
@@ -416,48 +413,89 @@ const customerModule = {
     };
   },
 
-  renderExtraCartones(client, cartonesRows, primaryCartonRow, allPayments, listaNegraRows, isCommerceClient) {
+  getCartonPriorityRank(statusKey) {
+    switch (statusKey) {
+      case 'mora': return 0;      // 1. En mora (prioridad máxima entre activos)
+      case 'al_dia': return 1;    // 1. Activos al día
+      case 'perdida': return 2;   // 2. Liquidado por pérdida (deuda real / alerta roja)
+      case 'renovado': return 3;  // 3. Renovados
+      case 'liquidado': return 4; // 4. Liquidados (pagados al 100% en $0)
+      default: return 5;
+    }
+  },
+
+  sortCartonesByPriority(client, cartonesRows, allPayments, listaNegraRows, isCommerceClient) {
+    const rows = Array.isArray(cartonesRows) ? cartonesRows.filter(Boolean) : [];
+    const entries = rows.map((carton) => {
+      const cInstallments = Number(carton.installments_count || carton.installmentsCount || client.installmentsCount || 30);
+      const cInstallmentAmt = Number(carton.installment_amount || carton.installmentAmount || client.installmentAmount || 0);
+      const enriched = {
+        ...client,
+        ...carton,
+        carton_id: carton.id || client.carton_id,
+        estado: carton.estado || carton.status,
+        status: carton.status || carton.estado,
+        installmentsCount: cInstallments,
+        installmentAmount: cInstallmentAmt
+      };
+      const cartonPayments = this.filterPaymentsForCarton(enriched, allPayments);
+      let dailyStatus = [];
+      try {
+        if (window.BulaPayDB && typeof window.BulaPayDB.getDailyPaymentStatus === 'function') {
+          dailyStatus = window.BulaPayDB.getDailyPaymentStatus(enriched, cartonPayments);
+        }
+      } catch (_) {}
+      const statusMeta = this.getCartonStatusMeta(enriched, dailyStatus, listaNegraRows, true);
+      const fin = this.computeCartonFinancials(enriched, client, cartonPayments, isCommerceClient, statusMeta.key);
+      const openTime = new Date(carton.fecha_apertura || carton.created_at || carton.updated_at || 0).getTime() || 0;
+
+      return {
+        raw: carton,
+        enriched,
+        cartonPayments,
+        dailyStatus,
+        statusMeta,
+        fin,
+        priorityRank: this.getCartonPriorityRank(statusMeta.key),
+        hasBalance: fin.saldoPendiente > 0 ? 1 : 0,
+        openTime
+      };
+    });
+
+    entries.sort((a, b) => {
+      // 1. Prioridad de estado: Activos / En Mora -> Liquidado por pérdida -> Renovado -> Liquidado ($0)
+      if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank;
+      // 2. Desempate dentro del mismo estado: primero el que tenga saldo pendiente > 0
+      if (a.hasBalance !== b.hasBalance) return b.hasBalance - a.hasBalance;
+      // 3. Desempate final: más reciente primero
+      return b.openTime - a.openTime;
+    });
+
+    return entries;
+  },
+
+  renderExtraCartones(extraEntries) {
     const container = this.extraCartonesContainer || document.getElementById('customer-extra-cartones-container');
     if (!container) return;
     container.innerHTML = '';
 
-    const primaryId = primaryCartonRow && primaryCartonRow.id ? String(primaryCartonRow.id).trim() : null;
-    const extraCartones = (Array.isArray(cartonesRows) ? cartonesRows : []).filter(c => {
-      if (!c) return false;
-      if (primaryId && c.id && String(c.id).trim() === primaryId) return false;
-      return true;
-    });
-
+    const extraCartones = Array.isArray(extraEntries) ? extraEntries.filter(Boolean) : [];
     if (extraCartones.length === 0) {
       container.style.display = 'none';
       return;
     }
 
-    const interestRate = isCommerceClient ? 0 : 20;
     const titleWrap = document.createElement('div');
     titleWrap.style.cssText = 'margin: 0.5rem 0 1rem 0; font-size: 0.85rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em;';
     titleWrap.textContent = `Historial de Otros Cartones (${extraCartones.length})`;
     container.appendChild(titleWrap);
 
-    extraCartones.forEach((carton, idx) => {
-      const cartonPayments = this.filterPaymentsForCarton(carton, allPayments);
+    extraCartones.forEach((entry, idx) => {
+      const carton = entry.raw;
       const cInstallments = Number(carton.installments_count || carton.installmentsCount || 30);
-
-      const enrichedCarton = {
-        ...client,
-        ...carton,
-        carton_id: carton.id,
-        installmentsCount: cInstallments
-      };
-      let extraDailyStatus = [];
-      try {
-        if (window.BulaPayDB && typeof window.BulaPayDB.getDailyPaymentStatus === 'function') {
-          extraDailyStatus = window.BulaPayDB.getDailyPaymentStatus(enrichedCarton, cartonPayments);
-        }
-      } catch (_) {}
-
-      const statusMeta = this.getCartonStatusMeta(enrichedCarton, extraDailyStatus, listaNegraRows, true);
-      const fin = this.computeCartonFinancials(enrichedCarton, client, cartonPayments, isCommerceClient, statusMeta.key);
+      const extraDailyStatus = entry.dailyStatus || [];
+      const statusMeta = entry.statusMeta;
+      const fin = entry.fin;
       const numLabel = carton.numero_carton ? `#${carton.numero_carton}` : `#${idx + 2}`;
       const openDateRaw = carton.fecha_apertura || carton.created_at;
       const openDateStr = openDateRaw ? String(openDateRaw).split('T')[0] : '';
@@ -596,24 +634,17 @@ const customerModule = {
       }
 
       const { cartonesRows, listaNegraRows } = extraMeta || { cartonesRows: [], listaNegraRows: [] };
+      const isCommerceClient = !!client.product_name || client.city === 'Comercio';
 
-      // Resolver el cartón principal del cliente de forma genérica (actual o futuro)
-      const clientCartonId = client.carton_id ? String(client.carton_id).trim() : null;
-      const primaryCartonRow = (cartonesRows && cartonesRows.length > 0)
-        ? (cartonesRows.find(c => clientCartonId && c.id && String(c.id).trim() === clientCartonId) || cartonesRows[0])
-        : null;
-      const primaryCartonObj = primaryCartonRow
-        ? {
-            ...client,
-            ...primaryCartonRow,
-            carton_id: primaryCartonRow.id || client.carton_id,
-            estado: primaryCartonRow.estado || primaryCartonRow.status,
-            status: primaryCartonRow.status || primaryCartonRow.estado,
-            installmentsCount: Number(primaryCartonRow.installments_count || primaryCartonRow.installmentsCount || client.installmentsCount || 30),
-            installmentAmount: Number(primaryCartonRow.installment_amount || primaryCartonRow.installmentAmount || client.installmentAmount || 0)
-          }
-        : client;
-      const primaryPayments = this.filterPaymentsForCarton(primaryCartonObj, payments);
+      // Ordenar todos los cartones del cliente por prioridad de estado:
+      // 1. Activos / En Mora -> 2. Liquidado por pérdida -> 3. Renovado -> 4. Liquidado ($0)
+      const sortedEntries = this.sortCartonesByPriority(client, cartonesRows, payments, listaNegraRows, isCommerceClient);
+      const primaryEntry = sortedEntries.length > 0 ? sortedEntries[0] : null;
+      const extraEntries = sortedEntries.length > 1 ? sortedEntries.slice(1) : [];
+
+      const primaryCartonRow = primaryEntry ? primaryEntry.raw : null;
+      const primaryCartonObj = primaryEntry ? primaryEntry.enriched : client;
+      const primaryPayments = primaryEntry ? primaryEntry.cartonPayments : this.filterPaymentsForCarton(client, payments);
 
       // Actualizar Resumen en el DOM con capitalización en JavaScript
       if (this.custName) {
@@ -624,7 +655,6 @@ const customerModule = {
       }
       
       let assignedEntityLabel = 'No Asignado';
-      const isCommerceClient = !!client.product_name || client.city === 'Comercio';
 
       if (isCommerceClient) {
         // Obtener el nombre del comercio (desde el supervisor_id)
@@ -640,9 +670,10 @@ const customerModule = {
         }
       } else {
         // Obtener el nombre del agente de cobro
-        if (client.routeId) {
+        const effectiveRouteId = primaryCartonObj.route_id || primaryCartonObj.routeId || client.routeId;
+        if (effectiveRouteId) {
           try {
-            const clientRoute = await window.BulaPayDB.getGlobalRouteById(client.routeId);
+            const clientRoute = await window.BulaPayDB.getGlobalRouteById(effectiveRouteId);
             if (clientRoute && clientRoute.agentName) {
               assignedEntityLabel = clientRoute.agentName;
             }
@@ -652,9 +683,10 @@ const customerModule = {
         }
         
         // Si no se encuentra por ruta pero tiene agent_id
-        if (assignedEntityLabel === 'No Asignado' && client.agent_id) {
+        const effectiveAgentId = primaryCartonObj.agent_id || client.agent_id;
+        if (assignedEntityLabel === 'No Asignado' && effectiveAgentId) {
           try {
-            const agentUser = await window.BulaPayDB.getUserByUsername(client.agent_id);
+            const agentUser = await window.BulaPayDB.getUserByUsername(effectiveAgentId);
             if (agentUser) {
               assignedEntityLabel = agentUser.name;
             }
@@ -670,30 +702,25 @@ const customerModule = {
         this.custMeta.textContent = `Cédula: ${client.cedula} | ${productLabel} | ${entityPrefix}: ${assignedEntityLabel}`;
       }
 
-      // Renderizar Días de Mora en Estado de Cuenta (usando los pagos del cartón principal)
-      let dailyStatus = [];
+      // Renderizar Días de Mora en Estado de Cuenta (usando los pagos del cartón principal priorizado)
+      let dailyStatus = primaryEntry ? primaryEntry.dailyStatus : [];
       try {
-        dailyStatus = window.BulaPayDB.getDailyPaymentStatus(primaryCartonObj, primaryPayments);
+        if (!primaryEntry) {
+          dailyStatus = window.BulaPayDB.getDailyPaymentStatus(primaryCartonObj, primaryPayments);
+        }
         const container = document.getElementById('customer-overdue-days-list');
         window.BulaPayDB.renderOverdueDaysList(container, dailyStatus);
       } catch (e) {
         console.error("Error al renderizar días de mora en loadClientStatement:", e);
       }
 
-      // Resolver estado real y cifras financieras reales del cartón principal (Solo Lectura)
-      const primaryStatusMeta = this.getCartonStatusMeta(
-        primaryCartonObj,
-        dailyStatus,
-        listaNegraRows,
-        cartonesRows.length > 0
-      );
-      const primaryFin = this.computeCartonFinancials(
-        primaryCartonObj,
-        client,
-        primaryPayments,
-        isCommerceClient,
-        primaryStatusMeta.key
-      );
+      // Estado real y cifras financieras reales del cartón principal (Solo Lectura)
+      const primaryStatusMeta = primaryEntry
+        ? primaryEntry.statusMeta
+        : this.getCartonStatusMeta(primaryCartonObj, dailyStatus, listaNegraRows, false);
+      const primaryFin = primaryEntry
+        ? primaryEntry.fin
+        : this.computeCartonFinancials(primaryCartonObj, client, primaryPayments, isCommerceClient, primaryStatusMeta.key);
 
       if (this.custCapitalPrestado) this.custCapitalPrestado.textContent = `$${primaryFin.capitalPrestado.toLocaleString('es-CO')}`;
       if (this.custTotalPagar) this.custTotalPagar.textContent = `$${primaryFin.totalAPagar.toLocaleString('es-CO')}`;
@@ -710,25 +737,22 @@ const customerModule = {
         }, 50);
       }
 
-      // Renderizar Cartón de Pagos usando únicamente pagos reales del cartón (Solo Lectura)
+      // Renderizar cuadrícula de cuotas dentro de la misma tarjeta principal unificada (Solo Lectura)
       this.renderLedgerGrid(primaryCartonObj, primaryFin.realPaidPayments, primaryFin.totalAbonado);
 
       const hdrBadge = this.custHeaderStatusBadge || document.getElementById('cust-header-status-badge');
-      const ledgerBadge = this.custLedgerStatusBadge || document.getElementById('cust-ledger-status-badge');
+      const eyebrowEl = this.custPrimaryEyebrow || document.getElementById('cust-primary-carton-eyebrow');
       const ledgerTitleEl = this.custLedgerTitle || document.getElementById('cust-ledger-title');
+      const numText = primaryCartonRow && primaryCartonRow.numero_carton ? ` #${primaryCartonRow.numero_carton}` : '';
       if (hdrBadge) this.applyStatusBadgeStyle(hdrBadge, primaryStatusMeta);
-      if (ledgerBadge) this.applyStatusBadgeStyle(ledgerBadge, primaryStatusMeta);
-      if (ledgerTitleEl) {
-        const numText = primaryCartonRow && primaryCartonRow.numero_carton ? ` #${primaryCartonRow.numero_carton}` : '';
-        ledgerTitleEl.textContent = `Cartón de Control de Pagos${numText}`;
-      }
+      if (eyebrowEl) eyebrowEl.textContent = `Cartón de Estado de Cuenta Digital${numText}`;
+      if (ledgerTitleEl) ledgerTitleEl.textContent = `Control de Pagos${numText}`;
 
-      // Renderizar todos los demás cartones del cliente (históricos/liquidados/adicionales) con su propia insignia de estado y abono real
-      this.renderExtraCartones(client, cartonesRows, primaryCartonRow, payments, listaNegraRows, isCommerceClient);
+      // Renderizar cartones restantes en "Historial de Otros Cartones" (ya ordenados por prioridad)
+      this.renderExtraCartones(extraEntries);
 
-      // Mostrar el cartón, resumen y publicidad
+      // Mostrar la tarjeta principal unificada y publicidad
       if (this.statementHeader) this.statementHeader.style.display = 'block';
-      if (this.statementLedger) this.statementLedger.style.display = 'block';
       if (this.adTop) this.adTop.style.display = 'block';
       if (this.adBottom) this.adBottom.style.display = 'block';
     } catch (err) {
