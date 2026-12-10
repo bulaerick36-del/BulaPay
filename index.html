@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9013">
+  <link rel="stylesheet" href="css/style.css?v=9014">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -1735,93 +1735,83 @@
     <section id="view-customer" class="view-section">
       <div class="customer-view-container">
         
-        <!-- Buscador de Estado de Cuenta (Sección A) -->
-        <div class="card customer-search-card" style="margin-bottom: 2rem;">
-          <div class="search-header" style="text-align: center; margin-bottom: 1.5rem;">
-            <span style="font-size: 2.2rem; display: block; margin-bottom: 0.5rem;">🔍</span>
-            <h3 class="title-gradient" style="margin-bottom: 0.5rem; font-size: 1.5rem;">Consulta de Estado de Cuenta</h3>
-            <p style="color: var(--text-secondary); font-size: 0.85rem;">Consulta el estado de tus cuotas ingresando tu identificación.</p>
-          </div>
-          <form id="form-customer-search" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
-            <div class="form-group" style="flex: 1; min-width: 140px; margin-bottom: 0;">
-              <label for="cust-doc-type" style="font-size: 0.7rem;">Tipo de Documento</label>
-              <select id="cust-doc-type" required style="padding: 0.6rem 0.8rem; font-size: 0.85rem;">
-                <option value="CC" selected>Cédula (CC)</option>
-                <option value="CE">Cédula Extranjería (CE)</option>
-                <option value="NIT">NIT</option>
-              </select>
-            </div>
-            <div class="form-group" style="flex: 2; min-width: 200px; margin-bottom: 0;">
-              <label for="cust-doc-number" style="font-size: 0.7rem;">Número de Documento</label>
-              <input type="number" id="cust-doc-number" placeholder="Ej. 12345" required style="padding: 0.6rem 0.8rem; font-size: 0.85rem;">
-            </div>
-            <button type="submit" class="btn btn-primary" style="height: 38px; padding: 0 1.5rem; font-size: 0.85rem; width: auto;">
+        <!-- Buscador Compacto de Estado de Cuenta (Diseño Móvil Fintech) -->
+        <div class="card customer-search-card">
+          <form id="form-customer-search" class="cust-search-inline-form">
+            <select id="cust-doc-type" style="display: none;" aria-hidden="true">
+              <option value="CC" selected>Cédula (CC)</option>
+              <option value="CE">Cédula Extranjería (CE)</option>
+              <option value="NIT">NIT</option>
+            </select>
+            <span class="cust-search-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+            </span>
+            <label for="cust-doc-number" class="cust-search-prefix">Buscar Cédula:</label>
+            <input type="text" inputmode="numeric" id="cust-doc-number" placeholder="Ej. 3131313131" required autocomplete="off">
+            <button type="submit" class="cust-search-submit-btn">
               Buscar Estado
             </button>
           </form>
         </div>
 
-        <!-- Tarjeta Principal Unificada del Estado de Cuenta y Cuadrícula de Cuotas (Oculta por defecto) -->
-        <div class="card customer-header-card digital-ledger-container" id="customer-statement-header" style="display: none; margin-bottom: 2rem;">
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem;">
-            <div>
-              <span id="cust-primary-carton-eyebrow" style="font-size: 0.8rem; color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
-                Cartón de Estado de Cuenta Digital
-              </span>
-              <h2 class="title-gradient" id="cust-client-name" style="margin-top: 0.5rem; margin-bottom: 0.5rem; text-transform: capitalize;">Cargando Cliente...</h2>
-            </div>
-            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-              <button type="button" id="cust-header-status-badge" disabled aria-disabled="true" style="display: none; pointer-events: none; cursor: default;"></button>
-              <span class="read-only-badge" style="background-color: rgba(79, 70, 229, 0.15); color: var(--accent); padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.7rem; border: 1px solid rgba(79, 70, 229, 0.3); display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; text-transform: uppercase;">
-                🔒 Solo Lectura
-              </span>
-            </div>
+        <!-- Tarjeta Principal Única del Cartón Digital (Solo Lectura) -->
+        <div class="card customer-header-card digital-ledger-container" id="customer-statement-header" style="display: none;">
+          <div class="cust-card-eyebrow-row">
+            <span id="cust-primary-carton-eyebrow" class="cust-card-eyebrow">
+              CARTÓN DIGITAL
+            </span>
           </div>
-          <p style="color: var(--text-secondary); font-size: 0.9rem;" id="cust-client-meta">Cédula: - | Agente Asignado: -</p>
-          
-          <!-- Resumen Deuda -->
+
+          <div class="cust-badges-row">
+            <button type="button" id="cust-header-status-badge" disabled aria-disabled="true" style="display: none; pointer-events: none; cursor: default;"></button>
+            <span class="read-only-badge cust-readonly-pill">
+              🔒 SOLO LECTURA
+            </span>
+          </div>
+
+          <h2 id="cust-client-name" class="cust-client-title">Cargando Cliente...</h2>
+          <p id="cust-client-meta" class="cust-client-subtitle">Cédula: - | Préstamo Estándar | Agente: -</p>
+
+          <!-- Resumen Financiero Compacto en 4 Columnas -->
           <div class="customer-debt-summary">
             <div class="debt-item">
-              <h5>Capital Prestado</h5>
+              <h5>Prestado</h5>
               <p id="cust-capital-prestado">$0</p>
             </div>
             <div class="debt-item">
-              <h5>Total a Pagar</h5>
+              <h5>Total</h5>
               <p id="cust-total-pagar">$0</p>
             </div>
             <div class="debt-item">
-              <h5>Total Abonado</h5>
-              <p id="cust-total-abonado" style="color: var(--color-verde);">$0</p>
+              <h5>Abonado</h5>
+              <p id="cust-total-abonado">$0</p>
             </div>
             <div class="debt-item outstanding">
-              <h5>Saldo Pendiente</h5>
+              <h5>Pendiente</h5>
               <p id="cust-saldo-pendiente">$0</p>
             </div>
           </div>
 
-          <!-- Progreso de Pago -->
-          <div class="cust-progress-wrapper">
-            <div class="cust-progress-info">
-              <span>Progreso de Amortización</span>
-              <span id="cust-progress-percent" style="font-weight: 700; color: var(--accent);">0%</span>
-            </div>
-            <div class="cust-progress-bg">
-              <div class="cust-progress-fill" id="cust-progress-fill"></div>
+          <!-- Progreso Segmentado + Conteo Exacto de Cuotas -->
+          <div class="cust-progress-row">
+            <div id="cust-progress-segments" class="cust-progress-segments" aria-hidden="true"></div>
+            <div class="cust-progress-caption">
+              <strong id="cust-progress-percent">0%</strong>
+              <span id="cust-progress-subtext">(0 de 30 cuotas pagadas)</span>
             </div>
           </div>
 
-          <!-- Única cuadrícula de cuotas sincronizada con la BD (Solo Lectura) -->
-          <div id="customer-primary-ledger-section" style="margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border-color);">
-            <h3 style="margin-bottom: 0.35rem; font-size: 1rem;">
-              <span>🎴</span> <span id="cust-ledger-title">Control de Pagos</span>
-            </h3>
-            <p style="color: var(--text-secondary); font-size: 0.82rem; margin-bottom: 1.25rem;">
-              Registro detallado de las cuotas abonadas, atrasadas y pendientes. Cada cuota cuenta con firma digital del agente de BulaPay.
-            </p>
-            <div class="digital-ledger-grid" id="customer-ledger-grid">
-              <!-- Cuadrícula única de cuotas inyectada dinámicamente -->
-            </div>
+          <!-- Única Cuadrícula Compacta de 5 Columnas (Solo Lectura) -->
+          <div class="digital-ledger-grid" id="customer-ledger-grid">
+            <!-- Cuadrícula única de cuotas inyectada dinámicamente -->
           </div>
+
+          <p id="cust-ledger-footer" class="cust-ledger-footer">
+            Control de pagos digital de 30 cuotas diarias. BulaPay Gestión de Cartera.
+          </p>
         </div>
 
         <!-- Espacio Publicitario Disponible -->
@@ -2337,7 +2327,7 @@
   <script src="js/supervisor.js?v=11070"></script>
   <script src="js/agent_v6.js?v=11064"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
-  <script src="js/customer.js?v=11057"></script>
+  <script src="js/customer.js?v=11058"></script>
   <script src="js/superadmin.js?v=11053"></script>
   <!-- Controlador Principal -->
   <script src="js/app.js?v=11053"></script>

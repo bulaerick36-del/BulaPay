@@ -27,7 +27,9 @@ const customerModule = {
     this.custSaldoPendiente = document.getElementById('cust-saldo-pendiente');
     this.custHeaderStatusBadge = document.getElementById('cust-header-status-badge');
     this.custPrimaryEyebrow = document.getElementById('cust-primary-carton-eyebrow');
-    this.custLedgerTitle = document.getElementById('cust-ledger-title');
+    this.custProgressSegments = document.getElementById('cust-progress-segments');
+    this.custProgressSubtext = document.getElementById('cust-progress-subtext');
+    this.custLedgerFooter = document.getElementById('cust-ledger-footer');
 
     this.bindEvents();
     
@@ -179,15 +181,15 @@ const customerModule = {
     btnEl.textContent = `${statusMeta.icon} ${statusMeta.label}`;
     btnEl.style.display = 'inline-flex';
     btnEl.style.alignItems = 'center';
-    btnEl.style.gap = '0.35rem';
-    btnEl.style.padding = '0.3rem 0.75rem';
+    btnEl.style.gap = '0.3rem';
+    btnEl.style.padding = '0.22rem 0.65rem';
     btnEl.style.borderRadius = '9999px';
-    btnEl.style.fontSize = '0.78rem';
-    btnEl.style.fontWeight = '800';
-    btnEl.style.letterSpacing = '0.02em';
+    btnEl.style.fontSize = '0.72rem';
+    btnEl.style.fontWeight = '700';
+    btnEl.style.letterSpacing = '0.01em';
     btnEl.style.backgroundColor = statusMeta.bg;
     btnEl.style.color = statusMeta.color;
-    btnEl.style.border = `1.5px solid ${statusMeta.border}`;
+    btnEl.style.border = `1px solid ${statusMeta.border}`;
     btnEl.style.pointerEvents = 'none';
     btnEl.style.cursor = 'default';
     btnEl.style.userSelect = 'none';
@@ -583,8 +585,8 @@ const customerModule = {
       }
       
       if (this.custMeta) {
-        const productLabel = client.product_name ? `Producto: ${client.product_name}` : 'Tipo: Préstamo Estándar';
-        const entityPrefix = isCommerceClient ? 'Comercio' : 'Agente Asignado';
+        const productLabel = client.product_name ? client.product_name : 'Préstamo Estándar';
+        const entityPrefix = isCommerceClient ? 'Comercio' : 'Agente';
         this.custMeta.textContent = `Cédula: ${client.cedula} | ${productLabel} | ${entityPrefix}: ${assignedEntityLabel}`;
       }
 
@@ -613,32 +615,42 @@ const customerModule = {
       if (this.custTotalAbonado) this.custTotalAbonado.textContent = `$${primaryFin.totalAbonado.toLocaleString('es-CO')}`;
       if (this.custSaldoPendiente) this.custSaldoPendiente.textContent = `$${primaryFin.saldoPendiente.toLocaleString('es-CO')}`;
 
-      // Actualizar barra de progreso basada estrictamente en abonos reales del cartón
-      const progressPercentEl = document.getElementById('cust-progress-percent');
-      const progressFillEl = document.getElementById('cust-progress-fill');
-      if (progressPercentEl) progressPercentEl.textContent = `${primaryFin.progressPercent}%`;
-      if (progressFillEl) {
-        setTimeout(() => {
-          progressFillEl.style.width = `${Math.min(primaryFin.progressPercent, 100)}%`;
-        }, 50);
-      }
-
-      // Renderizar la ÚNICA cuadrícula de cuotas sincronizada con la BD (Solo Lectura)
-      this.renderLedgerGrid(
+      // Renderizar la ÚNICA cuadrícula compacta de 5 columnas sincronizada con la BD (Solo Lectura)
+      const gridStats = this.renderLedgerGrid(
         primaryCartonObj,
         primaryFin.realPaidPayments,
         primaryFin.totalAbonado,
         dailyStatus,
         primaryStatusMeta.key
-      );
+      ) || { paidSlots: 0, totalSlots: primaryFin.installmentsCount || 30 };
+
+      // Renderizar barra segmentada de progreso + conteo exacto (ej. "33% (10 de 30 cuotas pagadas)")
+      const progressPercentEl = document.getElementById('cust-progress-percent');
+      const progressSubtextEl = this.custProgressSubtext || document.getElementById('cust-progress-subtext');
+      const progressSegEl = this.custProgressSegments || document.getElementById('cust-progress-segments');
+      if (progressPercentEl) progressPercentEl.textContent = `${primaryFin.progressPercent}%`;
+      if (progressSubtextEl) {
+        progressSubtextEl.textContent = `(${gridStats.paidSlots} de ${gridStats.totalSlots} cuotas pagadas)`;
+      }
+      if (progressSegEl) {
+        const totalSegs = 20;
+        const filledSegs = Math.min(totalSegs, Math.max(0, Math.round((primaryFin.progressPercent / 100) * totalSegs)));
+        let segsHtml = '';
+        for (let s = 0; s < totalSegs; s++) {
+          segsHtml += `<span class="cust-progress-seg${s < filledSegs ? ' filled' : ''}"></span>`;
+        }
+        progressSegEl.innerHTML = segsHtml;
+      }
 
       const hdrBadge = this.custHeaderStatusBadge || document.getElementById('cust-header-status-badge');
       const eyebrowEl = this.custPrimaryEyebrow || document.getElementById('cust-primary-carton-eyebrow');
-      const ledgerTitleEl = this.custLedgerTitle || document.getElementById('cust-ledger-title');
-      const numText = primaryCartonRow && primaryCartonRow.numero_carton ? ` #${primaryCartonRow.numero_carton}` : '';
+      const footerEl = this.custLedgerFooter || document.getElementById('cust-ledger-footer');
+      const numSuffix = primaryCartonRow && primaryCartonRow.numero_carton ? ` • #${primaryCartonRow.numero_carton}` : '';
       if (hdrBadge) this.applyStatusBadgeStyle(hdrBadge, primaryStatusMeta);
-      if (eyebrowEl) eyebrowEl.textContent = `Cartón de Estado de Cuenta Digital${numText}`;
-      if (ledgerTitleEl) ledgerTitleEl.textContent = `Control de Pagos${numText}`;
+      if (eyebrowEl) eyebrowEl.textContent = `CARTÓN DIGITAL${numSuffix}`;
+      if (footerEl) {
+        footerEl.textContent = `Control de pagos digital de ${gridStats.totalSlots} cuotas diarias. BulaPay Gestión de Cartera.`;
+      }
 
       // Mostrar únicamente la tarjeta principal unificada y publicidad
       if (this.statementHeader) this.statementHeader.style.display = 'block';
@@ -683,8 +695,18 @@ const customerModule = {
     return schedule;
   },
 
+  formatShortMonthDay(dateStr) {
+    if (!dateStr) return '';
+    const clean = String(dateStr).split('T')[0].trim();
+    const parts = clean.split('-');
+    if (parts.length === 3) {
+      return `${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+    }
+    return clean;
+  },
+
   renderLedgerGrid(client, payments, forcedTotalPaid = null, dailyStatus = [], statusKey = 'al_dia') {
-    if (!this.ledgerGrid) return;
+    if (!this.ledgerGrid) return { paidSlots: 0, totalSlots: 0 };
     this.ledgerGrid.innerHTML = '';
 
     const totalSlots = Math.max(1, Number(client.installments_count || client.installmentsCount || 30));
@@ -705,7 +727,7 @@ const customerModule = {
       ? dailyStatus
       : this.buildFallbackDailySchedule(client, totalSlots, realPayments);
 
-    // Mapear pagos reales por número de cuota para mostrar fecha y firma reales
+    // Mapear pagos reales por número de cuota para mostrar fecha real
     const paymentBySlot = new Map();
     realPayments.forEach(p => {
       const n = Number(p.installmentNumber);
@@ -714,9 +736,11 @@ const customerModule = {
 
     const paidByDailyCount = schedule.filter(s => s && s.hasPaid).length;
     const coveredByAmount = Math.floor(totalPaid / installmentAmount);
+    let renderedPaidSlots = 0;
 
     schedule.forEach((slot, idx) => {
       const i = Number(slot.dayNumber || (idx + 1));
+      const numPadded = String(i).padStart(2, '0');
       const slotCard = document.createElement('div');
       slotCard.className = 'ledger-slot-card';
       // Regla estricta: Bloquear interacción (Solo Lectura)
@@ -734,58 +758,50 @@ const customerModule = {
       );
 
       if (isPaid) {
+        renderedPaidSlots++;
         const payment = paymentBySlot.get(i) || realPayments[0] || null;
-        const paidDate = payment && payment.date ? String(payment.date).split('T')[0] : (slot.dateStr || '');
+        const paidDateShort = this.formatShortMonthDay((payment && payment.date) || slot.dateStr || '');
         const paidAmtDisplay = payment && Number(payment.amount) > 0 && Number(payment.amount) <= installmentAmount
           ? Math.round(Number(payment.amount))
           : installmentAmount;
         slotCard.classList.add('paid');
-        slotCard.style.backgroundColor = 'var(--color-verde-bg)';
-        slotCard.style.borderColor = 'rgba(16, 185, 129, 0.45)';
         slotCard.innerHTML = `
-          <span class="slot-num" style="color: #047857; font-weight: 700;">CUOTA ${i}</span>
-          <span class="slot-amount" style="color: #047857; font-weight: 800;">$${Number(paidAmtDisplay).toLocaleString('es-CO')}</span>
-          <span class="slot-date" style="color: #065f46; font-weight: 600;">✓ Pagado</span>
-          <span class="slot-signature" style="font-size: 0.58rem; color: var(--text-secondary);">${paidDate}</span>
+          <span class="slot-top">${numPadded}<span class="slot-mark">✓</span></span>
+          <span class="slot-amt">$${Number(paidAmtDisplay).toLocaleString('es-CO')}</span>
+          <span class="slot-dt">${paidDateShort}</span>
         `;
       } else if (isPartiallyPaid) {
         const abonoAmount = totalPaid - ((i - 1) * installmentAmount);
         const payment = paymentBySlot.get(i) || realPayments[0] || null;
-        const paidDate = payment && payment.date ? String(payment.date).split('T')[0] : (slot.dateStr || '');
+        const paidDateShort = this.formatShortMonthDay((payment && payment.date) || slot.dateStr || '');
         slotCard.classList.add('partially-paid');
-        slotCard.style.backgroundColor = 'var(--color-amarillo-bg)';
-        slotCard.style.borderColor = 'rgba(245, 158, 11, 0.5)';
         slotCard.innerHTML = `
-          <span class="slot-num" style="color: #b45309; font-weight: 700;">CUOTA ${i}</span>
-          <span class="slot-amount" style="color: #b45309; font-weight: 800;">$${Number(abonoAmount).toLocaleString('es-CO')}</span>
-          <span class="slot-date" style="color: #92400e; font-weight: 600;">⏳ Abonada</span>
-          <span class="slot-signature" style="font-size: 0.58rem; color: var(--text-secondary);">${paidDate}</span>
+          <span class="slot-top">${numPadded}<span class="slot-mark">⏳</span></span>
+          <span class="slot-amt">$${Number(abonoAmount).toLocaleString('es-CO')}</span>
+          <span class="slot-dt">${paidDateShort}</span>
         `;
       } else if (slot.isOverdue) {
-        const overdueLabel = statusKey === 'perdida' ? '⛔ Perdida' : '⚠️ Atrasada';
+        const dueDateShort = this.formatShortMonthDay(slot.dateStr || '');
+        const overdueMark = statusKey === 'perdida' ? '✕' : '!';
         slotCard.classList.add('nopago');
-        slotCard.style.backgroundColor = 'var(--color-rojo-bg)';
-        slotCard.style.borderColor = 'rgba(239, 68, 68, 0.45)';
         slotCard.innerHTML = `
-          <span class="slot-num" style="color: #b91c1c; font-weight: 700;">CUOTA ${i}</span>
-          <span class="slot-amount" style="color: #b91c1c; font-weight: 800;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
-          <span class="slot-empty-text" style="color: #b91c1c; font-weight: 700;">${overdueLabel}</span>
-          <span class="slot-signature" style="color: var(--text-secondary); font-size: 0.58rem;">Venció: ${slot.dateStr || ''}</span>
+          <span class="slot-top">${numPadded}<span class="slot-mark">${overdueMark}</span></span>
+          <span class="slot-amt">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
+          <span class="slot-dt">${dueDateShort}</span>
         `;
       } else {
-        const pendingSub = slot.isToday ? 'Vence hoy' : (slot.dateStr || 'Por vencer');
-        slotCard.style.backgroundColor = '#f8fafc';
-        slotCard.style.borderColor = '#cbd5e1';
+        const dueDateShort = this.formatShortMonthDay(slot.dateStr || '');
         slotCard.innerHTML = `
-          <span class="slot-num" style="color: #475569; font-weight: 700;">CUOTA ${i}</span>
-          <span class="slot-amount" style="color: #1e293b; font-weight: 700;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
-          <span class="slot-empty-text" style="color: #64748b; font-weight: 600;">Pendiente</span>
-          <span class="slot-signature" style="color: #64748b; font-size: 0.58rem;">${pendingSub}</span>
+          <span class="slot-top">${numPadded}</span>
+          <span class="slot-amt">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
+          <span class="slot-dt">${dueDateShort}</span>
         `;
       }
 
       this.ledgerGrid.appendChild(slotCard);
     });
+
+    return { paidSlots: renderedPaidSlots, totalSlots: schedule.length };
   },
 
   async renderAgentsDirectory() {

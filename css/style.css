@@ -3927,3 +3927,337 @@ header span[id*="vigencia"] {
     width: 100% !important;
   }
 }
+
+/* ==========================================================================
+   Portal del Cliente (#view-customer) — Rediseño Móvil Fintech Compacto
+   ========================================================================== */
+#view-customer {
+  padding-top: 0.75rem;
+  padding-bottom: 1.5rem;
+}
+
+#view-customer .customer-view-container {
+  max-width: 460px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+#view-customer .customer-search-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 14px !important;
+  padding: 0.45rem 0.45rem 0.45rem 0.75rem !important;
+  margin-bottom: 0.85rem !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+}
+
+#view-customer .cust-search-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+#view-customer .cust-search-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+#view-customer .cust-search-prefix {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #64748b;
+  margin: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#view-customer #cust-doc-number {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0.35rem 0.2rem !important;
+  font-size: 0.86rem !important;
+  font-weight: 600 !important;
+  color: #0f172a !important;
+}
+
+#view-customer #cust-doc-number::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+#view-customer .cust-search-submit-btn {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+#view-customer .cust-search-submit-btn:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+#view-customer #customer-statement-header.customer-header-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 18px !important;
+  padding: 1.1rem 0.95rem 1rem 0.95rem !important;
+  margin-bottom: 1.15rem !important;
+  text-align: left !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06) !important;
+}
+
+#view-customer .cust-card-eyebrow {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #475569;
+}
+
+#view-customer .cust-badges-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+}
+
+#view-customer .cust-readonly-pill {
+  background-color: #eef2ff !important;
+  color: #4338ca !important;
+  border: 1px solid #c7d2fe !important;
+  border-radius: 8px !important;
+  padding: 0.22rem 0.58rem !important;
+  font-size: 0.7rem !important;
+  font-weight: 700 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 0.28rem !important;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+#view-customer .cust-client-title {
+  margin: 0.65rem 0 0.2rem 0 !important;
+  font-size: 1.28rem !important;
+  font-weight: 800 !important;
+  line-height: 1.2 !important;
+  color: #0f172a !important;
+  background: none !important;
+  -webkit-text-fill-color: #0f172a !important;
+  text-transform: capitalize;
+  letter-spacing: -0.015em;
+}
+
+#view-customer .cust-client-subtitle {
+  margin: 0 !important;
+  font-size: 0.78rem !important;
+  line-height: 1.4 !important;
+  color: #475569 !important;
+}
+
+#view-customer .customer-debt-summary {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 0.38rem !important;
+  margin: 0.85rem 0 0.8rem 0 !important;
+  text-align: left !important;
+}
+
+#view-customer .customer-debt-summary .debt-item {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 10px !important;
+  padding: 0.48rem 0.42rem !important;
+  min-width: 0;
+}
+
+#view-customer .customer-debt-summary .debt-item h5 {
+  font-size: 0.65rem !important;
+  font-weight: 500 !important;
+  color: #64748b !important;
+  text-transform: none !important;
+  margin: 0 0 0.18rem 0 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-customer .customer-debt-summary .debt-item p {
+  font-size: clamp(0.72rem, 3.1vw, 0.9rem) !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+  margin: 0 !important;
+  line-height: 1.2 !important;
+  white-space: nowrap;
+}
+
+#view-customer .cust-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding-bottom: 0.8rem;
+  margin-bottom: 0.8rem;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+#view-customer .cust-progress-segments {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  flex-shrink: 0;
+}
+
+#view-customer .cust-progress-seg {
+  width: 5px;
+  height: 11px;
+  border-radius: 2px;
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  box-sizing: border-box;
+}
+
+#view-customer .cust-progress-seg.filled {
+  background-color: #16a34a;
+  border-color: #16a34a;
+}
+
+#view-customer .cust-progress-caption {
+  font-size: 0.72rem;
+  color: #475569;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#view-customer .cust-progress-caption strong {
+  color: #0f172a;
+  font-weight: 800;
+}
+
+#view-customer .digital-ledger-grid {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 0.42rem !important;
+  width: 100%;
+}
+
+#view-customer .ledger-slot-card {
+  min-height: 60px !important;
+  padding: 0.42rem 0.16rem !important;
+  border-radius: 10px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 0.12rem !important;
+  position: static !important;
+  text-align: center !important;
+  background: #ffffff !important;
+  border: 1.5px dashed #cbd5e1 !important;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+#view-customer .ledger-slot-card.paid {
+  background: #dcfce7 !important;
+  border: 1.5px solid #86efac !important;
+}
+
+#view-customer .ledger-slot-card.partially-paid {
+  background: #fef3c7 !important;
+  border: 1.5px solid #fbbf24 !important;
+}
+
+#view-customer .ledger-slot-card.nopago {
+  background: #fee2e2 !important;
+  border: 1.5px solid #f87171 !important;
+}
+
+#view-customer .ledger-slot-card .slot-top {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #0f172a;
+}
+
+#view-customer .ledger-slot-card .slot-mark {
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+#view-customer .ledger-slot-card .slot-amt {
+  font-size: clamp(0.62rem, 2.55vw, 0.73rem);
+  font-weight: 700;
+  line-height: 1.15;
+  color: #334155;
+  white-space: nowrap;
+}
+
+#view-customer .ledger-slot-card .slot-dt {
+  font-size: 0.6rem;
+  font-weight: 500;
+  line-height: 1.1;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+#view-customer .ledger-slot-card.paid .slot-top { color: #0f172a; }
+#view-customer .ledger-slot-card.paid .slot-mark { color: #15803d; }
+#view-customer .ledger-slot-card.paid .slot-amt { color: #065f46; }
+#view-customer .ledger-slot-card.paid .slot-dt { color: #475569; }
+
+#view-customer .ledger-slot-card.partially-paid .slot-top,
+#view-customer .ledger-slot-card.partially-paid .slot-amt { color: #92400e; }
+#view-customer .ledger-slot-card.partially-paid .slot-dt { color: #78350f; }
+
+#view-customer .ledger-slot-card.nopago .slot-top,
+#view-customer .ledger-slot-card.nopago .slot-amt { color: #b91c1c; }
+#view-customer .ledger-slot-card.nopago .slot-mark { color: #dc2626; }
+#view-customer .ledger-slot-card.nopago .slot-dt { color: #991b1b; }
+
+#view-customer .cust-ledger-footer {
+  margin: 0.85rem 0 0 0;
+  font-size: 0.72rem;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+@media (max-width: 600px) {
+  #view-customer {
+    padding-left: 0.6rem !important;
+    padding-right: 0.6rem !important;
+  }
+
+  #view-customer .cust-search-prefix {
+    font-size: 0.75rem;
+  }
+
+  #view-customer .cust-search-submit-btn {
+    padding: 0.42rem 0.62rem;
+    font-size: 0.74rem;
+  }
+}
