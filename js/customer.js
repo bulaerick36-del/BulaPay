@@ -28,7 +28,6 @@ const customerModule = {
     this.custHeaderStatusBadge = document.getElementById('cust-header-status-badge');
     this.custPrimaryEyebrow = document.getElementById('cust-primary-carton-eyebrow');
     this.custLedgerTitle = document.getElementById('cust-ledger-title');
-    this.extraCartonesContainer = document.getElementById('customer-extra-cartones-container');
 
     this.bindEvents();
     
@@ -50,10 +49,7 @@ const customerModule = {
     if (this.adTop) this.adTop.style.display = 'none';
     if (this.adBottom) this.adBottom.style.display = 'none';
     if (this.custHeaderStatusBadge) this.custHeaderStatusBadge.style.display = 'none';
-    if (this.extraCartonesContainer) {
-      this.extraCartonesContainer.innerHTML = '';
-      this.extraCartonesContainer.style.display = 'none';
-    }
+    if (this.ledgerGrid) this.ledgerGrid.innerHTML = '';
   },
 
   getCartonStatusMeta(cartonObj, dailyStatus = [], listaNegraRows = [], hasCartonesTableRows = true) {
@@ -234,11 +230,8 @@ const customerModule = {
     const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
     const instNum = Number(p.installmentNumber);
 
-    // Excluir placeholders iniciales (pay_init_/pend_), no pago, pendientes, cancelados, rechazados
-    // y registros sintéticos de liquidación por mora/pérdida o renovación.
+    // Excluir registros sintéticos de liquidación por mora/pérdida o renovación
     if (
-      pId.startsWith('pay_init_') ||
-      pId.startsWith('pend_') ||
       pId.startsWith('pay_liq_') ||
       pId.startsWith('pay_renov_') ||
       instNum === 999
@@ -254,6 +247,7 @@ const customerModule = {
       return false;
     }
     if (
+      rawStatus === '' ||
       rawStatus === 'pendiente' ||
       rawStatus === 'no pago' ||
       rawStatus.includes('cancel') ||
@@ -277,7 +271,7 @@ const customerModule = {
       return false;
     }
 
-    return (
+    const isExplicitlyPaid = (
       rawStatus === 'pagado' ||
       rawStatus === 'abonado' ||
       rawStatus === 'completo' ||
@@ -286,6 +280,13 @@ const customerModule = {
       rawStatus.includes('masivo') ||
       rawStatus.includes('parcial')
     );
+
+    // Placeholders iniciales (pay_init_/pend_) solo cuentan si fueron explícitamente marcados como pagados/abonados
+    if ((pId.startsWith('pay_init_') || pId.startsWith('pend_')) && !isExplicitlyPaid) {
+      return false;
+    }
+
+    return isExplicitlyPaid;
   },
 
   filterPaymentsForCarton(cartonObj, allPayments) {
@@ -328,7 +329,7 @@ const customerModule = {
     });
   },
 
-  computeCartonFinancials(cartonObj, clientFallback, cartonPayments, isCommerceClient, statusKey) {
+  computeCartonFinancials(cartonObj, clientFallback, cartonPayments, isCommerceClient, statusKey, dailyStatus = []) {
     const c = cartonObj || {};
     const fb = clientFallback || {};
     const interestRate = isCommerceClient ? 0 : 20;
@@ -347,8 +348,16 @@ const customerModule = {
       Math.round(rawMontoPrestado > 0 ? rawMontoPrestado : (totalAPagar > 0 ? totalAPagar / (1 + interestRate / 100) : 0))
     );
 
+    const installmentsCount = Math.max(1, Number(c.installments_count || c.installmentsCount || fb.installmentsCount || 30));
+    const installmentAmount = Math.max(
+      0,
+      Math.round(Number(c.installment_amount || c.installmentAmount || fb.installmentAmount || (totalAPagar > 0 ? totalAPagar / installmentsCount : 0)))
+    );
+
     const realPaidPayments = (Array.isArray(cartonPayments) ? cartonPayments : []).filter(p => this.isRealPaidPayment(p));
     const paidFromPayments = realPaidPayments.reduce((sum, p) => sum + Math.round(Number(p.amount) || 0), 0);
+    const paidSlotsCount = Array.isArray(dailyStatus) ? dailyStatus.filter(s => s && s.hasPaid).length : 0;
+    const paidFromSlots = paidSlotsCount > 0 && installmentAmount > 0 ? Math.round(paidSlotsCount * installmentAmount) : 0;
 
     const hasExplicitOutstanding =
       (c.outstanding !== undefined && c.outstanding !== null && !isNaN(Number(c.outstanding))) ||
@@ -357,47 +366,29 @@ const customerModule = {
       ? Math.max(0, Math.round(Number(c.outstanding ?? c.saldo_pendiente ?? 0)))
       : (fb.outstanding !== undefined && fb.outstanding !== null && !isNaN(Number(fb.outstanding))
           ? Math.max(0, Math.round(Number(fb.outstanding)))
-          : Math.max(0, totalAPagar - paidFromPayments));
+          : Math.max(0, totalAPagar - Math.max(paidFromPayments, paidFromSlots)));
 
-    // Regla global y genérica para Total Abonado:
-    // Priorizar siempre pagos/cuotas realmente pagados; jamás sumar cuotas pendientes, no pago o castigos por pérdida.
+    // Cálculo real y consistente:
+    // 1. TOTAL ABONADO = suma real de las cuotas/pagos pagados del cartón.
+    // 2. SALDO PENDIENTE = TOTAL A PAGAR - TOTAL ABONADO (salvo cartón renovado cerrado en $0).
+    // 3. Progreso de Amortización = (totalAbonado / totalAPagar) * 100.
     let totalAbonado = 0;
-    let saldoPendiente = rawOutstanding;
 
-    if (statusKey === 'perdida') {
-      if (realPaidPayments.length > 0) {
-        totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromPayments) : paidFromPayments;
-      } else if (rawOutstanding > 0 && rawOutstanding <= totalAPagar) {
-        totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
-      } else {
-        totalAbonado = 0;
-      }
-      saldoPendiente = rawOutstanding > 0 ? rawOutstanding : Math.max(0, totalAPagar - totalAbonado);
+    if (paidFromPayments > 0) {
+      totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromPayments) : paidFromPayments;
+    } else if (paidFromSlots > 0) {
+      totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromSlots) : paidFromSlots;
     } else if (statusKey === 'liquidado') {
-      const diffPaid = Math.max(0, totalAPagar - rawOutstanding);
-      totalAbonado = realPaidPayments.length > 0
-        ? (totalAPagar > 0 ? Math.min(totalAPagar, Math.max(paidFromPayments, diffPaid)) : paidFromPayments)
-        : diffPaid;
-      saldoPendiente = Math.max(0, totalAPagar - totalAbonado);
-    } else if (statusKey === 'renovado') {
-      if (realPaidPayments.length > 0) {
-        totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromPayments) : paidFromPayments;
-      } else if (rawOutstanding > 0 && rawOutstanding <= totalAPagar) {
-        totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
-      } else {
-        totalAbonado = 0;
-      }
-      saldoPendiente = rawOutstanding;
+      totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
+    } else if (rawOutstanding > 0 && rawOutstanding <= totalAPagar) {
+      totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
     } else {
-      if (realPaidPayments.length > 0) {
-        totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromPayments) : paidFromPayments;
-      } else if (totalAPagar > 0 && rawOutstanding <= totalAPagar) {
-        totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
-      } else {
-        totalAbonado = 0;
-      }
-      saldoPendiente = hasExplicitOutstanding ? rawOutstanding : Math.max(0, totalAPagar - totalAbonado);
+      totalAbonado = 0;
     }
+
+    const saldoPendiente = (statusKey === 'renovado' && rawOutstanding === 0)
+      ? 0
+      : Math.max(0, totalAPagar - totalAbonado);
 
     const progressPercent = totalAPagar > 0
       ? Math.min(100, Math.max(0, Math.round((totalAbonado / totalAPagar) * 100)))
@@ -409,6 +400,8 @@ const customerModule = {
       totalAbonado,
       saldoPendiente,
       progressPercent,
+      installmentsCount,
+      installmentAmount,
       realPaidPayments
     };
   },
@@ -446,7 +439,7 @@ const customerModule = {
         }
       } catch (_) {}
       const statusMeta = this.getCartonStatusMeta(enriched, dailyStatus, listaNegraRows, true);
-      const fin = this.computeCartonFinancials(enriched, client, cartonPayments, isCommerceClient, statusMeta.key);
+      const fin = this.computeCartonFinancials(enriched, client, cartonPayments, isCommerceClient, statusMeta.key, dailyStatus);
       const openTime = new Date(carton.fecha_apertura || carton.created_at || carton.updated_at || 0).getTime() || 0;
 
       return {
@@ -472,112 +465,6 @@ const customerModule = {
     });
 
     return entries;
-  },
-
-  renderExtraCartones(extraEntries) {
-    const container = this.extraCartonesContainer || document.getElementById('customer-extra-cartones-container');
-    if (!container) return;
-    container.innerHTML = '';
-
-    const extraCartones = Array.isArray(extraEntries) ? extraEntries.filter(Boolean) : [];
-    if (extraCartones.length === 0) {
-      container.style.display = 'none';
-      return;
-    }
-
-    const titleWrap = document.createElement('div');
-    titleWrap.style.cssText = 'margin: 0.5rem 0 1rem 0; font-size: 0.85rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em;';
-    titleWrap.textContent = `Historial de Otros Cartones (${extraCartones.length})`;
-    container.appendChild(titleWrap);
-
-    extraCartones.forEach((entry, idx) => {
-      const carton = entry.raw;
-      const cInstallments = Number(carton.installments_count || carton.installmentsCount || 30);
-      const extraDailyStatus = entry.dailyStatus || [];
-      const statusMeta = entry.statusMeta;
-      const fin = entry.fin;
-      const numLabel = carton.numero_carton ? `#${carton.numero_carton}` : `#${idx + 2}`;
-      const openDateRaw = carton.fecha_apertura || carton.created_at;
-      const openDateStr = openDateRaw ? String(openDateRaw).split('T')[0] : '';
-
-      const card = document.createElement('div');
-      card.className = 'card digital-ledger-container customer-extra-carton-card';
-      card.style.marginBottom = '1.25rem';
-
-      const headerRow = document.createElement('div');
-      headerRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem;';
-
-      const leftHeader = document.createElement('div');
-      const h3 = document.createElement('h3');
-      h3.style.marginBottom = '0.15rem';
-      h3.textContent = `🎴 Cartón ${numLabel}`;
-      const sub = document.createElement('p');
-      sub.style.cssText = 'color: var(--text-secondary); font-size: 0.78rem; margin: 0;';
-      sub.textContent = openDateStr ? `Apertura: ${openDateStr} | ${cInstallments} cuotas` : `${cInstallments} cuotas`;
-      leftHeader.appendChild(h3);
-      leftHeader.appendChild(sub);
-
-      const rightHeader = document.createElement('div');
-      rightHeader.style.cssText = 'display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;';
-      const statusBtn = document.createElement('button');
-      statusBtn.type = 'button';
-      statusBtn.className = 'cust-carton-status-badge';
-      this.applyStatusBadgeStyle(statusBtn, statusMeta);
-
-      const roBadge = document.createElement('span');
-      roBadge.className = 'read-only-badge';
-      roBadge.style.cssText = 'background-color: rgba(79, 70, 229, 0.15); color: var(--accent); padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.7rem; border: 1px solid rgba(79, 70, 229, 0.3); display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; text-transform: uppercase;';
-      roBadge.textContent = '🔒 Solo Lectura';
-
-      rightHeader.appendChild(statusBtn);
-      rightHeader.appendChild(roBadge);
-      headerRow.appendChild(leftHeader);
-      headerRow.appendChild(rightHeader);
-      card.appendChild(headerRow);
-
-      const summary = document.createElement('div');
-      summary.className = 'customer-debt-summary';
-      summary.innerHTML = `
-        <div class="debt-item"><h5>Capital Prestado</h5><p>$${fin.capitalPrestado.toLocaleString('es-CO')}</p></div>
-        <div class="debt-item"><h5>Total a Pagar</h5><p>$${fin.totalAPagar.toLocaleString('es-CO')}</p></div>
-        <div class="debt-item"><h5>Total Abonado</h5><p style="color: var(--color-verde);">$${fin.totalAbonado.toLocaleString('es-CO')}</p></div>
-        <div class="debt-item outstanding"><h5>Saldo Pendiente</h5><p>$${fin.saldoPendiente.toLocaleString('es-CO')}</p></div>
-      `;
-      card.appendChild(summary);
-
-      const progressWrap = document.createElement('div');
-      progressWrap.className = 'cust-progress-wrapper';
-      progressWrap.innerHTML = `
-        <div class="cust-progress-info">
-          <span>Progreso de Amortización</span>
-          <span style="font-weight: 700; color: var(--accent);">${fin.progressPercent}%</span>
-        </div>
-        <div class="cust-progress-bg">
-          <div class="cust-progress-fill" style="width: ${fin.progressPercent}%;"></div>
-        </div>
-      `;
-      card.appendChild(progressWrap);
-
-      if (extraDailyStatus.length > 0 && window.BulaPayDB && typeof window.BulaPayDB.renderOverdueDaysList === 'function') {
-        const daysWrap = document.createElement('div');
-        daysWrap.style.cssText = 'display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; margin-top: 1rem; border-top: 1px solid var(--border-color); padding-top: 1rem; width: 100%; pointer-events: none;';
-        const lbl = document.createElement('span');
-        lbl.style.cssText = 'font-size: 0.8rem; font-weight: 700; color: var(--text-primary);';
-        lbl.textContent = 'Detalle de Cuotas (Solo Lectura):';
-        const listBox = document.createElement('div');
-        listBox.style.cssText = 'display: flex; flex-wrap: wrap; gap: 0.25rem; width: 100%;';
-        daysWrap.appendChild(lbl);
-        daysWrap.appendChild(listBox);
-        card.appendChild(daysWrap);
-        try {
-          window.BulaPayDB.renderOverdueDaysList(listBox, extraDailyStatus);
-        } catch (_) {}
-      }
-
-      container.appendChild(card);
-    });
-
-    container.style.display = 'block';
   },
 
   bindEvents() {
@@ -636,11 +523,10 @@ const customerModule = {
       const { cartonesRows, listaNegraRows } = extraMeta || { cartonesRows: [], listaNegraRows: [] };
       const isCommerceClient = !!client.product_name || client.city === 'Comercio';
 
-      // Ordenar todos los cartones del cliente por prioridad de estado:
+      // Ordenar todos los cartones del cliente por prioridad de estado y seleccionar ÚNICAMENTE el principal:
       // 1. Activos / En Mora -> 2. Liquidado por pérdida -> 3. Renovado -> 4. Liquidado ($0)
       const sortedEntries = this.sortCartonesByPriority(client, cartonesRows, payments, listaNegraRows, isCommerceClient);
       const primaryEntry = sortedEntries.length > 0 ? sortedEntries[0] : null;
-      const extraEntries = sortedEntries.length > 1 ? sortedEntries.slice(1) : [];
 
       const primaryCartonRow = primaryEntry ? primaryEntry.raw : null;
       const primaryCartonObj = primaryEntry ? primaryEntry.enriched : client;
@@ -702,16 +588,16 @@ const customerModule = {
         this.custMeta.textContent = `Cédula: ${client.cedula} | ${productLabel} | ${entityPrefix}: ${assignedEntityLabel}`;
       }
 
-      // Renderizar Días de Mora en Estado de Cuenta (usando los pagos del cartón principal priorizado)
+      // Obtener calendario real de cuotas del cartón principal desde BD (fuente única de verdad)
       let dailyStatus = primaryEntry ? primaryEntry.dailyStatus : [];
-      try {
-        if (!primaryEntry) {
-          dailyStatus = window.BulaPayDB.getDailyPaymentStatus(primaryCartonObj, primaryPayments);
+      if (!primaryEntry) {
+        try {
+          if (window.BulaPayDB && typeof window.BulaPayDB.getDailyPaymentStatus === 'function') {
+            dailyStatus = window.BulaPayDB.getDailyPaymentStatus(primaryCartonObj, primaryPayments);
+          }
+        } catch (e) {
+          console.error("Error al calcular calendario de cuotas en loadClientStatement:", e);
         }
-        const container = document.getElementById('customer-overdue-days-list');
-        window.BulaPayDB.renderOverdueDaysList(container, dailyStatus);
-      } catch (e) {
-        console.error("Error al renderizar días de mora en loadClientStatement:", e);
       }
 
       // Estado real y cifras financieras reales del cartón principal (Solo Lectura)
@@ -720,7 +606,7 @@ const customerModule = {
         : this.getCartonStatusMeta(primaryCartonObj, dailyStatus, listaNegraRows, false);
       const primaryFin = primaryEntry
         ? primaryEntry.fin
-        : this.computeCartonFinancials(primaryCartonObj, client, primaryPayments, isCommerceClient, primaryStatusMeta.key);
+        : this.computeCartonFinancials(primaryCartonObj, client, primaryPayments, isCommerceClient, primaryStatusMeta.key, dailyStatus);
 
       if (this.custCapitalPrestado) this.custCapitalPrestado.textContent = `$${primaryFin.capitalPrestado.toLocaleString('es-CO')}`;
       if (this.custTotalPagar) this.custTotalPagar.textContent = `$${primaryFin.totalAPagar.toLocaleString('es-CO')}`;
@@ -737,8 +623,14 @@ const customerModule = {
         }, 50);
       }
 
-      // Renderizar cuadrícula de cuotas dentro de la misma tarjeta principal unificada (Solo Lectura)
-      this.renderLedgerGrid(primaryCartonObj, primaryFin.realPaidPayments, primaryFin.totalAbonado);
+      // Renderizar la ÚNICA cuadrícula de cuotas sincronizada con la BD (Solo Lectura)
+      this.renderLedgerGrid(
+        primaryCartonObj,
+        primaryFin.realPaidPayments,
+        primaryFin.totalAbonado,
+        dailyStatus,
+        primaryStatusMeta.key
+      );
 
       const hdrBadge = this.custHeaderStatusBadge || document.getElementById('cust-header-status-badge');
       const eyebrowEl = this.custPrimaryEyebrow || document.getElementById('cust-primary-carton-eyebrow');
@@ -748,10 +640,7 @@ const customerModule = {
       if (eyebrowEl) eyebrowEl.textContent = `Cartón de Estado de Cuenta Digital${numText}`;
       if (ledgerTitleEl) ledgerTitleEl.textContent = `Control de Pagos${numText}`;
 
-      // Renderizar cartones restantes en "Historial de Otros Cartones" (ya ordenados por prioridad)
-      this.renderExtraCartones(extraEntries);
-
-      // Mostrar la tarjeta principal unificada y publicidad
+      // Mostrar únicamente la tarjeta principal unificada y publicidad
       if (this.statementHeader) this.statementHeader.style.display = 'block';
       if (this.adTop) this.adTop.style.display = 'block';
       if (this.adBottom) this.adBottom.style.display = 'block';
@@ -762,7 +651,39 @@ const customerModule = {
     }
   },
 
-  renderLedgerGrid(client, payments, forcedTotalPaid = null) {
+  buildFallbackDailySchedule(client, totalSlots, realPayments) {
+    const rawDate = client.fecha_apertura || client.fecha_inicio || client.created_at;
+    const baseDate = rawDate ? new Date(rawDate) : new Date();
+    const startDate = isNaN(baseDate.getTime()) ? new Date() : new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+    const today = new Date();
+    const todayZero = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const todayStr = `${todayZero.getFullYear()}-${String(todayZero.getMonth() + 1).padStart(2, '0')}-${String(todayZero.getDate()).padStart(2, '0')}`;
+
+    const paidSet = new Set((realPayments || []).map(p => Number(p.installmentNumber)).filter(n => n > 0));
+    const schedule = [];
+    let count = 0;
+    let offset = 1;
+    while (count < totalSlots) {
+      const d = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + offset);
+      offset++;
+      if (d.getDay() === 0) continue; // Saltar domingos
+      const dayNumber = count + 1;
+      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const hasPaid = paidSet.has(dayNumber);
+      schedule.push({
+        dayNumber,
+        dateStr,
+        isToday: dateStr === todayStr,
+        hasPaid,
+        isOverdue: d < todayZero && !hasPaid,
+        isFuture: d > todayZero
+      });
+      count++;
+    }
+    return schedule;
+  },
+
+  renderLedgerGrid(client, payments, forcedTotalPaid = null, dailyStatus = [], statusKey = 'al_dia') {
     if (!this.ledgerGrid) return;
     this.ledgerGrid.innerHTML = '';
 
@@ -773,95 +694,98 @@ const customerModule = {
       Math.round(Number(client.installment_amount || client.installmentAmount || (fallbackTotalDebt > 0 ? fallbackTotalDebt / totalSlots : 100000)))
     );
 
-    // Filtrar estrictamente pagos reales del cartón (nunca sumar pendientes, no pago ni liquidaciones por pérdida)
+    // Filtrar estrictamente pagos reales del cartón
     const realPayments = (Array.isArray(payments) ? payments : []).filter(p => this.isRealPaidPayment(p));
     const totalPaid = (forcedTotalPaid !== null && forcedTotalPaid !== undefined && !isNaN(Number(forcedTotalPaid)))
       ? Math.max(0, Math.round(Number(forcedTotalPaid)))
       : realPayments.reduce((acc, curr) => acc + Math.round(Number(curr.amount) || 0), 0);
 
-    // Ajustar fecha de creación del crédito para estimar los atrasos
-    let creditDate = new Date(client.fecha_apertura || client.fecha_inicio || client.created_at || Date.now());
-    if (realPayments.length > 0) {
-      const validDates = realPayments
-        .map(p => new Date(p.date || p.created_at).getTime())
-        .filter(t => !isNaN(t) && t > 0);
-      if (validDates.length > 0) {
-        const earliestPayDate = new Date(Math.min(...validDates));
-        if (earliestPayDate < creditDate) {
-          creditDate = new Date(earliestPayDate.getTime() - (7 * 24 * 60 * 60 * 1000));
-        }
-      }
-    }
+    // Usar exactamente el calendario diario de la BD (o fallback diario sin domingos)
+    const schedule = (Array.isArray(dailyStatus) && dailyStatus.length > 0)
+      ? dailyStatus
+      : this.buildFallbackDailySchedule(client, totalSlots, realPayments);
 
-    const today = new Date();
-    const todayDateOnly = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    // Mapear pagos reales por número de cuota para mostrar fecha y firma reales
+    const paymentBySlot = new Map();
+    realPayments.forEach(p => {
+      const n = Number(p.installmentNumber);
+      if (n > 0 && !paymentBySlot.has(n)) paymentBySlot.set(n, p);
+    });
 
-    for (let i = 1; i <= totalSlots; i++) {
+    const paidByDailyCount = schedule.filter(s => s && s.hasPaid).length;
+    const coveredByAmount = Math.floor(totalPaid / installmentAmount);
+
+    schedule.forEach((slot, idx) => {
+      const i = Number(slot.dayNumber || (idx + 1));
       const slotCard = document.createElement('div');
       slotCard.className = 'ledger-slot-card';
-      
       // Regla estricta: Bloquear interacción (Solo Lectura)
       slotCard.style.pointerEvents = 'none';
 
-      // Calcular fecha de vencimiento (una cuota por semana)
-      const dueDate = new Date(creditDate);
-      dueDate.setDate(creditDate.getDate() + (i * 7));
-      const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
-      
-      const isPaid = totalPaid >= i * installmentAmount;
-      const isPartiallyPaid = !isPaid && totalPaid > (i - 1) * installmentAmount;
-      
+      const isPaidBySlot = Boolean(slot.hasPaid);
+      const isPaidByAmount = paidByDailyCount === 0
+        ? (totalPaid >= i * installmentAmount)
+        : (coveredByAmount > paidByDailyCount && i <= coveredByAmount);
+      const isPaid = isPaidBySlot || isPaidByAmount;
+
+      const isPartiallyPaid = !isPaid && (
+        (paidByDailyCount === 0 && totalPaid > (i - 1) * installmentAmount) ||
+        (paidByDailyCount > 0 && i === Math.max(paidByDailyCount, coveredByAmount) + 1 && (totalPaid % installmentAmount) > 0 && totalPaid > Math.max(paidByDailyCount, coveredByAmount) * installmentAmount)
+      );
+
       if (isPaid) {
-        const payment = realPayments.find(p => Number(p.installmentNumber) === i) || realPayments[0];
+        const payment = paymentBySlot.get(i) || realPayments[0] || null;
+        const paidDate = payment && payment.date ? String(payment.date).split('T')[0] : (slot.dateStr || '');
+        const paidAmtDisplay = payment && Number(payment.amount) > 0 && Number(payment.amount) <= installmentAmount
+          ? Math.round(Number(payment.amount))
+          : installmentAmount;
         slotCard.classList.add('paid');
         slotCard.style.backgroundColor = 'var(--color-verde-bg)';
-        slotCard.style.borderColor = 'rgba(16, 185, 129, 0.4)';
+        slotCard.style.borderColor = 'rgba(16, 185, 129, 0.45)';
         slotCard.innerHTML = `
-          <span class="slot-num" style="color: var(--color-verde);">CUOTA ${i}</span>
-          <span class="slot-amount" style="color: var(--color-verde); font-weight: bold;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
-          <span class="slot-date" style="color: var(--text-secondary);">${payment ? (payment.date || '') : ''}</span>
-          <span class="slot-signature" style="font-size: 0.5rem; font-family: monospace; color: var(--text-muted);">${payment ? (payment.signature || 'Firmado') : 'Firmado'}</span>
-          <div class="slot-stamp">✔</div>
+          <span class="slot-num" style="color: #047857; font-weight: 700;">CUOTA ${i}</span>
+          <span class="slot-amount" style="color: #047857; font-weight: 800;">$${Number(paidAmtDisplay).toLocaleString('es-CO')}</span>
+          <span class="slot-date" style="color: #065f46; font-weight: 600;">✓ Pagado</span>
+          <span class="slot-signature" style="font-size: 0.58rem; color: var(--text-secondary);">${paidDate}</span>
         `;
       } else if (isPartiallyPaid) {
         const abonoAmount = totalPaid - ((i - 1) * installmentAmount);
-        const payment = realPayments.find(p => Number(p.installmentNumber) === i) || realPayments[0];
+        const payment = paymentBySlot.get(i) || realPayments[0] || null;
+        const paidDate = payment && payment.date ? String(payment.date).split('T')[0] : (slot.dateStr || '');
         slotCard.classList.add('partially-paid');
         slotCard.style.backgroundColor = 'var(--color-amarillo-bg)';
-        slotCard.style.borderColor = 'rgba(245, 158, 11, 0.4)';
+        slotCard.style.borderColor = 'rgba(245, 158, 11, 0.5)';
         slotCard.innerHTML = `
-          <span class="slot-num" style="color: var(--color-amarillo);">CUOTA ${i} (Abonada)</span>
-          <span class="slot-amount" style="color: var(--color-amarillo); font-weight: bold;">Abonado: $${Number(abonoAmount).toLocaleString('es-CO')}</span>
-          <span class="slot-date" style="color: var(--text-secondary);">${payment ? (payment.date || '') : ''}</span>
-          <span class="slot-signature" style="font-size: 0.5rem; font-family: monospace; color: var(--text-muted);">${payment ? (payment.signature || 'Firmado') : 'Firmado'}</span>
-          <div class="slot-stamp" style="color: var(--color-amarillo); font-size: 1.25rem;">⏳</div>
+          <span class="slot-num" style="color: #b45309; font-weight: 700;">CUOTA ${i}</span>
+          <span class="slot-amount" style="color: #b45309; font-weight: 800;">$${Number(abonoAmount).toLocaleString('es-CO')}</span>
+          <span class="slot-date" style="color: #92400e; font-weight: 600;">⏳ Abonada</span>
+          <span class="slot-signature" style="font-size: 0.58rem; color: var(--text-secondary);">${paidDate}</span>
+        `;
+      } else if (slot.isOverdue) {
+        const overdueLabel = statusKey === 'perdida' ? '⛔ Perdida' : '⚠️ Atrasada';
+        slotCard.classList.add('nopago');
+        slotCard.style.backgroundColor = 'var(--color-rojo-bg)';
+        slotCard.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+        slotCard.innerHTML = `
+          <span class="slot-num" style="color: #b91c1c; font-weight: 700;">CUOTA ${i}</span>
+          <span class="slot-amount" style="color: #b91c1c; font-weight: 800;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
+          <span class="slot-empty-text" style="color: #b91c1c; font-weight: 700;">${overdueLabel}</span>
+          <span class="slot-signature" style="color: var(--text-secondary); font-size: 0.58rem;">Venció: ${slot.dateStr || ''}</span>
         `;
       } else {
-        const isOverdue = dueDateOnly < todayDateOnly;
-        if (isOverdue) {
-          slotCard.classList.add('nopago');
-          slotCard.style.backgroundColor = 'var(--color-rojo-bg)';
-          slotCard.style.borderColor = 'rgba(239, 68, 68, 0.4)';
-          slotCard.innerHTML = `
-            <span class="slot-num" style="color: var(--color-rojo);">CUOTA ${i}</span>
-            <span class="slot-amount" style="color: var(--color-rojo); font-weight: bold;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
-            <span class="slot-empty-text" style="color: var(--color-rojo);">⚠️ Atrasado</span>
-            <span class="slot-signature" style="color: var(--text-muted); font-size: 0.5rem;">Venció: ${dueDate.toISOString().split('T')[0]}</span>
-          `;
-        } else {
-          slotCard.style.backgroundColor = 'var(--bg-secondary)';
-          slotCard.style.borderColor = 'var(--border-color)';
-          slotCard.innerHTML = `
-            <span class="slot-num" style="color: var(--text-secondary);">CUOTA ${i}</span>
-            <span class="slot-amount" style="color: var(--text-primary); font-weight: bold;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
-            <span class="slot-empty-text" style="color: var(--text-muted);">Pendiente</span>
-            <span class="slot-signature" style="color: var(--text-muted); font-size: 0.5rem;">Por vencer</span>
-          `;
-        }
+        const pendingSub = slot.isToday ? 'Vence hoy' : (slot.dateStr || 'Por vencer');
+        slotCard.style.backgroundColor = '#f8fafc';
+        slotCard.style.borderColor = '#cbd5e1';
+        slotCard.innerHTML = `
+          <span class="slot-num" style="color: #475569; font-weight: 700;">CUOTA ${i}</span>
+          <span class="slot-amount" style="color: #1e293b; font-weight: 700;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
+          <span class="slot-empty-text" style="color: #64748b; font-weight: 600;">Pendiente</span>
+          <span class="slot-signature" style="color: #64748b; font-size: 0.58rem;">${pendingSub}</span>
+        `;
       }
-      
+
       this.ledgerGrid.appendChild(slotCard);
-    }
+    });
   },
 
   async renderAgentsDirectory() {

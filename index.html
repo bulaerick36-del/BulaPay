@@ -1809,22 +1809,17 @@
               <div class="cust-progress-fill" id="cust-progress-fill"></div>
             </div>
           </div>
-          <!-- Días de Mora (Mora control) -->
-          <div class="client-detail-row" id="customer-overdue-days-row" style="flex-direction: column; align-items: flex-start; gap: 0.5rem; display: none; margin-top: 1rem; border-top: 1px solid var(--border-color); padding-top: 1rem; width: 100%;">
-            <span class="client-detail-label" style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary);">Días de Mora (Calendario de Pagos):</span>
-            <div id="customer-overdue-days-list" style="display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.25rem; width: 100%;"></div>
-          </div>
 
-          <!-- Cuadrícula de Cuotas integrada en la misma tarjeta principal (Solo Lectura) -->
+          <!-- Única cuadrícula de cuotas sincronizada con la BD (Solo Lectura) -->
           <div id="customer-primary-ledger-section" style="margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border-color);">
             <h3 style="margin-bottom: 0.35rem; font-size: 1rem;">
               <span>🎴</span> <span id="cust-ledger-title">Control de Pagos</span>
             </h3>
             <p style="color: var(--text-secondary); font-size: 0.82rem; margin-bottom: 1.25rem;">
-              Aquí puede visualizar el registro detallado de las cuotas abonadas y el saldo restante. Cada cuota cuenta con una firma digital del agente de BulaPay.
+              Registro detallado de las cuotas abonadas, atrasadas y pendientes. Cada cuota cuenta con firma digital del agente de BulaPay.
             </p>
             <div class="digital-ledger-grid" id="customer-ledger-grid">
-              <!-- Cuadrícula de cuotas inyectada dinámicamente -->
+              <!-- Cuadrícula única de cuotas inyectada dinámicamente -->
             </div>
           </div>
         </div>
@@ -1833,9 +1828,6 @@
         <div class="ad-banner-placeholder" id="customer-ad-top" style="display: none;">
           Espacio Publicitario Disponible
         </div>
-
-        <!-- Cartones adicionales / históricos del cliente (Solo Lectura) -->
-        <div id="customer-extra-cartones-container" style="display: none; margin-bottom: 2rem;"></div>
 
         <!-- Espacio Publicitario Disponible (Abajo del Cartón) -->
         <div class="ad-banner-placeholder" id="customer-ad-bottom" style="display: none;">
@@ -2345,7 +2337,7 @@
   <script src="js/supervisor.js?v=11070"></script>
   <script src="js/agent_v6.js?v=11064"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
-  <script src="js/customer.js?v=11056"></script>
+  <script src="js/customer.js?v=11057"></script>
   <script src="js/superadmin.js?v=11053"></script>
   <!-- Controlador Principal -->
   <script src="js/app.js?v=11053"></script>
