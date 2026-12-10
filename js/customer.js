@@ -26,6 +26,10 @@ const customerModule = {
     this.custTotalPagar = document.getElementById('cust-total-pagar');
     this.custTotalAbonado = document.getElementById('cust-total-abonado');
     this.custSaldoPendiente = document.getElementById('cust-saldo-pendiente');
+    this.custHeaderStatusBadge = document.getElementById('cust-header-status-badge');
+    this.custLedgerStatusBadge = document.getElementById('cust-ledger-status-badge');
+    this.custLedgerTitle = document.getElementById('cust-ledger-title');
+    this.extraCartonesContainer = document.getElementById('customer-extra-cartones-container');
 
     this.bindEvents();
     
@@ -36,13 +40,506 @@ const customerModule = {
     } else {
       // Limpiar y ocultar estado de cuenta
       if (this.inputDocNumber) this.inputDocNumber.value = '';
-      if (this.statementHeader) this.statementHeader.style.display = 'none';
-      if (this.statementLedger) this.statementLedger.style.display = 'none';
-      if (this.adTop) this.adTop.style.display = 'none';
-      if (this.adBottom) this.adBottom.style.display = 'none';
+      this._clearStatementViews();
     }
     
     await this.renderAgentsDirectory();
+  },
+
+  _clearStatementViews() {
+    if (this.statementHeader) this.statementHeader.style.display = 'none';
+    if (this.statementLedger) this.statementLedger.style.display = 'none';
+    if (this.adTop) this.adTop.style.display = 'none';
+    if (this.adBottom) this.adBottom.style.display = 'none';
+    if (this.custHeaderStatusBadge) this.custHeaderStatusBadge.style.display = 'none';
+    if (this.custLedgerStatusBadge) this.custLedgerStatusBadge.style.display = 'none';
+    if (this.extraCartonesContainer) {
+      this.extraCartonesContainer.innerHTML = '';
+      this.extraCartonesContainer.style.display = 'none';
+    }
+  },
+
+  getCartonStatusMeta(cartonObj, dailyStatus = [], listaNegraRows = [], hasCartonesTableRows = true) {
+    const c = cartonObj || {};
+    const rawEstado = String(c.estado || c.status || '').trim().toLowerCase();
+    const rawReason = String(c.liquidation_reason || c.motivo || '').trim().toLowerCase();
+    const rawRisk = String(c.risk || '').trim().toLowerCase();
+    const cartonIdStr = c.id ? String(c.id).trim().toLowerCase() : (c.carton_id ? String(c.carton_id).trim().toLowerCase() : '');
+
+    const isExplicitLoss = (
+      rawEstado === 'liquidado_perdida' ||
+      rawEstado === 'liquidado_mora' ||
+      rawEstado === 'castigado' ||
+      rawEstado === 'blacklisted' ||
+      rawEstado === 'lista_negra' ||
+      rawEstado === 'lista negra' ||
+      rawEstado.includes('perdida') ||
+      rawEstado.includes('negra') ||
+      rawReason.includes('perdida') ||
+      rawReason.includes('lista negra') ||
+      (rawEstado.includes('liquidado') && rawReason.includes('mora'))
+    );
+    const matchesBlacklistByCartonId = Boolean(
+      cartonIdStr &&
+      Array.isArray(listaNegraRows) &&
+      listaNegraRows.some(ln => ln && String(ln.carton_id || '').trim().toLowerCase() === cartonIdStr)
+    );
+    const isActiveOperable = rawEstado === 'activo' || rawEstado === 'activo_por_renovacion';
+    const isSyntheticBlacklist = !hasCartonesTableRows && (
+      rawRisk === 'lista negra' ||
+      rawRisk === 'rojo' ||
+      (Array.isArray(listaNegraRows) && listaNegraRows.length > 0)
+    );
+
+    if (isExplicitLoss || (matchesBlacklistByCartonId && !isActiveOperable) || isSyntheticBlacklist) {
+      return {
+        key: 'perdida',
+        label: 'Liquidado por pérdida',
+        icon: '⛔',
+        bg: '#fef2f2',
+        color: '#b91c1c',
+        border: '#f87171'
+      };
+    }
+
+    const isRenovado = (
+      rawEstado === 'renovado' ||
+      rawEstado === 'liquidado_renovacion' ||
+      rawEstado === 'liquidado_por_renovacion' ||
+      (rawEstado.includes('renov') && !rawEstado.startsWith('activo')) ||
+      (rawEstado.includes('liquid') && rawReason.includes('renov'))
+    );
+    if (isRenovado) {
+      return {
+        key: 'renovado',
+        label: 'Renovado',
+        icon: '🔄',
+        bg: '#eff6ff',
+        color: '#1d4ed8',
+        border: '#60a5fa'
+      };
+    }
+
+    const totalDebtNum = Number(c.total_debt ?? c.totalDebt ?? 0);
+    const outstandingNum = Number(c.outstanding ?? 1);
+    const isLiquidado = (
+      rawEstado.includes('liquidado') ||
+      rawEstado === 'pagado' ||
+      rawEstado === 'cerrado' ||
+      rawEstado === 'finalizado' ||
+      rawEstado === 'paz_y_salvo' ||
+      Boolean(c.isFullyPaid) ||
+      (totalDebtNum > 0 && !isNaN(outstandingNum) && outstandingNum <= 0)
+    );
+    if (isLiquidado) {
+      return {
+        key: 'liquidado',
+        label: 'Liquidado',
+        icon: '✅',
+        bg: '#f0fdfa',
+        color: '#0f766e',
+        border: '#2dd4bf'
+      };
+    }
+
+    let isVencidoPorPlazo = false;
+    try {
+      if (window.BulaPayDB && typeof window.BulaPayDB.calculateCartonVencimiento === 'function') {
+        isVencidoPorPlazo = Boolean(window.BulaPayDB.calculateCartonVencimiento(c, dailyStatus).isOverdue);
+      }
+    } catch (_) {}
+
+    const hasOverdueSlots = Array.isArray(dailyStatus) && dailyStatus.some(s => s && s.isOverdue);
+    const isExplicitMora = (
+      rawEstado === 'vencido' ||
+      rawEstado === 'en mora' ||
+      rawEstado === 'mora' ||
+      rawEstado === 'atrasado' ||
+      rawEstado === 'demorado'
+    );
+    if (isExplicitMora || isVencidoPorPlazo || hasOverdueSlots) {
+      return {
+        key: 'mora',
+        label: 'En mora',
+        icon: '⚠️',
+        bg: '#fffbeb',
+        color: '#b45309',
+        border: '#fbbf24'
+      };
+    }
+
+    return {
+      key: 'al_dia',
+      label: 'Al día',
+      icon: '🟢',
+      bg: '#ecfdf5',
+      color: '#047857',
+      border: '#34d399'
+    };
+  },
+
+  applyStatusBadgeStyle(btnEl, statusMeta) {
+    if (!btnEl || !statusMeta) return;
+    btnEl.disabled = true;
+    btnEl.setAttribute('aria-disabled', 'true');
+    btnEl.setAttribute('aria-readonly', 'true');
+    btnEl.textContent = `${statusMeta.icon} ${statusMeta.label}`;
+    btnEl.style.display = 'inline-flex';
+    btnEl.style.alignItems = 'center';
+    btnEl.style.gap = '0.35rem';
+    btnEl.style.padding = '0.3rem 0.75rem';
+    btnEl.style.borderRadius = '9999px';
+    btnEl.style.fontSize = '0.78rem';
+    btnEl.style.fontWeight = '800';
+    btnEl.style.letterSpacing = '0.02em';
+    btnEl.style.backgroundColor = statusMeta.bg;
+    btnEl.style.color = statusMeta.color;
+    btnEl.style.border = `1.5px solid ${statusMeta.border}`;
+    btnEl.style.pointerEvents = 'none';
+    btnEl.style.cursor = 'default';
+    btnEl.style.userSelect = 'none';
+    btnEl.style.whiteSpace = 'nowrap';
+    btnEl.style.opacity = '1';
+  },
+
+  async fetchCustomerCartonesAndBlacklist(cedula) {
+    const cedStr = String(cedula || '').trim();
+    let cartonesRows = [];
+    let listaNegraRows = [];
+    if (!cedStr || !window.BulaPayDB || typeof window.BulaPayDB.initSupabase !== 'function') {
+      return { cartonesRows, listaNegraRows };
+    }
+    try {
+      const supabase = await window.BulaPayDB.initSupabase();
+      const [cartRes, lnRes] = await Promise.all([
+        supabase.from('cartones').select('*').eq('cliente_id', cedStr).order('created_at', { ascending: false }),
+        supabase.from('lista_negra').select('*').or(`cliente_id.eq.${cedStr},cedula.eq.${cedStr}`)
+      ]);
+      if (cartRes && !cartRes.error && Array.isArray(cartRes.data)) {
+        cartonesRows = cartRes.data;
+      }
+      if (lnRes && !lnRes.error && Array.isArray(lnRes.data)) {
+        listaNegraRows = lnRes.data;
+      }
+    } catch (e) {
+      console.warn('Aviso al consultar cartones/lista_negra del cliente:', e);
+    }
+    return { cartonesRows, listaNegraRows };
+  },
+
+  isRealPaidPayment(p) {
+    if (!p) return false;
+    const amt = Math.round(Number(p.amount) || 0);
+    if (amt <= 0) return false;
+
+    const pId = String(p.id || '').trim().toLowerCase();
+    const rawStatus = String(p.status || '').trim().toLowerCase();
+    const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
+    const instNum = Number(p.installmentNumber);
+
+    // Excluir placeholders iniciales (pay_init_/pend_), no pago, pendientes, cancelados, rechazados
+    // y registros sintéticos de liquidación por mora/pérdida o renovación.
+    if (
+      pId.startsWith('pay_init_') ||
+      pId.startsWith('pend_') ||
+      pId.startsWith('pay_liq_') ||
+      pId.startsWith('pay_renov_') ||
+      instNum === 999
+    ) {
+      return false;
+    }
+    if (
+      pType.includes('renov') ||
+      pType.includes('mora') ||
+      pType.includes('perdida') ||
+      pType.includes('lista_negra')
+    ) {
+      return false;
+    }
+    if (
+      rawStatus === 'pendiente' ||
+      rawStatus === 'no pago' ||
+      rawStatus.includes('cancel') ||
+      rawStatus.includes('rechaz') ||
+      rawStatus.includes('liquidado_mora') ||
+      rawStatus.includes('liquidado_perdida') ||
+      rawStatus.includes('liquidado_por_renovacion') ||
+      rawStatus.includes('liquidado_renovacion') ||
+      rawStatus.includes('mora') ||
+      rawStatus.includes('perdida') ||
+      rawStatus.includes('castig')
+    ) {
+      return false;
+    }
+    if (
+      (p.liquidado === true || p.liquidado === 'true') &&
+      rawStatus !== 'pagado' &&
+      rawStatus !== 'abonado' &&
+      rawStatus !== 'completo'
+    ) {
+      return false;
+    }
+
+    return (
+      rawStatus === 'pagado' ||
+      rawStatus === 'abonado' ||
+      rawStatus === 'completo' ||
+      rawStatus.includes('pagado') ||
+      rawStatus.includes('abonado') ||
+      rawStatus.includes('masivo') ||
+      rawStatus.includes('parcial')
+    );
+  },
+
+  filterPaymentsForCarton(cartonObj, allPayments) {
+    const cartonIdStr = cartonObj && (cartonObj.id || cartonObj.carton_id)
+      ? String(cartonObj.carton_id || cartonObj.id).trim().toLowerCase()
+      : '';
+    const cartonNumStr = cartonObj && (cartonObj.numero_carton || cartonObj.numeroCarton)
+      ? String(cartonObj.numero_carton || cartonObj.numeroCarton).trim()
+      : '';
+    const cartonTime = cartonObj && (cartonObj.fecha_apertura || cartonObj.fecha_inicio || cartonObj.created_at)
+      ? new Date(cartonObj.fecha_apertura || cartonObj.fecha_inicio || cartonObj.created_at).getTime()
+      : 0;
+    const closeTime = cartonObj && (cartonObj.fecha_cierre || cartonObj.fecha_liquidacion)
+      ? new Date(cartonObj.fecha_cierre || cartonObj.fecha_liquidacion).getTime()
+      : 0;
+
+    return (Array.isArray(allPayments) ? allPayments : []).filter(p => {
+      if (!p) return false;
+      const pCartonId = String(p.carton_id || p.cartonId || p.credit_id || '').trim().toLowerCase();
+      const pNumStr = p.numero_carton || p.numeroCarton ? String(p.numero_carton || p.numeroCarton).trim() : '';
+
+      if (cartonIdStr && pCartonId) {
+        return pCartonId === cartonIdStr;
+      }
+      if (cartonNumStr && pNumStr) {
+        return pNumStr === cartonNumStr;
+      }
+      if (cartonIdStr && !pCartonId) {
+        if (cartonTime > 0) {
+          const pTime = p.created_at
+            ? new Date(p.created_at).getTime()
+            : (p.date ? new Date(`${p.date}T00:00:00`).getTime() : 0);
+          if (pTime > 0 && pTime < cartonTime - 2000) return false;
+          if (closeTime > 0 && pTime > closeTime + 60000) return false;
+          return true;
+        }
+        return false;
+      }
+      return true;
+    });
+  },
+
+  computeCartonFinancials(cartonObj, clientFallback, cartonPayments, isCommerceClient, statusKey) {
+    const c = cartonObj || {};
+    const fb = clientFallback || {};
+    const interestRate = isCommerceClient ? 0 : 20;
+
+    const rawMontoPrestado = Number(c.monto_prestado ?? c.amount ?? 0);
+    const rawTotalDebt = Number(
+      c.total_debt ??
+      c.totalDebt ??
+      (rawMontoPrestado > 0 ? Math.round(rawMontoPrestado * (1 + interestRate / 100)) : 0) ??
+      fb.totalDebt ??
+      0
+    );
+    const totalAPagar = Math.max(0, Math.round(rawTotalDebt || Number(fb.totalDebt) || 0));
+    const capitalPrestado = Math.max(
+      0,
+      Math.round(rawMontoPrestado > 0 ? rawMontoPrestado : (totalAPagar > 0 ? totalAPagar / (1 + interestRate / 100) : 0))
+    );
+
+    const realPaidPayments = (Array.isArray(cartonPayments) ? cartonPayments : []).filter(p => this.isRealPaidPayment(p));
+    const paidFromPayments = realPaidPayments.reduce((sum, p) => sum + Math.round(Number(p.amount) || 0), 0);
+
+    const hasExplicitOutstanding =
+      (c.outstanding !== undefined && c.outstanding !== null && !isNaN(Number(c.outstanding))) ||
+      (c.saldo_pendiente !== undefined && c.saldo_pendiente !== null && !isNaN(Number(c.saldo_pendiente)));
+    const rawOutstanding = hasExplicitOutstanding
+      ? Math.max(0, Math.round(Number(c.outstanding ?? c.saldo_pendiente ?? 0)))
+      : (fb.outstanding !== undefined && fb.outstanding !== null && !isNaN(Number(fb.outstanding))
+          ? Math.max(0, Math.round(Number(fb.outstanding)))
+          : Math.max(0, totalAPagar - paidFromPayments));
+
+    // Regla global y genérica para Total Abonado:
+    // Priorizar siempre pagos/cuotas realmente pagados; jamás sumar cuotas pendientes, no pago o castigos por pérdida.
+    let totalAbonado = 0;
+    let saldoPendiente = rawOutstanding;
+
+    if (statusKey === 'perdida') {
+      if (realPaidPayments.length > 0) {
+        totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromPayments) : paidFromPayments;
+      } else if (rawOutstanding > 0 && rawOutstanding <= totalAPagar) {
+        totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
+      } else {
+        totalAbonado = 0;
+      }
+      saldoPendiente = rawOutstanding > 0 ? rawOutstanding : Math.max(0, totalAPagar - totalAbonado);
+    } else if (statusKey === 'liquidado') {
+      const diffPaid = Math.max(0, totalAPagar - rawOutstanding);
+      totalAbonado = realPaidPayments.length > 0
+        ? (totalAPagar > 0 ? Math.min(totalAPagar, Math.max(paidFromPayments, diffPaid)) : paidFromPayments)
+        : diffPaid;
+      saldoPendiente = Math.max(0, totalAPagar - totalAbonado);
+    } else if (statusKey === 'renovado') {
+      if (realPaidPayments.length > 0) {
+        totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromPayments) : paidFromPayments;
+      } else if (rawOutstanding > 0 && rawOutstanding <= totalAPagar) {
+        totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
+      } else {
+        totalAbonado = 0;
+      }
+      saldoPendiente = rawOutstanding;
+    } else {
+      if (realPaidPayments.length > 0) {
+        totalAbonado = totalAPagar > 0 ? Math.min(totalAPagar, paidFromPayments) : paidFromPayments;
+      } else if (totalAPagar > 0 && rawOutstanding <= totalAPagar) {
+        totalAbonado = Math.max(0, totalAPagar - rawOutstanding);
+      } else {
+        totalAbonado = 0;
+      }
+      saldoPendiente = hasExplicitOutstanding ? rawOutstanding : Math.max(0, totalAPagar - totalAbonado);
+    }
+
+    const progressPercent = totalAPagar > 0
+      ? Math.min(100, Math.max(0, Math.round((totalAbonado / totalAPagar) * 100)))
+      : 0;
+
+    return {
+      capitalPrestado,
+      totalAPagar,
+      totalAbonado,
+      saldoPendiente,
+      progressPercent,
+      realPaidPayments
+    };
+  },
+
+  renderExtraCartones(client, cartonesRows, primaryCartonRow, allPayments, listaNegraRows, isCommerceClient) {
+    const container = this.extraCartonesContainer || document.getElementById('customer-extra-cartones-container');
+    if (!container) return;
+    container.innerHTML = '';
+
+    const primaryId = primaryCartonRow && primaryCartonRow.id ? String(primaryCartonRow.id).trim() : null;
+    const extraCartones = (Array.isArray(cartonesRows) ? cartonesRows : []).filter(c => {
+      if (!c) return false;
+      if (primaryId && c.id && String(c.id).trim() === primaryId) return false;
+      return true;
+    });
+
+    if (extraCartones.length === 0) {
+      container.style.display = 'none';
+      return;
+    }
+
+    const interestRate = isCommerceClient ? 0 : 20;
+    const titleWrap = document.createElement('div');
+    titleWrap.style.cssText = 'margin: 0.5rem 0 1rem 0; font-size: 0.85rem; font-weight: 800; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em;';
+    titleWrap.textContent = `Historial de Otros Cartones (${extraCartones.length})`;
+    container.appendChild(titleWrap);
+
+    extraCartones.forEach((carton, idx) => {
+      const cartonPayments = this.filterPaymentsForCarton(carton, allPayments);
+      const cInstallments = Number(carton.installments_count || carton.installmentsCount || 30);
+
+      const enrichedCarton = {
+        ...client,
+        ...carton,
+        carton_id: carton.id,
+        installmentsCount: cInstallments
+      };
+      let extraDailyStatus = [];
+      try {
+        if (window.BulaPayDB && typeof window.BulaPayDB.getDailyPaymentStatus === 'function') {
+          extraDailyStatus = window.BulaPayDB.getDailyPaymentStatus(enrichedCarton, cartonPayments);
+        }
+      } catch (_) {}
+
+      const statusMeta = this.getCartonStatusMeta(enrichedCarton, extraDailyStatus, listaNegraRows, true);
+      const fin = this.computeCartonFinancials(enrichedCarton, client, cartonPayments, isCommerceClient, statusMeta.key);
+      const numLabel = carton.numero_carton ? `#${carton.numero_carton}` : `#${idx + 2}`;
+      const openDateRaw = carton.fecha_apertura || carton.created_at;
+      const openDateStr = openDateRaw ? String(openDateRaw).split('T')[0] : '';
+
+      const card = document.createElement('div');
+      card.className = 'card digital-ledger-container customer-extra-carton-card';
+      card.style.marginBottom = '1.25rem';
+
+      const headerRow = document.createElement('div');
+      headerRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem;';
+
+      const leftHeader = document.createElement('div');
+      const h3 = document.createElement('h3');
+      h3.style.marginBottom = '0.15rem';
+      h3.textContent = `🎴 Cartón ${numLabel}`;
+      const sub = document.createElement('p');
+      sub.style.cssText = 'color: var(--text-secondary); font-size: 0.78rem; margin: 0;';
+      sub.textContent = openDateStr ? `Apertura: ${openDateStr} | ${cInstallments} cuotas` : `${cInstallments} cuotas`;
+      leftHeader.appendChild(h3);
+      leftHeader.appendChild(sub);
+
+      const rightHeader = document.createElement('div');
+      rightHeader.style.cssText = 'display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;';
+      const statusBtn = document.createElement('button');
+      statusBtn.type = 'button';
+      statusBtn.className = 'cust-carton-status-badge';
+      this.applyStatusBadgeStyle(statusBtn, statusMeta);
+
+      const roBadge = document.createElement('span');
+      roBadge.className = 'read-only-badge';
+      roBadge.style.cssText = 'background-color: rgba(79, 70, 229, 0.15); color: var(--accent); padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.7rem; border: 1px solid rgba(79, 70, 229, 0.3); display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; text-transform: uppercase;';
+      roBadge.textContent = '🔒 Solo Lectura';
+
+      rightHeader.appendChild(statusBtn);
+      rightHeader.appendChild(roBadge);
+      headerRow.appendChild(leftHeader);
+      headerRow.appendChild(rightHeader);
+      card.appendChild(headerRow);
+
+      const summary = document.createElement('div');
+      summary.className = 'customer-debt-summary';
+      summary.innerHTML = `
+        <div class="debt-item"><h5>Capital Prestado</h5><p>$${fin.capitalPrestado.toLocaleString('es-CO')}</p></div>
+        <div class="debt-item"><h5>Total a Pagar</h5><p>$${fin.totalAPagar.toLocaleString('es-CO')}</p></div>
+        <div class="debt-item"><h5>Total Abonado</h5><p style="color: var(--color-verde);">$${fin.totalAbonado.toLocaleString('es-CO')}</p></div>
+        <div class="debt-item outstanding"><h5>Saldo Pendiente</h5><p>$${fin.saldoPendiente.toLocaleString('es-CO')}</p></div>
+      `;
+      card.appendChild(summary);
+
+      const progressWrap = document.createElement('div');
+      progressWrap.className = 'cust-progress-wrapper';
+      progressWrap.innerHTML = `
+        <div class="cust-progress-info">
+          <span>Progreso de Amortización</span>
+          <span style="font-weight: 700; color: var(--accent);">${fin.progressPercent}%</span>
+        </div>
+        <div class="cust-progress-bg">
+          <div class="cust-progress-fill" style="width: ${fin.progressPercent}%;"></div>
+        </div>
+      `;
+      card.appendChild(progressWrap);
+
+      if (extraDailyStatus.length > 0 && window.BulaPayDB && typeof window.BulaPayDB.renderOverdueDaysList === 'function') {
+        const daysWrap = document.createElement('div');
+        daysWrap.style.cssText = 'display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; margin-top: 1rem; border-top: 1px solid var(--border-color); padding-top: 1rem; width: 100%; pointer-events: none;';
+        const lbl = document.createElement('span');
+        lbl.style.cssText = 'font-size: 0.8rem; font-weight: 700; color: var(--text-primary);';
+        lbl.textContent = 'Detalle de Cuotas (Solo Lectura):';
+        const listBox = document.createElement('div');
+        listBox.style.cssText = 'display: flex; flex-wrap: wrap; gap: 0.25rem; width: 100%;';
+        daysWrap.appendChild(lbl);
+        daysWrap.appendChild(listBox);
+        card.appendChild(daysWrap);
+        try {
+          window.BulaPayDB.renderOverdueDaysList(listBox, extraDailyStatus);
+        } catch (_) {}
+      }
+
+      container.appendChild(card);
+    });
+
+    container.style.display = 'block';
   },
 
   bindEvents() {
@@ -87,18 +584,36 @@ const customerModule = {
         console.warn("Fallo al verificar anuncio en loadClientStatement:", adErr);
       }
 
-      const client = await window.BulaPayDB.getGlobalClientByCedula(cedula);
+      const [client, payments, extraMeta] = await Promise.all([
+        window.BulaPayDB.getGlobalClientByCedula(cedula),
+        window.BulaPayDB.getGlobalPaymentsByClient(cedula),
+        this.fetchCustomerCartonesAndBlacklist(cedula)
+      ]);
       if (!client) {
         alert('❌ Cliente no registrado en el sistema BulaPay.');
-        if (this.statementHeader) this.statementHeader.style.display = 'none';
-        if (this.statementLedger) this.statementLedger.style.display = 'none';
-        if (this.adTop) this.adTop.style.display = 'none';
-        if (this.adBottom) this.adBottom.style.display = 'none';
+        this._clearStatementViews();
         return;
       }
 
-      const payments = await window.BulaPayDB.getGlobalPaymentsByClient(cedula);
-      const totalPaid = payments.reduce((acc, curr) => acc + Number(curr.amount), 0);
+      const { cartonesRows, listaNegraRows } = extraMeta || { cartonesRows: [], listaNegraRows: [] };
+
+      // Resolver el cartón principal del cliente de forma genérica (actual o futuro)
+      const clientCartonId = client.carton_id ? String(client.carton_id).trim() : null;
+      const primaryCartonRow = (cartonesRows && cartonesRows.length > 0)
+        ? (cartonesRows.find(c => clientCartonId && c.id && String(c.id).trim() === clientCartonId) || cartonesRows[0])
+        : null;
+      const primaryCartonObj = primaryCartonRow
+        ? {
+            ...client,
+            ...primaryCartonRow,
+            carton_id: primaryCartonRow.id || client.carton_id,
+            estado: primaryCartonRow.estado || primaryCartonRow.status,
+            status: primaryCartonRow.status || primaryCartonRow.estado,
+            installmentsCount: Number(primaryCartonRow.installments_count || primaryCartonRow.installmentsCount || client.installmentsCount || 30),
+            installmentAmount: Number(primaryCartonRow.installment_amount || primaryCartonRow.installmentAmount || client.installmentAmount || 0)
+          }
+        : client;
+      const primaryPayments = this.filterPaymentsForCarton(primaryCartonObj, payments);
 
       // Actualizar Resumen en el DOM con capitalización en JavaScript
       if (this.custName) {
@@ -155,40 +670,61 @@ const customerModule = {
         this.custMeta.textContent = `Cédula: ${client.cedula} | ${productLabel} | ${entityPrefix}: ${assignedEntityLabel}`;
       }
 
-      // Mapear los conceptos financieros con separación de capital e intereses
-      const interestRate = isCommerceClient ? 0 : 20; // 20% para rutas estándar, 0% para comercios
-      const capitalPrestado = Math.round(Number(client.totalDebt) / (1 + (interestRate / 100)));
-      const totalAPagar = Number(client.totalDebt);
-      const totalAbonado = totalPaid;
-      const saldoPendiente = Number(client.outstanding);
-
-      if (this.custCapitalPrestado) this.custCapitalPrestado.textContent = `$${capitalPrestado.toLocaleString('es-CO')}`;
-      if (this.custTotalPagar) this.custTotalPagar.textContent = `$${totalAPagar.toLocaleString('es-CO')}`;
-      if (this.custTotalAbonado) this.custTotalAbonado.textContent = `$${totalAbonado.toLocaleString('es-CO')}`;
-      if (this.custSaldoPendiente) this.custSaldoPendiente.textContent = `$${saldoPendiente.toLocaleString('es-CO')}`;
-
-      // Actualizar barra de progreso
-      const progressPercent = Number(client.totalDebt) > 0 ? Math.round((totalPaid / Number(client.totalDebt)) * 100) : 0;
-      const progressPercentEl = document.getElementById('cust-progress-percent');
-      const progressFillEl = document.getElementById('cust-progress-fill');
-      if (progressPercentEl) progressPercentEl.textContent = `${progressPercent}%`;
-      if (progressFillEl) {
-        setTimeout(() => {
-          progressFillEl.style.width = `${Math.min(progressPercent, 100)}%`;
-        }, 50);
-      }
-
-      // Renderizar Cartón de Pagos
-      this.renderLedgerGrid(client, payments);
-
-      // Renderizar Días de Mora en Estado de Cuenta
+      // Renderizar Días de Mora en Estado de Cuenta (usando los pagos del cartón principal)
+      let dailyStatus = [];
       try {
-        const dailyStatus = window.BulaPayDB.getDailyPaymentStatus(client, payments);
+        dailyStatus = window.BulaPayDB.getDailyPaymentStatus(primaryCartonObj, primaryPayments);
         const container = document.getElementById('customer-overdue-days-list');
         window.BulaPayDB.renderOverdueDaysList(container, dailyStatus);
       } catch (e) {
         console.error("Error al renderizar días de mora en loadClientStatement:", e);
       }
+
+      // Resolver estado real y cifras financieras reales del cartón principal (Solo Lectura)
+      const primaryStatusMeta = this.getCartonStatusMeta(
+        primaryCartonObj,
+        dailyStatus,
+        listaNegraRows,
+        cartonesRows.length > 0
+      );
+      const primaryFin = this.computeCartonFinancials(
+        primaryCartonObj,
+        client,
+        primaryPayments,
+        isCommerceClient,
+        primaryStatusMeta.key
+      );
+
+      if (this.custCapitalPrestado) this.custCapitalPrestado.textContent = `$${primaryFin.capitalPrestado.toLocaleString('es-CO')}`;
+      if (this.custTotalPagar) this.custTotalPagar.textContent = `$${primaryFin.totalAPagar.toLocaleString('es-CO')}`;
+      if (this.custTotalAbonado) this.custTotalAbonado.textContent = `$${primaryFin.totalAbonado.toLocaleString('es-CO')}`;
+      if (this.custSaldoPendiente) this.custSaldoPendiente.textContent = `$${primaryFin.saldoPendiente.toLocaleString('es-CO')}`;
+
+      // Actualizar barra de progreso basada estrictamente en abonos reales del cartón
+      const progressPercentEl = document.getElementById('cust-progress-percent');
+      const progressFillEl = document.getElementById('cust-progress-fill');
+      if (progressPercentEl) progressPercentEl.textContent = `${primaryFin.progressPercent}%`;
+      if (progressFillEl) {
+        setTimeout(() => {
+          progressFillEl.style.width = `${Math.min(primaryFin.progressPercent, 100)}%`;
+        }, 50);
+      }
+
+      // Renderizar Cartón de Pagos usando únicamente pagos reales del cartón (Solo Lectura)
+      this.renderLedgerGrid(primaryCartonObj, primaryFin.realPaidPayments, primaryFin.totalAbonado);
+
+      const hdrBadge = this.custHeaderStatusBadge || document.getElementById('cust-header-status-badge');
+      const ledgerBadge = this.custLedgerStatusBadge || document.getElementById('cust-ledger-status-badge');
+      const ledgerTitleEl = this.custLedgerTitle || document.getElementById('cust-ledger-title');
+      if (hdrBadge) this.applyStatusBadgeStyle(hdrBadge, primaryStatusMeta);
+      if (ledgerBadge) this.applyStatusBadgeStyle(ledgerBadge, primaryStatusMeta);
+      if (ledgerTitleEl) {
+        const numText = primaryCartonRow && primaryCartonRow.numero_carton ? ` #${primaryCartonRow.numero_carton}` : '';
+        ledgerTitleEl.textContent = `Cartón de Control de Pagos${numText}`;
+      }
+
+      // Renderizar todos los demás cartones del cliente (históricos/liquidados/adicionales) con su propia insignia de estado y abono real
+      this.renderExtraCartones(client, cartonesRows, primaryCartonRow, payments, listaNegraRows, isCommerceClient);
 
       // Mostrar el cartón, resumen y publicidad
       if (this.statementHeader) this.statementHeader.style.display = 'block';
@@ -198,29 +734,38 @@ const customerModule = {
     } catch (err) {
       console.error(err);
       alert('❌ Error al cargar el estado de cuenta del cliente.');
-      if (this.statementHeader) this.statementHeader.style.display = 'none';
-      if (this.statementLedger) this.statementLedger.style.display = 'none';
-      if (this.adTop) this.adTop.style.display = 'none';
-      if (this.adBottom) this.adBottom.style.display = 'none';
+      this._clearStatementViews();
     }
   },
 
-  renderLedgerGrid(client, payments) {
+  renderLedgerGrid(client, payments, forcedTotalPaid = null) {
     if (!this.ledgerGrid) return;
     this.ledgerGrid.innerHTML = '';
 
-    const totalSlots = client.installmentsCount || 5;
-    const installmentAmount = client.installmentAmount || 100000;
-    
-    // Calcular el acumulado total pagado por el cliente
-    const totalPaid = payments.reduce((acc, curr) => acc + Number(curr.amount), 0);
+    const totalSlots = Math.max(1, Number(client.installments_count || client.installmentsCount || 30));
+    const fallbackTotalDebt = Number(client.total_debt || client.totalDebt || 0);
+    const installmentAmount = Math.max(
+      1,
+      Math.round(Number(client.installment_amount || client.installmentAmount || (fallbackTotalDebt > 0 ? fallbackTotalDebt / totalSlots : 100000)))
+    );
+
+    // Filtrar estrictamente pagos reales del cartón (nunca sumar pendientes, no pago ni liquidaciones por pérdida)
+    const realPayments = (Array.isArray(payments) ? payments : []).filter(p => this.isRealPaidPayment(p));
+    const totalPaid = (forcedTotalPaid !== null && forcedTotalPaid !== undefined && !isNaN(Number(forcedTotalPaid)))
+      ? Math.max(0, Math.round(Number(forcedTotalPaid)))
+      : realPayments.reduce((acc, curr) => acc + Math.round(Number(curr.amount) || 0), 0);
 
     // Ajustar fecha de creación del crédito para estimar los atrasos
     let creditDate = new Date(client.fecha_apertura || client.fecha_inicio || client.created_at || Date.now());
-    if (payments.length > 0) {
-      const earliestPayDate = new Date(Math.min(...payments.map(p => new Date(p.date))));
-      if (earliestPayDate < creditDate) {
-        creditDate = new Date(earliestPayDate.getTime() - (7 * 24 * 60 * 60 * 1000));
+    if (realPayments.length > 0) {
+      const validDates = realPayments
+        .map(p => new Date(p.date || p.created_at).getTime())
+        .filter(t => !isNaN(t) && t > 0);
+      if (validDates.length > 0) {
+        const earliestPayDate = new Date(Math.min(...validDates));
+        if (earliestPayDate < creditDate) {
+          creditDate = new Date(earliestPayDate.getTime() - (7 * 24 * 60 * 60 * 1000));
+        }
       }
     }
 
@@ -243,28 +788,28 @@ const customerModule = {
       const isPartiallyPaid = !isPaid && totalPaid > (i - 1) * installmentAmount;
       
       if (isPaid) {
-        const payment = payments.find(p => p.installmentNumber === i) || payments[0];
+        const payment = realPayments.find(p => Number(p.installmentNumber) === i) || realPayments[0];
         slotCard.classList.add('paid');
         slotCard.style.backgroundColor = 'var(--color-verde-bg)';
         slotCard.style.borderColor = 'rgba(16, 185, 129, 0.4)';
         slotCard.innerHTML = `
           <span class="slot-num" style="color: var(--color-verde);">CUOTA ${i}</span>
           <span class="slot-amount" style="color: var(--color-verde); font-weight: bold;">$${Number(installmentAmount).toLocaleString('es-CO')}</span>
-          <span class="slot-date" style="color: var(--text-secondary);">${payment ? payment.date : ''}</span>
-          <span class="slot-signature" style="font-size: 0.5rem; font-family: monospace; color: var(--text-muted);">${payment ? payment.signature : 'Firmado'}</span>
+          <span class="slot-date" style="color: var(--text-secondary);">${payment ? (payment.date || '') : ''}</span>
+          <span class="slot-signature" style="font-size: 0.5rem; font-family: monospace; color: var(--text-muted);">${payment ? (payment.signature || 'Firmado') : 'Firmado'}</span>
           <div class="slot-stamp">✔</div>
         `;
       } else if (isPartiallyPaid) {
         const abonoAmount = totalPaid - ((i - 1) * installmentAmount);
-        const payment = payments.find(p => p.installmentNumber === i) || payments[0];
+        const payment = realPayments.find(p => Number(p.installmentNumber) === i) || realPayments[0];
         slotCard.classList.add('partially-paid');
         slotCard.style.backgroundColor = 'var(--color-amarillo-bg)';
         slotCard.style.borderColor = 'rgba(245, 158, 11, 0.4)';
         slotCard.innerHTML = `
           <span class="slot-num" style="color: var(--color-amarillo);">CUOTA ${i} (Abonada)</span>
           <span class="slot-amount" style="color: var(--color-amarillo); font-weight: bold;">Abonado: $${Number(abonoAmount).toLocaleString('es-CO')}</span>
-          <span class="slot-date" style="color: var(--text-secondary);">${payment ? payment.date : ''}</span>
-          <span class="slot-signature" style="font-size: 0.5rem; font-family: monospace; color: var(--text-muted);">${payment ? payment.signature : 'Firmado'}</span>
+          <span class="slot-date" style="color: var(--text-secondary);">${payment ? (payment.date || '') : ''}</span>
+          <span class="slot-signature" style="font-size: 0.5rem; font-family: monospace; color: var(--text-muted);">${payment ? (payment.signature || 'Firmado') : 'Firmado'}</span>
           <div class="slot-stamp" style="color: var(--color-amarillo); font-size: 1.25rem;">⏳</div>
         `;
       } else {

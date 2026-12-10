@@ -1763,10 +1763,15 @@
 
         <!-- Tarjeta de Encabezado (Oculta por defecto) -->
         <div class="card customer-header-card" id="customer-statement-header" style="display: none; margin-bottom: 2rem;">
-          <span style="font-size: 0.8rem; color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
-            Cartón de Estado de Cuenta Digital
-          </span>
-          <h2 class="title-gradient" id="cust-client-name" style="margin-top: 0.5rem; margin-bottom: 0.5rem; text-transform: capitalize;">Cargando Cliente...</h2>
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem;">
+            <div>
+              <span style="font-size: 0.8rem; color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;">
+                Cartón de Estado de Cuenta Digital
+              </span>
+              <h2 class="title-gradient" id="cust-client-name" style="margin-top: 0.5rem; margin-bottom: 0.5rem; text-transform: capitalize;">Cargando Cliente...</h2>
+            </div>
+            <button type="button" id="cust-header-status-badge" disabled aria-disabled="true" style="display: none; pointer-events: none; cursor: default;"></button>
+          </div>
           <p style="color: var(--text-secondary); font-size: 0.9rem;" id="cust-client-meta">Cédula: - | Agente Asignado: -</p>
           
           <!-- Resumen Deuda -->
@@ -1815,11 +1820,14 @@
         <div class="card digital-ledger-container" id="customer-statement-ledger" style="display: none; margin-bottom: 2rem;">
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem;">
             <h3 style="margin-bottom: 0;">
-              <span>🎴</span> Cartón de Control de Pagos
+              <span>🎴</span> <span id="cust-ledger-title">Cartón de Control de Pagos</span>
             </h3>
-            <span class="read-only-badge" style="background-color: rgba(79, 70, 229, 0.15); color: var(--accent); padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.7rem; border: 1px solid rgba(79, 70, 229, 0.3); display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; text-transform: uppercase;">
-              🔒 Solo Lectura
-            </span>
+            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+              <button type="button" id="cust-ledger-status-badge" disabled aria-disabled="true" style="display: none; pointer-events: none; cursor: default;"></button>
+              <span class="read-only-badge" style="background-color: rgba(79, 70, 229, 0.15); color: var(--accent); padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.7rem; border: 1px solid rgba(79, 70, 229, 0.3); display: inline-flex; align-items: center; gap: 0.25rem; font-weight: 600; text-transform: uppercase;">
+                🔒 Solo Lectura
+              </span>
+            </div>
           </div>
           <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1.5rem;">
             Aquí puede visualizar el registro detallado de las cuotas abonadas y el saldo restante. Cada cuota cuenta con una firma digital del agente de BulaPay.
@@ -1829,6 +1837,9 @@
             <!-- Cuadrícula de cuotas inyectada dinámicamente -->
           </div>
         </div>
+
+        <!-- Cartones adicionales / históricos del cliente (Solo Lectura) -->
+        <div id="customer-extra-cartones-container" style="display: none; margin-bottom: 2rem;"></div>
 
         <!-- Espacio Publicitario Disponible (Abajo del Cartón) -->
         <div class="ad-banner-placeholder" id="customer-ad-bottom" style="display: none;">
@@ -2338,7 +2349,7 @@
   <script src="js/supervisor.js?v=11070"></script>
   <script src="js/agent_v6.js?v=11064"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
-  <script src="js/customer.js?v=11053"></script>
+  <script src="js/customer.js?v=11055"></script>
   <script src="js/superadmin.js?v=11053"></script>
   <!-- Controlador Principal -->
   <script src="js/app.js?v=11053"></script>
