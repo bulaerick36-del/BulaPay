@@ -4661,12 +4661,14 @@ const db = {
     const cedStr = String(cedula).trim();
     const supabase = await initSupabase();
 
+    // 1. Consulta en modo solo lectura de TODOS los cartones (históricos y actuales) de la cédula
     let userCartons = [];
     try {
       const { data: cData } = await supabase
         .from('cartones')
         .select('*')
-        .eq('cliente_id', cedStr);
+        .eq('cliente_id', cedStr)
+        .order('created_at', { ascending: false });
       if (cData && cData.length > 0) {
         userCartons = cData;
       }
@@ -4678,104 +4680,287 @@ const db = {
       try {
         const { data: allCartons } = await supabase.from('cartones').select('*');
         if (allCartons && allCartons.length > 0) {
-          userCartons = allCartons.filter(c => {
-            const cId = String(c.cliente_id || '').trim();
-            return cId === cedStr || (!isNaN(Number(cedStr)) && Number(cId) === Number(cedStr));
-          });
+          userCartons = allCartons
+            .filter(c => {
+              const cId = String(c.cliente_id || '').trim();
+              return cId === cedStr || (!isNaN(Number(cedStr)) && Number(cId) === Number(cedStr));
+            })
+            .sort((a, b) => new Date(b.created_at || b.fecha_apertura || 0) - new Date(a.created_at || a.fecha_apertura || 0));
         }
       } catch (eAll) {}
+    }
+
+    // Consultar también tabla lista_negra (solo lectura) para no omitir reportes negativos
+    let listaNegraRows = [];
+    try {
+      const { data: lnData } = await supabase
+        .from('lista_negra')
+        .select('*')
+        .or(`cliente_id.eq.${cedStr},cedula.eq.${cedStr}`);
+      if (Array.isArray(lnData)) listaNegraRows = lnData;
+    } catch (eLn) {
+      console.warn("Aviso al consultar lista_negra para Modus Operandi:", eLn?.message);
     }
 
     // Resolver detalles de cartones activos (Central de Riesgo interna Multi-Ruta) sin restricciones de route_id
     const activeCartonesDetails = await this.getActiveCartonesForHistory(cedStr);
 
-    // 1. REGLA DE BLOQUEO GLOBAL (LISTA NEGRA):
-    let hasLoss = false;
-    userCartons.forEach(c => {
-      const st = String(c.estado || c.status || '').trim().toLowerCase();
-      if (st === 'liquidado_perdida' || st === 'liquidado_mora' || st.includes('perdida') || st.includes('castigado')) {
-        hasLoss = true;
-      }
-    });
-
-    if (hasLoss) {
-      return {
-        risk: 'Rojo',
-        riskLabel: '🔴 ROJO (Moroso / Lista Negra)',
-        isBlacklisted: true,
-        puntosPositivos: 0,
-        puntosAdvertencia: 0,
-        puntosPerdida: userCartons.filter(c => {
-          const st = String(c.estado || c.status || '').trim().toLowerCase();
-          return st === 'liquidado_perdida' || st === 'liquidado_mora' || st.includes('perdida');
-        }).length || 1,
-        cantExitoso: 0,
-        cantRetraso: 0,
-        cantRenovacion: 0,
-        userCartons: userCartons,
-        activeCartonesDetails: activeCartonesDetails,
-        message: '⚠️ BLOQUEO GLOBAL POR LISTA NEGRA: El cliente cuenta con al menos un cartón en estado liquidado_perdida. Su estado automático e inamovible es ROJO (Moroso). Debe comunicarse con el agente que generó el reporte para limpiar su historial.'
-      };
-    }
-
-    // 2. ALGORITMO DE "MODUS OPERANDI" (PONDERACIÓN HISTÓRICA):
+    // 2. CLASIFICACIÓN EXHAUSTIVA DE TODOS LOS CARTONES (siempre calcular desglose completo)
     let cantExitoso = 0;
-    let cantRetraso = 0;
     let cantRenovacion = 0;
+    let cantRetraso = 0;
+    let cantMora = 0;
+    const moraCartonIds = new Set();
+    const activeCartons = [];
 
     userCartons.forEach(carton => {
+      if (!carton) return;
       const rawSt = String(carton.estado || carton.status || '').trim().toLowerCase();
+      const rawReason = String(carton.liquidation_reason || carton.motivo || '').trim().toLowerCase();
+      const cartonIdKey = carton.id ? String(carton.id).trim().toLowerCase() : '';
 
-      if (rawSt === 'activo' || rawSt === 'activo_por_renovacion' || rawSt === 'activo por renovacion') {
+      // A) Liquidado por mora / Lista Negra
+      const isLossCarton = (
+        rawSt === 'liquidado_perdida' ||
+        rawSt === 'liquidado_mora' ||
+        rawSt === 'castigado' ||
+        rawSt === 'blacklisted' ||
+        rawSt === 'lista_negra' ||
+        rawSt === 'lista negra' ||
+        rawSt.includes('perdida') ||
+        rawSt.includes('negra') ||
+        rawSt.includes('castig') ||
+        (rawSt.includes('liquidado') && (rawReason.includes('mora') || rawReason.includes('perdida') || rawReason.includes('negra')))
+      );
+      if (isLossCarton) {
+        cantMora++;
+        if (cartonIdKey) moraCartonIds.add(cartonIdKey);
         return;
       }
 
+      // B) Cartón activo en curso (incluye ACTIVO y ACTIVO POR RENOVACION)
+      const isActiveStatus = (
+        rawSt === 'activo' ||
+        rawSt === 'activo_por_renovacion' ||
+        rawSt === 'activo por renovacion' ||
+        rawSt === 'vencido' ||
+        rawSt === 'en mora' ||
+        rawSt === 'mora' ||
+        rawSt === 'atrasado' ||
+        rawSt === 'demorado' ||
+        rawSt === 'pendiente'
+      );
+      if (isActiveStatus) {
+        activeCartons.push(carton);
+        return;
+      }
+
+      // C) Renovado (cartón anterior cerrado por renovación)
+      const isRenovadoCarton = (
+        rawSt === 'renovado' ||
+        rawSt === 'liquidado_renovacion' ||
+        rawSt === 'liquidado_por_renovacion' ||
+        (rawSt.includes('renov') && !rawSt.startsWith('activo')) ||
+        (rawSt.includes('liquid') && rawReason.includes('renov'))
+      );
+      if (isRenovadoCarton) {
+        cantRenovacion++;
+        return;
+      }
+
+      // D) Pagado fuera de límite (con retraso)
+      const isExplicitDelay = (
+        rawSt === 'liquidado_retraso' ||
+        rawReason.includes('retraso') ||
+        rawReason.includes('fuera de limite') ||
+        rawReason.includes('fuera de límite')
+      );
+      if (isExplicitDelay) {
+        cantRetraso++;
+        return;
+      }
+
+      // E) Liquidado exitoso (puntual) o cerrado/pagado genérico (evaluando fecha de cierre real vs fecha límite)
       if (rawSt === 'liquidado_exitoso') {
         cantExitoso++;
-      } else if (rawSt === 'liquidado_retraso') {
-        cantRetraso++;
-      } else if (rawSt === 'liquidado_renovacion' || rawSt === 'liquidado_por_renovacion' || rawSt.includes('renovac')) {
-        cantRenovacion++;
-      } else if (rawSt === 'liquidado' || rawSt === 'liquidado_pagado' || rawSt === 'pagado') {
-        const calcSt = this.determineCartonLiquidationStatus(carton);
-        if (calcSt === 'liquidado_retraso') {
-          cantRetraso++;
+        return;
+      }
+
+      const isGenericClosedPaid = (
+        rawSt === 'liquidado' ||
+        rawSt === 'liquidado_pagado' ||
+        rawSt === 'pagado' ||
+        rawSt === 'cerrado' ||
+        rawSt === 'finalizado' ||
+        rawSt === 'paz_y_salvo'
+      );
+      if (isGenericClosedPaid) {
+        const closeDateStr = carton.fecha_cierre || carton.fecha_liquidacion || carton.updated_at || null;
+        if (closeDateStr) {
+          const calcSt = this.determineCartonLiquidationStatus(carton, new Date(closeDateStr));
+          if (calcSt === 'liquidado_retraso') {
+            cantRetraso++;
+          } else {
+            cantExitoso++;
+          }
         } else {
           cantExitoso++;
         }
       }
     });
 
+    // Complementar conteo de Lista Negra si existe reporte en tabla lista_negra no reflejado en cartones
+    if (listaNegraRows.length > 0) {
+      let extraBlacklistCount = 0;
+      listaNegraRows.forEach(ln => {
+        const lnCartonId = ln && ln.carton_id ? String(ln.carton_id).trim().toLowerCase() : '';
+        if (lnCartonId) {
+          if (!moraCartonIds.has(lnCartonId)) {
+            moraCartonIds.add(lnCartonId);
+            extraBlacklistCount++;
+          }
+        } else if (cantMora === 0 && extraBlacklistCount === 0) {
+          extraBlacklistCount++;
+        }
+      });
+      cantMora += extraBlacklistCount;
+    }
+
+    // 3. EVALUACIÓN DE CARTÓN ACTIVO EN CURSO (solo lectura: cuotas puntuales pagadas y atrasos actuales)
+    const hasActiveCarton = activeCartons.length > 0;
+    let activeCuotasPuntuales = 0;
+    let activeAtrasosActuales = 0;
+    let activeTotalInstallments = 0;
+
+    if (hasActiveCarton) {
+      const primaryActive = activeCartons[0];
+      activeTotalInstallments = Math.max(1, Number(primaryActive.installments_count || primaryActive.installmentsCount || 30));
+      let activePayments = [];
+      try {
+        const { data: pData } = await supabase
+          .from('payments')
+          .select('*')
+          .eq('clientCedula', cedStr);
+        if (Array.isArray(pData)) activePayments = pData;
+      } catch (ePay) {
+        console.warn("Aviso al consultar pagos del cartón activo en Modus Operandi:", ePay?.message);
+      }
+
+      const activeClientView = {
+        ...primaryActive,
+        cedula: cedStr,
+        carton_id: primaryActive.id || primaryActive.carton_id || null,
+        installmentsCount: activeTotalInstallments
+      };
+      const dailyStatus = this.getDailyPaymentStatus(activeClientView, activePayments);
+      activeCuotasPuntuales = dailyStatus.filter(d => d.hasPaid).length;
+      activeAtrasosActuales = dailyStatus.filter(d => d.isOverdue).length;
+
+      // Verificar también si el cartón activo ya superó su límite de vencimiento con saldo pendiente
+      try {
+        const vInfo = this.calculateCartonVencimiento(activeClientView, dailyStatus);
+        if (vInfo && vInfo.isOverdue && activeAtrasosActuales === 0) {
+          activeAtrasosActuales = Math.max(1, Number(vInfo.diasMora || 1));
+        }
+      } catch (_) {}
+    }
+
     const puntosPositivos = cantExitoso;
     const puntosAdvertencia = cantRetraso + cantRenovacion;
+    const totalCartonesEvaluados = userCartons.length;
 
-    let risk = 'Verde';
-    let riskLabel = '🟢 VERDE (Buen Cliente)';
+    // 4. REGLAS DEL SEMÁFORO DE RIESGO (EVALUACIÓN EN ORDEN ESTRICTO)
+    let risk = 'Verde'; // Valor compatible con columna clients.risk ('Rojo' | 'Amarillo' | 'Verde')
+    let trafficLight = 'neutro'; // 'rojo' | 'amarillo' | 'verde' | 'neutro'
+    let riskLabel = 'ℹ️ CLIENTE NUEVO';
+    let riskCase = 'NEUTRO_NUEVO';
     let message = '';
+    let secondaryMessage = '';
+    let isBlacklisted = false;
 
-    if (puntosAdvertencia > puntosPositivos) {
+    // PRIORIDAD 1 — ROJO (RIESGO ALTO): Al menos 1 cartón en Lista Negra o liquidado por mora
+    if (cantMora >= 1) {
+      risk = 'Rojo';
+      trafficLight = 'rojo';
+      isBlacklisted = true;
+      riskLabel = '🔴 RIESGO ALTO (Liquidado por mora)';
+      riskCase = 'ROJO_MORA';
+      message = '🔴 RIESGO ALTO (Liquidado por mora) — Tiene reporte negativo en historial. Si presta un crédito es bajo su responsabilidad.';
+    }
+    // PRIORIDAD 2 — AMARILLO (RIESGO MEDIO)
+    else if ((cantRenovacion > 0 && cantExitoso <= cantRenovacion) || cantRetraso > 0) {
       risk = 'Amarillo';
+      trafficLight = 'amarillo';
       riskLabel = '🟡 AMARILLO (Riesgo Medio)';
-      message = `🟡 RIESGO MEDIO: Puntos de Advertencia (${puntosAdvertencia}) superan a Puntos Positivos (${puntosPositivos}). (Retrasos: ${cantRetraso} + Renovaciones: ${cantRenovacion} vs Exitosos: ${cantExitoso}).`;
-    } else {
+      const isCasoARenovaciones = cantRenovacion > 0 && cantExitoso <= cantRenovacion;
+      const isCasoBRetraso = cantRetraso > 0;
+
+      if (isCasoARenovaciones && isCasoBRetraso) {
+        riskCase = 'AMARILLO_RENOVACION_Y_RETRASO';
+        message = '🟡 RIESGO MEDIO — Cliente recurrente por renovación. Se le puede prestar con seguimiento.';
+        secondaryMessage = '🟡 RIESGO MEDIO — Modus operandi: paga, pero con retraso.';
+      } else if (isCasoARenovaciones) {
+        riskCase = 'AMARILLO_RENOVACION';
+        message = '🟡 RIESGO MEDIO — Cliente recurrente por renovación. Se le puede prestar con seguimiento.';
+      } else {
+        riskCase = 'AMARILLO_RETRASO';
+        message = '🟡 RIESGO MEDIO — Modus operandi: paga, pero con retraso.';
+      }
+    }
+    // PRIORIDAD 3 — VERDE (BUEN CLIENTE) / NEUTRO (NUEVO < 10 CUOTAS)
+    else if (cantExitoso > cantRenovacion) {
+      // Caso A: Historial cerrado positivo (sin mora, sin retraso y liquidados_exitosos > renovados)
       risk = 'Verde';
+      trafficLight = 'verde';
       riskLabel = '🟢 VERDE (Buen Cliente)';
-      message = `🟢 BUEN CLIENTE: Puntos Positivos (${puntosPositivos}) son mayores o iguales a Puntos de Advertencia (${puntosAdvertencia}). (Exitosos: ${cantExitoso} vs Retrasos: ${cantRetraso} + Renovaciones: ${cantRenovacion}).`;
+      riskCase = 'VERDE_HISTORIAL_POSITIVO';
+      message = '🟢 VERDE (Buen Cliente) — Historial positivo y cumplimiento puntual.';
+    } else if (hasActiveCarton && activeCuotasPuntuales >= 10 && activeAtrasosActuales === 0) {
+      // Caso B: Primer cartón activo sin historial cerrado negativo y 10+ cuotas puntuales sin atrasos
+      risk = 'Verde';
+      trafficLight = 'verde';
+      riskLabel = '🟢 BUEN CLIENTE';
+      riskCase = 'VERDE_CARTON_EN_CURSO';
+      message = '🟢 BUEN CLIENTE — Al día por el momento (10+ cuotas puntuales).';
+    } else {
+      // Caso C: Cliente nuevo con menos de 10 cuotas en curso (o sin historial cerrado aún)
+      risk = 'Verde';
+      trafficLight = 'neutro';
+      riskLabel = 'ℹ️ CLIENTE NUEVO (En Evaluación)';
+      riskCase = 'NEUTRO_NUEVO';
+      if (hasActiveCarton) {
+        if (activeAtrasosActuales > 0) {
+          message = `ℹ️ CLIENTE NUEVO — Lleva ${activeCuotasPuntuales} cuota${activeCuotasPuntuales === 1 ? '' : 's'} puntual${activeCuotasPuntuales === 1 ? '' : 'es'} pagada${activeCuotasPuntuales === 1 ? '' : 's'} y ${activeAtrasosActuales} atraso${activeAtrasosActuales === 1 ? '' : 's'} actual${activeAtrasosActuales === 1 ? '' : 'es'} en su cartón en curso.`;
+        } else {
+          message = `ℹ️ CLIENTE NUEVO — Lleva ${activeCuotasPuntuales} de 10 cuotas puntuales pagadas en su cartón actual (sin atrasos).`;
+        }
+      } else {
+        message = 'ℹ️ CLIENTE NUEVO — Sin historial crediticio cerrado ni cuotas registradas en curso.';
+      }
     }
 
     return {
       risk,
+      trafficLight,
       riskLabel,
-      isBlacklisted: false,
+      riskCase,
+      isBlacklisted,
       puntosPositivos,
       puntosAdvertencia,
-      puntosPerdida: 0,
+      puntosPerdida: cantMora,
       cantExitoso,
       cantRetraso,
       cantRenovacion,
+      cantMora,
+      totalCartonesEvaluados,
+      hasActiveCarton,
+      activeCuotasPuntuales,
+      activeAtrasosActuales,
+      activeTotalInstallments,
       userCartons,
-      activeCartonesDetails: activeCartonesDetails,
-      message
+      activeCartonesDetails,
+      message,
+      secondaryMessage
     };
   },
 

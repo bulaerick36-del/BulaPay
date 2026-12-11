@@ -4347,3 +4347,9 @@ header span[id*="vigencia"] {
 .auth-portal-highlight--commerce {
   color: #ea580c;
 }
+
+.traffic-light-header.neutro {
+  background-color: rgba(59, 130, 246, 0.12);
+  color: #1d4ed8;
+  border: 1px solid rgba(59, 130, 246, 0.32);
+}

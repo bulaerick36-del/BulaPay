@@ -1829,71 +1829,125 @@ const agentModule = {
         `;
       }
 
-      // 2. REGLA DE BLOQUEO GLOBAL (LISTA NEGRA / ROJO):
-      if (modusResult && modusResult.isBlacklisted) {
+      // 2. CONSTRUCCIÓN DEL DESGLOSE EXPLÍCITO DE MODUS OPERANDI (SOLO LECTURA)
+      const cantExitoso = Number(modusResult?.cantExitoso || 0);
+      const cantRenovacion = Number(modusResult?.cantRenovacion || 0);
+      const cantRetraso = Number(modusResult?.cantRetraso || 0);
+      const cantMora = Number(modusResult?.cantMora ?? modusResult?.puntosPerdida ?? 0);
+      const totalCartonesEvaluados = Number(modusResult?.totalCartonesEvaluados ?? (modusResult?.userCartons ? modusResult.userCartons.length : 0));
+      const hasActiveCarton = Boolean(modusResult?.hasActiveCarton);
+      const activeCuotasPuntuales = Number(modusResult?.activeCuotasPuntuales || 0);
+      const activeAtrasosActuales = Number(modusResult?.activeAtrasosActuales || 0);
+      const activeTotalInstallments = Number(modusResult?.activeTotalInstallments || 0);
+
+      const activeCartonBreakdownHtml = hasActiveCarton ? `
+        <div style="margin-top: 0.6rem; padding-top: 0.55rem; border-top: 1px dashed rgba(15, 23, 42, 0.16);">
+          <div style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin-bottom: 0.35rem;">
+            📋 Cartón Activo en Curso${activeTotalInstallments > 0 ? ` (${activeTotalInstallments} cuotas)` : ''}
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr auto; row-gap: 0.25rem; column-gap: 0.75rem; align-items: center;">
+            <span>🟢 Cuotas puntuales pagadas:</span>
+            <strong style="color: #059669;">${activeCuotasPuntuales}</strong>
+            <span>⚠️ Atrasos actuales:</span>
+            <strong style="color: ${activeAtrasosActuales > 0 ? '#dc2626' : '#059669'};">${activeAtrasosActuales}</strong>
+          </div>
+        </div>
+      ` : '';
+
+      const breakdownBoxHtml = `
+        <div style="background: rgba(255, 255, 255, 0.78); border: 1px solid rgba(15, 23, 42, 0.09); padding: 0.75rem 0.9rem; border-radius: 10px; margin-top: 0.65rem; color: #1e293b; font-size: 0.83rem; text-align: left;">
+          <div style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin-bottom: 0.45rem;">
+            📊 Desglose de Historial Crediticio (${totalCartonesEvaluados} cartón${totalCartonesEvaluados === 1 ? '' : 'es'})
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr auto; row-gap: 0.32rem; column-gap: 0.75rem; align-items: center;">
+            <span>✅ Liquidado exitoso (puntual):</span>
+            <strong style="color: #059669;">${cantExitoso}</strong>
+            <span>🔄 Renovado:</span>
+            <strong style="color: #2563eb;">${cantRenovacion}</strong>
+            <span>⏰ Pagado fuera de límite (con retraso):</span>
+            <strong style="color: #d97706;">${cantRetraso}</strong>
+            <span>⛔ Liquidado por mora / Lista Negra:</span>
+            <strong style="color: #dc2626;">${cantMora}</strong>
+          </div>
+          ${activeCartonBreakdownHtml}
+        </div>
+      `;
+
+      const trafficLight = modusResult?.trafficLight || (
+        modusResult?.isBlacklisted ? 'rojo' : (modusResult?.risk === 'Amarillo' ? 'amarillo' : 'verde')
+      );
+      const mainMessage = modusResult?.message || '';
+      const secondaryMessageHtml = modusResult?.secondaryMessage
+        ? `<div style="margin-top: 0.35rem; font-size: 0.85rem; font-weight: 700; line-height: 1.4;">${modusResult.secondaryMessage}</div>`
+        : '';
+
+      // 3. RENDERIZAR TARJETA SEGÚN PRIORIDAD ESTRICTA (ROJO -> AMARILLO -> VERDE / NEUTRO)
+      if (trafficLight === 'rojo') {
         if (client) client.risk = 'Rojo';
         if (this.historyTrafficLight) this.historyTrafficLight.className = 'traffic-light-header rojo';
-        if (this.historyRiskStatus) this.historyRiskStatus.textContent = '🔴 ROJO (Moroso / Lista Negra)';
+        if (this.historyRiskStatus) this.historyRiskStatus.textContent = modusResult?.riskLabel || '🔴 RIESGO ALTO (Liquidado por mora)';
 
         if (this.historyActiveCreditsAlert) {
           this.historyActiveCreditsAlert.style.display = 'block';
           this.historyActiveCreditsAlert.className = 'risk-alert-box warning';
           this.historyActiveCreditsAlert.style.borderColor = 'var(--color-rojo, #ef4444)';
           this.historyActiveCreditsAlert.style.backgroundColor = 'rgba(239, 68, 68, 0.12)';
-          this.historyActiveCreditsAlert.style.color = '#ef4444';
+          this.historyActiveCreditsAlert.style.color = '#b91c1c';
           this.historyActiveCreditsAlert.innerHTML = `
-            <div style="font-weight: 800; font-size: 0.95rem; margin-bottom: 0.5rem; text-transform: uppercase;">⚠️ BLOQUEO GLOBAL (LISTA NEGRA)</div>
-            <div style="margin-bottom: 0.4rem; line-height: 1.4;">Este cliente cuenta con al menos un (1) cartón en estado <strong>liquidado_perdida</strong> (Moroso).</div>
-            <div style="margin-bottom: 0.4rem; line-height: 1.4;">Su estado automático e inamovible es <strong>ROJO</strong>. El sistema prohíbe la creación de nuevos créditos.</div>
-            <div style="font-style: italic; opacity: 0.9; margin-top: 0.5rem;">Debe comunicarse con el agente que generó el reporte para limpiar su historial.</div>
+            <div style="font-weight: 800; font-size: 0.94rem; line-height: 1.4;">${mainMessage}</div>
+            ${breakdownBoxHtml}
             ${activeCreditNote}
           `;
         }
-        return;
-      }
-
-      // 3. RIESGO AMARILLO (MEDIO)
-      if (modusResult && modusResult.risk === 'Amarillo') {
+      } else if (trafficLight === 'amarillo') {
         if (client) client.risk = 'Amarillo';
         if (this.historyTrafficLight) this.historyTrafficLight.className = 'traffic-light-header amarillo';
-        if (this.historyRiskStatus) this.historyRiskStatus.textContent = '🟡 AMARILLO (Riesgo Medio)';
+        if (this.historyRiskStatus) this.historyRiskStatus.textContent = modusResult?.riskLabel || '🟡 AMARILLO (Riesgo Medio)';
 
         if (this.historyActiveCreditsAlert) {
           this.historyActiveCreditsAlert.style.display = 'block';
           this.historyActiveCreditsAlert.className = 'risk-alert-box warning';
           this.historyActiveCreditsAlert.style.borderColor = 'var(--color-amarillo, #f59e0b)';
           this.historyActiveCreditsAlert.style.backgroundColor = 'rgba(245, 158, 11, 0.12)';
-          this.historyActiveCreditsAlert.style.color = '#d97706';
+          this.historyActiveCreditsAlert.style.color = '#b45309';
           this.historyActiveCreditsAlert.innerHTML = `
-            <div style="font-weight: 800; font-size: 0.95rem; margin-bottom: 0.5rem; text-transform: uppercase;">🟡 ADVERTENCIA DE RIESGO MEDIO (MODUS OPERANDI)</div>
-            <div style="margin-bottom: 0.5rem; line-height: 1.4;">Los <strong>Puntos de Advertencia (${modusResult.puntosAdvertencia})</strong> superan a los <strong>Puntos Positivos (${modusResult.puntosPositivos})</strong>.</div>
-            <div style="background: rgba(255,255,255,0.4); padding: 0.6rem 0.8rem; border-radius: 6px; margin: 0.5rem 0; font-size: 0.82rem;">
-              <div style="margin-bottom: 0.25rem;">• Puntos Positivos (liquidado_exitoso): <strong>${modusResult.cantExitoso}</strong></div>
-              <div>• Puntos de Advertencia: <strong>${modusResult.puntosAdvertencia}</strong> (${modusResult.cantRetraso} retraso(s) + ${modusResult.cantRenovacion} renovación(es))</div>
-            </div>
+            <div style="font-weight: 800; font-size: 0.94rem; line-height: 1.4;">${mainMessage}</div>
+            ${secondaryMessageHtml}
+            ${breakdownBoxHtml}
             ${activeCreditNote}
           `;
         }
-      } 
-      // 4. RIESGO VERDE (BUEN CLIENTE)
-      else {
+      } else if (trafficLight === 'verde') {
         if (client) client.risk = 'Verde';
         if (this.historyTrafficLight) this.historyTrafficLight.className = 'traffic-light-header verde';
-        if (this.historyRiskStatus) this.historyRiskStatus.textContent = '🟢 VERDE (Buen Cliente)';
+        if (this.historyRiskStatus) this.historyRiskStatus.textContent = modusResult?.riskLabel || '🟢 VERDE (Buen Cliente)';
 
         if (this.historyActiveCreditsAlert) {
           this.historyActiveCreditsAlert.style.display = 'block';
           this.historyActiveCreditsAlert.className = 'risk-alert-box warning';
           this.historyActiveCreditsAlert.style.borderColor = 'var(--color-verde, #10b981)';
           this.historyActiveCreditsAlert.style.backgroundColor = 'rgba(16, 185, 129, 0.12)';
-          this.historyActiveCreditsAlert.style.color = '#059669';
+          this.historyActiveCreditsAlert.style.color = '#047857';
           this.historyActiveCreditsAlert.innerHTML = `
-            <div style="font-weight: 800; font-size: 0.95rem; margin-bottom: 0.5rem; text-transform: uppercase;">🟢 CLIENTE EXCELENTE (MODUS OPERANDI)</div>
-            <div style="margin-bottom: 0.5rem; line-height: 1.4;">Los <strong>Puntos Positivos (${modusResult ? modusResult.puntosPositivos : 0})</strong> son mayores o iguales a los <strong>Puntos de Advertencia (${modusResult ? modusResult.puntosAdvertencia : 0})</strong>.</div>
-            <div style="background: rgba(255,255,255,0.4); padding: 0.6rem 0.8rem; border-radius: 6px; margin: 0.5rem 0; font-size: 0.82rem;">
-              <div style="margin-bottom: 0.25rem;">• Puntos Positivos (liquidado_exitoso): <strong>${modusResult ? modusResult.cantExitoso : 0}</strong></div>
-              <div>• Puntos de Advertencia: <strong>${modusResult ? modusResult.puntosAdvertencia : 0}</strong> (${modusResult ? modusResult.cantRetraso : 0} retraso(s) + ${modusResult ? modusResult.cantRenovacion : 0} renovación(es))</div>
-            </div>
+            <div style="font-weight: 800; font-size: 0.94rem; line-height: 1.4;">${mainMessage}</div>
+            ${breakdownBoxHtml}
+            ${activeCreditNote}
+          `;
+        }
+      } else {
+        // Caso C: Neutro / Informativo (cliente nuevo < 10 cuotas en curso o sin historial cerrado)
+        if (this.historyTrafficLight) this.historyTrafficLight.className = 'traffic-light-header neutro';
+        if (this.historyRiskStatus) this.historyRiskStatus.textContent = modusResult?.riskLabel || 'ℹ️ CLIENTE NUEVO (En Evaluación)';
+
+        if (this.historyActiveCreditsAlert) {
+          this.historyActiveCreditsAlert.style.display = 'block';
+          this.historyActiveCreditsAlert.className = 'risk-alert-box warning';
+          this.historyActiveCreditsAlert.style.borderColor = '#3b82f6';
+          this.historyActiveCreditsAlert.style.backgroundColor = 'rgba(59, 130, 246, 0.10)';
+          this.historyActiveCreditsAlert.style.color = '#1d4ed8';
+          this.historyActiveCreditsAlert.innerHTML = `
+            <div style="font-weight: 800; font-size: 0.94rem; line-height: 1.4;">${mainMessage}</div>
+            ${breakdownBoxHtml}
             ${activeCreditNote}
           `;
         }
