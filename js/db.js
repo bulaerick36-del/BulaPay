@@ -9056,7 +9056,12 @@ return {
       const payments = await this.getPayments();
       const paymentsByClientMap = new Map();
       payments.forEach(p => {
-        if (p.status !== 'Pendiente' && p.status !== 'No Pago' && String(p.status || '').toUpperCase() !== 'LIQUIDADO_MORA') {
+        const pId = String(p.id || '').trim().toLowerCase();
+        const pStatus = String(p.status || '').trim().toUpperCase();
+        const pType = String(p.payment_type || '').trim().toLowerCase();
+        const isInitPlaceholder = pId.startsWith('pay_init_') || pId.startsWith('pend_');
+        const isRenewalCross = pId.startsWith('pay_renov_') || pType.includes('renov') || Number(p.installmentNumber) === 999 || pStatus.includes('RENOV');
+        if (!isInitPlaceholder && !isRenewalCross && pStatus !== 'PENDIENTE' && pStatus !== 'NO PAGO' && !pStatus.includes('LIQUIDADO_MORA') && !pStatus.includes('CANCEL') && !pStatus.includes('RECHAZ')) {
           const ced = String(p.clientCedula || p.client_cedula || p.cedula || '').trim();
           const currentSum = paymentsByClientMap.get(ced) || 0;
           paymentsByClientMap.set(ced, currentSum + Math.round(parseFloat(p.amount) || 0));
@@ -10354,7 +10359,7 @@ return {
     }
   },
 
-  async getLiquidCash(routeId, targetUser) {
+  async getLiquidCash(routeId, targetUser, forceRefresh = false) {
     try {
       const supabase = await initSupabase();
       const currentUser = this.getCurrentUser();
@@ -10366,9 +10371,10 @@ return {
       const targetRouteId = (routeId && routeId !== 'ALL') ? routeId : (currentUser ? currentUser.routeId : null);
 
       const targetUserObj = (targetUser && typeof targetUser === 'object') ? targetUser : null;
-      const targetUserIdStr = targetUserObj ? String(targetUserObj.id || targetUserObj.user_id || '').toLowerCase() : (agentId ? String(agentId).toLowerCase() : '');
-      const targetUsernameStr = targetUserObj ? String(targetUserObj.username || targetUserObj.agentUsername || '').toLowerCase() : '';
       const targetRouteIdStr = targetRouteId ? String(targetRouteId) : (targetUserObj ? String(targetUserObj.routeId || targetUserObj.route_id || '') : '');
+      const effectiveUserObj = targetUserObj || (!targetRouteIdStr ? currentUser : null);
+      const targetUserIdStr = effectiveUserObj ? String(effectiveUserObj.id || effectiveUserObj.user_id || '').toLowerCase() : (agentId ? String(agentId).toLowerCase() : '');
+      const targetUsernameStr = effectiveUserObj ? String(effectiveUserObj.username || effectiveUserObj.agentUsername || '').toLowerCase() : '';
 
       const isForSelectedAgent = (item) => {
         if (!item) return false;
@@ -10377,18 +10383,35 @@ return {
 
         const iRoute = String(item.route_id || item.routeId || '');
         const iAgent = String(item.agent_id || item.agentId || item.agent_username || item.agentUsername || item.user_id || item.supervisor_id || '').toLowerCase();
+        const iSup = String(item.supervisor_id || item.supervisorId || '').toLowerCase();
 
         if (targetRouteIdStr && iRoute && iRoute === targetRouteIdStr) return true;
-        if (targetUserIdStr && iAgent && iAgent === targetUserIdStr) return true;
-        if (targetUsernameStr && iAgent && iAgent === targetUsernameStr) return true;
+        if (targetUserIdStr && ((iAgent && iAgent === targetUserIdStr) || (!targetRouteIdStr && iSup && iSup === targetUserIdStr))) return true;
+        if (targetUsernameStr && ((iAgent && iAgent === targetUsernameStr) || (!targetRouteIdStr && iSup && iSup === targetUsernameStr))) return true;
         if (targetRouteIdStr && (!iRoute || iRoute === 'undefined' || iRoute === 'null') && (iAgent === targetUserIdStr || iAgent === targetUsernameStr)) return true;
 
         return false;
       };
 
+      const resolveNetCashOut = (c) => {
+        const montoPrestado = Math.round(Number(c.monto_prestado || c.amount || 0));
+        const discountAmt = Math.round(Number(c.discount_amount || c.descuento || 0));
+        const rolloverAmt = Math.round(Number(c.rollover_amount || c.saldo_anterior || 0));
+        const computedNetCash = Math.max(0, montoPrestado - discountAmt - rolloverAmt);
+        const hasNetCash = c.net_cash !== undefined && c.net_cash !== null && !isNaN(Number(c.net_cash));
+        if (!hasNetCash) return computedNetCash;
+        const rawNetCash = Math.max(0, Math.round(Number(c.net_cash)));
+        if (rawNetCash === 0 && computedNetCash > 0) return computedNetCash;
+        // En renovaciones, el desembolso neto físico nunca excede (Monto_Nuevo - Descuentos - Saldo_Pendiente)
+        if (rolloverAmt > 0 && rawNetCash > computedNetCash) return computedNetCash;
+        return rawNetCash;
+      };
+
       // ============================================================
-      // FÓRMULA MAESTRA CAJA v115 (RELOJ SUIZO):
-      // Capital en Caja = Total Inyectado - Total Prestado (Salida de Caja) + Total Abonos Reales
+      // FÓRMULA MAESTRA CAJA v116 (RELOJ SUIZO - SIN DOBLE SUMA EN RENOVACIONES):
+      // Capital en Caja = Total Inyectado - Total Desembolsado Neto (net_cash) + Total Abonos Reales en Efectivo + Movimientos Netos
+      // Al renovar: net_cash = Monto_Nuevo - Saldo_Pendiente_Descontado (- retenciones).
+      // El registro cruce pay_renov_ / Renovacion cierra el cartón anterior SIN sumarse como ingreso adicional en caja.
       // ============================================================
 
       // 1. Suma total de inyecciones de la tabla 'capital_injections'
@@ -10444,15 +10467,7 @@ return {
             const isCanceled = rawEstado.includes('cancelad') || rawStatus.includes('CANCELAD') || rawStatus.includes('RECHAZAD');
 
             if (!isCanceled) {
-              const montoPrestado = Math.round(Number(c.monto_prestado || c.amount || 0));
-              const discountAmt = Math.round(Number(c.discount_amount || c.descuento || 0));
-              const rolloverAmt = Math.round(Number(c.rollover_amount || c.saldo_anterior || 0));
-              
-              let realNetCashOut = (c.net_cash !== undefined && c.net_cash !== null && !isNaN(Number(c.net_cash)))
-                ? Math.round(Number(c.net_cash))
-                : Math.max(0, montoPrestado - discountAmt - rolloverAmt);
-
-              totalPrestadoSalioDeCaja += realNetCashOut;
+              totalPrestadoSalioDeCaja += resolveNetCashOut(c);
             }
           });
         } else {
@@ -10464,13 +10479,7 @@ return {
               const rawStatus = String(c.status || c.estado || '').trim().toUpperCase();
               const isCanceled = rawStatus.includes('CANCEL') || rawStatus.includes('RECHAZ');
               if (!isCanceled) {
-                const monto = Math.round(Number(c.amount || c.monto_prestado || 0));
-                const discount = Math.round(Number(c.discount_amount || c.descuento || 0));
-                const rollover = Math.round(Number(c.rollover_amount || c.saldo_anterior || 0));
-                const realNetCashOut = (c.net_cash !== undefined && c.net_cash !== null && !isNaN(Number(c.net_cash)))
-                  ? Math.round(Number(c.net_cash))
-                  : Math.max(0, monto - discount - rollover);
-                totalPrestadoSalioDeCaja += realNetCashOut;
+                totalPrestadoSalioDeCaja += resolveNetCashOut(c);
               }
             });
           }
@@ -10480,15 +10489,28 @@ return {
       }
 
       // 3. Suma de TODOS los abonos y pagos reales en efectivo recibidos (tabla 'payments')
-      const payments = await this.getPayments();
+      // Excluye: placeholders pay_init_/pend_, cuotas archivadas Liquidado_Por_Renovacion,
+      // y el cruce contable pay_renov_/Renovacion (ya descontado en net_cash del nuevo cartón).
+      const payments = await this.getPayments(forceRefresh);
       let totalAbonosReales = 0;
       for (const p of payments) {
         if (!isForSelectedAgent(p)) continue;
 
-        const pStatus = String(p.status || '').toUpperCase();
+        const pId = String(p.id || '').trim().toLowerCase();
+        const pStatus = String(p.status || '').trim().toUpperCase();
+        const pType = String(p.payment_type || '').trim().toLowerCase();
+        const isInitPlaceholder = pId.startsWith('pay_init_') || pId.startsWith('pend_');
         const isCanceled = pStatus.includes('CANCEL') || pStatus.includes('RECHAZ') || pStatus === 'NO PAGO' || pStatus === 'PENDIENTE';
         const isMoraLoss = pStatus.includes('LIQUIDADO_MORA') || pStatus.includes('MORA');
-        const isRealPayment = p.amount > 0 && !isCanceled && !isMoraLoss;
+        const isRenewalCrossEntry = (
+          pId.startsWith('pay_renov_') ||
+          pType === 'renovacion' ||
+          pType.includes('renov') ||
+          Number(p.installmentNumber) === 999 ||
+          pStatus === 'LIQUIDADO_POR_RENOVACION' ||
+          pStatus.includes('RENOV')
+        );
+        const isRealPayment = Number(p.amount || 0) > 0 && !isInitPlaceholder && !isCanceled && !isMoraLoss && !isRenewalCrossEntry;
 
         if (isRealPayment) {
           totalAbonosReales += Math.round(parseFloat(p.amount) || 0);
@@ -10507,16 +10529,17 @@ return {
             const isSalida = typeStr === 'salida' || typeStr === 'egreso' || typeStr === 'retiro' || typeStr === 'out';
             const amount = Math.abs(Math.round(Number(m.amount || m.monto || 0)));
             const concept = String(m.concept || m.concepto || m.description || '').toLowerCase();
-            const isRenov = (m.id && String(m.id).startsWith('mov_renov_in_')) || concept.includes('renovac') || concept.includes('renovación');
+            const idStr = String(m.id || '').toLowerCase();
+            const isRenov = idStr.startsWith('mov_renov_') || m.is_renewal === true || m.is_renewal === 'true' || concept.includes('renov') || concept.includes('retanqueo');
 
             if (isEntrada) {
-              const isInjection = concept.includes('inyecc') || concept.includes('inyección') || concept.includes('inyeccion') || concept.includes('capital') || String(m.id || '').startsWith('inj_') || (!concept && !m.description && !m.concepto);
+              const isInjection = concept.includes('inyecc') || concept.includes('inyección') || concept.includes('inyeccion') || concept.includes('capital') || idStr.startsWith('inj_') || idStr.startsWith('mov_inj_') || (!concept && !m.description && !m.concepto);
               
               if (!isRenov && !isInjection) {
                 totalMovimientosEntrada += amount;
               }
             } else if (isSalida) {
-              const isInjectionSalida = concept.includes('inyecc') || concept.includes('inyección') || concept.includes('inyeccion') || concept.includes('capital') || String(m.id || '').startsWith('inj_') || String(m.id || '').startsWith('mov_inj_');
+              const isInjectionSalida = concept.includes('inyecc') || concept.includes('inyección') || concept.includes('inyeccion') || concept.includes('capital') || idStr.startsWith('inj_') || idStr.startsWith('mov_inj_');
               if (!concept.includes('desembolso') && !concept.includes('cartón') && !concept.includes('carton') && !isRenov && !isInjectionSalida) {
                 totalMovimientosSalida += amount;
               }
@@ -10658,13 +10681,28 @@ return {
           .map(c => String(c.cedula))
       );
 
-      // Cobrado en la jornada operativa (Ciclo 6:00 AM a 5:59 AM, EXCLUYENDO transacciones de clientes en Lista Negra o liquidaciones por mora)
+      // Cobrado en la jornada operativa (Ciclo 6:00 AM a 5:59 AM, EXCLUYENDO clientes en Lista Negra,
+      // liquidaciones por mora, placeholders pay_init_/pend_, y el cruce contable pay_renov_ que ya descuenta net_cash)
       const todaysPayments = payments.filter(p => {
          const hasExactTimestamp = !!(p.created_at || p.fecha_pago || p.fecha);
          const isDateValid = hasExactTimestamp
            ? (isDateInShift(p.created_at, false) || isDateInShift(p.fecha_pago, false) || isDateInShift(p.fecha, false))
            : isDateInShift(p.date, false);
          if (!isDateValid) return false;
+
+         const pId = String(p.id || '').trim().toLowerCase();
+         const pStatusUpper = String(p.status || '').trim().toUpperCase();
+         const pTypeLower = String(p.payment_type || '').trim().toLowerCase();
+         const isInitPlaceholder = pId.startsWith('pay_init_') || pId.startsWith('pend_');
+         const isRenewalCrossEntry = (
+           pId.startsWith('pay_renov_') ||
+           pTypeLower === 'renovacion' ||
+           pTypeLower.includes('renov') ||
+           Number(p.installmentNumber) === 999 ||
+           pStatusUpper === 'LIQUIDADO_POR_RENOVACION' ||
+           pStatusUpper.includes('RENOV')
+         );
+         if (isInitPlaceholder || isRenewalCrossEntry) return false;
          
          const pAgentNameLower = (p.agentName || '').trim().toLowerCase();
          const isMine = (currentUser.role === 'Usuario Supervisor' || currentUser.role === 'supervisor')
@@ -10675,12 +10713,11 @@ return {
                 (agentNameLower && pAgentNameLower === agentNameLower) ||
                 (supId && p.supervisor_id === supId)
               );
-         const isRealPayment = Number(p.amount) > 0 && p.status !== 'Pendiente' && p.status !== 'No Pago';
+         const isRealPayment = Number(p.amount) > 0 && pStatusUpper !== 'PENDIENTE' && pStatusUpper !== 'NO PAGO' && !pStatusUpper.includes('CANCEL') && !pStatusUpper.includes('RECHAZ');
          const pCedula = String(p.clientCedula || p.client_cedula || p.cedula || '');
          const isRehabPayment = p.payment_type === 'Rehabilitacion_Lista_Negra' || p.payment_type === 'Liquidacion_Mora' || (p.id && (String(p.id).startsWith('pay_rehab_') || String(p.id).startsWith('pay_liq_')));
          const isBlacklistedClient = blacklistedCedulas.has(pCedula);
 
-         const pStatusUpper = String(p.status || '').toUpperCase();
          const isMoraPayment = pStatusUpper.includes('MORA') || 
                                pStatusUpper.includes('LIQUIDADO_MORA') || 
                                pStatusUpper.includes('NEGRA') ||
@@ -10710,6 +10747,19 @@ return {
          return belongsToAgent;
       });
 
+      const resolveDailyNetCash = (c) => {
+        const monto = Math.round(Number(c.monto_prestado || c.amount || 0));
+        const discount = Math.round(Number(c.discount_amount || c.descuento || 0));
+        const rollover = Math.round(Number(c.rollover_amount || c.saldo_anterior || 0));
+        const computed = Math.max(0, monto - discount - rollover);
+        const hasNet = c.net_cash !== undefined && c.net_cash !== null && !isNaN(Number(c.net_cash));
+        if (!hasNet) return computed;
+        const rawNet = Math.max(0, Math.round(Number(c.net_cash)));
+        if (rawNet === 0 && computed > 0) return computed;
+        if (rollover > 0 && rawNet > computed) return computed;
+        return rawNet;
+      };
+
       let secondaryCartonesToday = [];
       try {
         const supabase = await initSupabase();
@@ -10718,12 +10768,16 @@ return {
           q = q.eq('supervisor_id', currentUser.username);
         } else if (currentUser.routeId) {
           q = q.eq('route_id', currentUser.routeId);
+        } else if (supId) {
+          q = q.eq('supervisor_id', supId);
         } else {
           q = q.eq('agent_id', agentId);
         }
         const { data: cartonesData } = await q;
         if (cartonesData && cartonesData.length > 0) {
           secondaryCartonesToday = cartonesData.filter(c => {
+            const rawEstado = String(c.estado || c.status || '').trim().toLowerCase();
+            if (rawEstado.includes('cancelad') || rawEstado.includes('rechazad')) return false;
             return isDateInShift(c.fecha_apertura, false) || isDateInShift(c.fecha_inicio, false) || isDateInShift(c.created_at, false);
           });
         }
@@ -10731,31 +10785,24 @@ return {
         // cartones query fallback
       }
 
-      let totalLent = Math.round(todaysClients.reduce((acc, c) => {
-        const monto = Math.round(Number(c.amount || c.monto_prestado || 0));
-        const discount = Math.round(Number(c.discount_amount || c.descuento || 0));
-        const rollover = Math.round(Number(c.rollover_amount || c.saldo_anterior || 0));
-        const net = (c.net_cash !== undefined && c.net_cash !== null && !isNaN(Number(c.net_cash)))
-          ? Math.round(Number(c.net_cash))
-          : Math.max(0, monto - discount - rollover);
-        return acc + net;
-      }, 0));
-      let totalDiscounts = Math.round(todaysClients.reduce((acc, c) => acc + this.getRetainedFeesFromCredit(c), 0));
-
+      let totalLent = 0;
+      let totalDiscounts = 0;
       if (secondaryCartonesToday.length > 0) {
+        const cartonCedulasToday = new Set();
         secondaryCartonesToday.forEach(sc => {
-          const alreadyInClients = todaysClients.some(tc => String(tc.cedula) === String(sc.cliente_id));
-          if (!alreadyInClients) {
-            const monto = Math.round(Number(sc.monto_prestado || sc.amount || 0));
-            const discount = Math.round(Number(sc.discount_amount || sc.descuento || 0));
-            const rollover = Math.round(Number(sc.rollover_amount || sc.saldo_anterior || 0));
-            const net = (sc.net_cash !== undefined && sc.net_cash !== null && !isNaN(Number(sc.net_cash)))
-              ? Math.round(Number(sc.net_cash))
-              : Math.max(0, monto - discount - rollover);
-            totalLent += net;
-            totalDiscounts += Math.round(Number(sc.discount_amount) || 0);
+          cartonCedulasToday.add(String(sc.cliente_id || sc.client_id || '').trim());
+          totalLent += resolveDailyNetCash(sc);
+          totalDiscounts += Math.round(Number(sc.discount_amount) || 0);
+        });
+        todaysClients.forEach(tc => {
+          if (!cartonCedulasToday.has(String(tc.cedula || '').trim())) {
+            totalLent += resolveDailyNetCash(tc);
+            totalDiscounts += this.getRetainedFeesFromCredit(tc);
           }
         });
+      } else {
+        totalLent = Math.round(todaysClients.reduce((acc, c) => acc + resolveDailyNetCash(c), 0));
+        totalDiscounts = Math.round(todaysClients.reduce((acc, c) => acc + this.getRetainedFeesFromCredit(c), 0));
       }
 
       // Movimientos de caja en la jornada operativa
@@ -10765,18 +10812,21 @@ return {
       const totalIn = Math.round(todaysMovements.filter(m => {
         if (m.type !== 'entrada') return false;
         const concept = String(m.concept || m.concepto || m.description || '').toLowerCase();
-        const idStr = String(m.id || '');
-        const isRenov = idStr.startsWith('mov_renov_in_') || concept.includes('renovac') || concept.includes('renovación');
-        const isInjection = concept.includes('inyecc') || concept.includes('inyección') || concept.includes('inyeccion') || concept.includes('capital') || idStr.startsWith('inj_') || (!concept && !m.description && !m.concepto);
+        const idStr = String(m.id || '').toLowerCase();
+        const isRenov = idStr.startsWith('mov_renov_') || m.is_renewal === true || m.is_renewal === 'true' || concept.includes('renov') || concept.includes('retanqueo');
+        const isInjection = concept.includes('inyecc') || concept.includes('inyección') || concept.includes('inyeccion') || concept.includes('capital') || idStr.startsWith('inj_') || idStr.startsWith('mov_inj_') || (!concept && !m.description && !m.concepto);
         return !isInjection && !isRenov;
       }).reduce((acc, m) => acc + Math.round(Number(m.amount) || 0), 0));
       const totalOut = Math.round(todaysMovements.filter(m => {
         const typeStr = String(m.type || m.tipo || '').toLowerCase();
-        return typeStr === 'salida' || typeStr === 'egreso' || typeStr === 'retiro' || typeStr === 'out';
+        const concept = String(m.concept || m.concepto || m.description || '').toLowerCase();
+        const idStr = String(m.id || '').toLowerCase();
+        const isRenov = idStr.startsWith('mov_renov_') || m.is_renewal === true || m.is_renewal === 'true' || concept.includes('renov') || concept.includes('retanqueo');
+        return !isRenov && (typeStr === 'salida' || typeStr === 'egreso' || typeStr === 'retiro' || typeStr === 'out');
       }).reduce((acc, m) => acc + Math.abs(Math.round(Number(m.amount || m.monto) || 0)), 0));
       
       // Efectivo Disponible / Liquidez Diaria en Caja calculada dinámicamente según la nueva arquitectura
-      const onHand = Math.round(await this.getLiquidCash(currentUser.routeId));
+      const onHand = Math.round(await this.getLiquidCash(currentUser.routeId, currentUser, true));
 
       return {
         baseCapital: Math.round(baseCapital),
