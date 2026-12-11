@@ -756,6 +756,7 @@ window.applyDynamicTheme = function() {
       authPortalBadge.className = 'auth-portal-badge auth-portal-badge--independent';
     }
     if (authTitle) {
+      authTitle.className = 'auth-portal-title auth-portal-title--compact';
       authTitle.innerHTML = 'Portal <span id="auth-title-brand" class="auth-portal-highlight auth-portal-highlight--independent">Agente Independiente</span>';
     }
     if (authSubtitle) {
@@ -768,6 +769,7 @@ window.applyDynamicTheme = function() {
       authPortalBadge.className = 'auth-portal-badge auth-portal-badge--commerce';
     }
     if (authTitle) {
+      authTitle.className = 'auth-portal-title auth-portal-title--compact';
       authTitle.innerHTML = 'Portal <span id="auth-title-brand" class="auth-portal-highlight auth-portal-highlight--commerce">Comercio o Tienda</span>';
     }
     if (authSubtitle) {
@@ -780,6 +782,7 @@ window.applyDynamicTheme = function() {
       authPortalBadge.className = 'auth-portal-badge auth-portal-badge--supervisor';
     }
     if (authTitle) {
+      authTitle.className = 'auth-portal-title';
       authTitle.innerHTML = 'Portal del <span id="auth-title-brand" class="auth-portal-highlight auth-portal-highlight--supervisor">Supervisor</span>';
     }
     if (authSubtitle) {

@@ -4309,10 +4309,23 @@ header span[id*="vigencia"] {
 .auth-portal-title {
   color: var(--text-primary);
   font-weight: 800;
-  font-size: clamp(1.6rem, 4.5vw, 1.95rem);
+  font-size: clamp(1.25rem, 4.8vw, 1.75rem);
   line-height: 1.2;
   letter-spacing: -0.02em;
   margin: 0;
+  white-space: nowrap;
+}
+
+.auth-portal-title--compact {
+  font-size: clamp(1.02rem, 4.1vw, 1.48rem);
+  letter-spacing: -0.025em;
+}
+
+@media (max-width: 340px) {
+  .auth-portal-title {
+    white-space: normal;
+    text-wrap: balance;
+  }
 }
 
 .auth-portal-highlight {
