@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9014">
+  <link rel="stylesheet" href="css/style.css?v=9015">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -534,10 +534,11 @@
     <!-- 1. MÓDULO DE AUTENTICACIÓN (LOGIN / REGISTRO) -->
     <section id="view-auth" class="view-section active">
       <div class="auth-wrapper card">
-        <div class="auth-header" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; margin-bottom: 2rem;">
+        <div class="auth-header" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; margin-bottom: 1.75rem;">
           <!-- Logo Isotipo BulaPay (Sin Texto) -->
-          <img src="assets/logo.png?v=9009" alt="BulaPay Logo" style="display: block; width: 210px; max-width: 90%; height: auto; object-fit: contain; margin-bottom: 0.5rem; mix-blend-mode: multiply;">
-          <h2 id="auth-title" style="color: var(--text-primary); font-weight: 800; font-size: 1.8rem; margin-bottom: 0;">Ingresar a <span id="auth-title-brand" style="color: #10b981; font-weight: 800;">BulaPay</span></h2>
+          <img src="assets/logo.png?v=9009" alt="BulaPay Logo" style="display: block; width: 210px; max-width: 90%; height: auto; object-fit: contain; margin-bottom: 0.25rem; mix-blend-mode: multiply;">
+          <span id="auth-portal-badge" class="auth-portal-badge auth-portal-badge--supervisor">🛡️ PORTAL DEL SUPERVISOR</span>
+          <h2 id="auth-title" class="auth-portal-title">Portal del <span id="auth-title-brand" class="auth-portal-highlight auth-portal-highlight--supervisor">Supervisor</span></h2>
           <p id="auth-subtitle" style="color: var(--text-secondary); margin-bottom: 0;">Administración de Cartera y Logística de Rutas</p>
         </div>
 
@@ -663,10 +664,11 @@
     <!-- 1B. MÓDULO DE AUTENTICACIÓN PARA AGENTE (SOLO LOGIN) -->
     <section id="view-agent-login" class="view-section">
       <div class="auth-wrapper card">
-        <div class="auth-header">
-          <img src="assets/logo.png?v=9009" alt="BulaPay Logo" style="display: block; width: 210px; max-width: 90%; height: auto; object-fit: contain; margin: 0 auto 1rem auto; mix-blend-mode: multiply;">
-          <h2 class="title-gradient">Portal de Agentes</h2>
-          <p style="color: var(--text-secondary); margin-bottom: 1rem;">Inicio de Sesión Autorizado</p>
+        <div class="auth-header" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; margin-bottom: 1.75rem;">
+          <img src="assets/logo.png?v=9009" alt="BulaPay Logo" style="display: block; width: 210px; max-width: 90%; height: auto; object-fit: contain; margin-bottom: 0.25rem; mix-blend-mode: multiply;">
+          <span id="agent-login-portal-badge" class="auth-portal-badge auth-portal-badge--route">🛵 PORTAL AGENTE DE RUTA</span>
+          <h2 id="agent-login-title" class="auth-portal-title">Portal <span class="auth-portal-highlight auth-portal-highlight--route">Agente de Ruta</span></h2>
+          <p style="color: var(--text-secondary); margin-bottom: 0;">Inicio de Sesión Autorizado</p>
         </div>
 
         <!-- Formulario Iniciar Sesión Agente -->
@@ -2330,7 +2332,7 @@
   <script src="js/customer.js?v=11058"></script>
   <script src="js/superadmin.js?v=11053"></script>
   <!-- Controlador Principal -->
-  <script src="js/app.js?v=11053"></script>
+  <script src="js/app.js?v=11054"></script>
 
   <!-- MODAL DE RECIBO DIGITAL (GLOBAL / COMPARTIDO) -->
   <div class="receipt-overlay" id="receipt-modal">

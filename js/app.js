@@ -745,22 +745,53 @@ window.applyDynamicTheme = function() {
   document.documentElement.style.setProperty('--accent', accentColor);
   document.documentElement.style.setProperty('--border-color-focus', borderColorFocus);
 
-  // Actualizar títulos e indicaciones dinámicamente si los elementos existen
-  const authTitleBrand = document.getElementById('auth-title-brand');
+  // Actualizar títulos y distintivos visuales dinámicamente según el portal
+  const authPortalBadge = document.getElementById('auth-portal-badge');
+  const authTitle = document.getElementById('auth-title');
   const authSubtitle = document.getElementById('auth-subtitle');
-  
-  if (authSubtitle) {
-    if (role === 'supervisor') {
-      authSubtitle.innerText = 'Administración de Cartera y Logística de Rutas';
-    } else {
-      authSubtitle.innerText = `Ingreso - ${roleLabel}`;
+
+  if (role === 'independent') {
+    if (authPortalBadge) {
+      authPortalBadge.textContent = '💼 PORTAL AGENTE INDEPENDIENTE';
+      authPortalBadge.className = 'auth-portal-badge auth-portal-badge--independent';
+    }
+    if (authTitle) {
+      authTitle.innerHTML = 'Portal <span id="auth-title-brand" class="auth-portal-highlight auth-portal-highlight--independent">Agente Independiente</span>';
+    }
+    if (authSubtitle) {
+      authSubtitle.textContent = '';
+      authSubtitle.style.display = 'none';
+    }
+  } else if (role === 'commerce') {
+    if (authPortalBadge) {
+      authPortalBadge.textContent = '🏪 OTRO COMERCIO O TIENDA';
+      authPortalBadge.className = 'auth-portal-badge auth-portal-badge--commerce';
+    }
+    if (authTitle) {
+      authTitle.innerHTML = 'Portal <span id="auth-title-brand" class="auth-portal-highlight auth-portal-highlight--commerce">Comercio o Tienda</span>';
+    }
+    if (authSubtitle) {
+      authSubtitle.textContent = '';
+      authSubtitle.style.display = 'none';
+    }
+  } else {
+    if (authPortalBadge) {
+      authPortalBadge.textContent = '🛡️ PORTAL DEL SUPERVISOR';
+      authPortalBadge.className = 'auth-portal-badge auth-portal-badge--supervisor';
+    }
+    if (authTitle) {
+      authTitle.innerHTML = 'Portal del <span id="auth-title-brand" class="auth-portal-highlight auth-portal-highlight--supervisor">Supervisor</span>';
+    }
+    if (authSubtitle) {
+      authSubtitle.textContent = 'Administración de Cartera y Logística de Rutas';
+      authSubtitle.style.display = '';
     }
   }
 
-  // Soporte para el subtítulo del Portal de Agentes
+  // Mantener el subtítulo limpio en el Portal Agente de Ruta (#view-agent-login)
   const agentLoginSubtitle = document.querySelector('#view-agent-login .auth-header p');
   if (agentLoginSubtitle) {
-    agentLoginSubtitle.innerText = `Inicio de Sesión Autorizado - ${roleLabel}`;
+    agentLoginSubtitle.textContent = 'Inicio de Sesión Autorizado';
   }
 };
 

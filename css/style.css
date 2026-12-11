@@ -4261,3 +4261,76 @@ header span[id*="vigencia"] {
     font-size: 0.74rem;
   }
 }
+
+
+/* ==========================================================================
+   DISTINTIVOS VISUALES Y TÍTULOS DE PORTALES DE INICIO DE SESIÓN
+   ========================================================================== */
+.auth-portal-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.42rem 1rem;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  transition: var(--transition-smooth);
+}
+
+.auth-portal-badge--supervisor {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border: 1.5px solid rgba(16, 185, 129, 0.35);
+}
+
+.auth-portal-badge--independent {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  border: 1.5px solid rgba(217, 119, 6, 0.38);
+}
+
+.auth-portal-badge--route {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  border: 1.5px solid rgba(37, 99, 235, 0.35);
+}
+
+.auth-portal-badge--commerce {
+  background: rgba(249, 115, 22, 0.14);
+  color: #c2410c;
+  border: 1.5px solid rgba(234, 88, 12, 0.35);
+}
+
+.auth-portal-title {
+  color: var(--text-primary);
+  font-weight: 800;
+  font-size: clamp(1.6rem, 4.5vw, 1.95rem);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.auth-portal-highlight {
+  font-weight: 800;
+}
+
+.auth-portal-highlight--supervisor {
+  color: #10b981;
+}
+
+.auth-portal-highlight--independent {
+  color: #d97706;
+}
+
+.auth-portal-highlight--route {
+  color: #2563eb;
+}
+
+.auth-portal-highlight--commerce {
+  color: #ea580c;
+}
