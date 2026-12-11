@@ -2559,7 +2559,7 @@ const db = {
         if (!c || !cartonBelongsToAgent(c)) return;
         const rawEst = String(c.estado || c.status || '').trim().toLowerCase();
         const rollover = Math.round(Number(c.saldo_anterior || c.rollover_amount || 0));
-        const isNewRenovCarton = (rawEst === 'activo_por_renovacion' || rollover > 0);
+        const isNewRenovCarton = (rawEst === 'activo_por_renovacion' || rawEst === 'activo por renovacion' || rollover > 0);
         if (!isNewRenovCarton) return;
 
         // Un cartón nuevo de renovación debe haberse CREADO/ABIERTO estrictamente en la jornada operativa actual
@@ -3964,6 +3964,9 @@ const db = {
           if (!c) return true;
           const est = String(c.estado || '').trim().toLowerCase();
           const st = String(c.status || '').trim().toLowerCase();
+          if (est === 'activo por renovacion' || est === 'activo_por_renovacion' || st === 'activo por renovacion' || st === 'activo_por_renovacion') {
+            return false;
+          }
           const reason = String(c.liquidation_reason || c.motivo || '').trim().toLowerCase();
           const checkClosedToken = (val) => (
             val.includes('liquidado') ||
@@ -3979,7 +3982,7 @@ const db = {
           return false;
         };
 
-        const activeStates = new Set(['activo', 'activo_por_renovacion', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+        const activeStates = new Set(['activo', 'activo_por_renovacion', 'activo por renovacion', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
         const cartonesData = (allCartones || []).filter(c => {
           if (!c || isCartonClosedOrLoss(c)) return false;
           const st = String(c.estado || c.status || '').trim().toLowerCase();
@@ -4597,7 +4600,7 @@ const db = {
     // 3. Filtrar únicamente cartones activos
     const activeCartons = userCartons.filter(c => {
       const st = String(c.estado || c.status || '').trim().toLowerCase();
-      return st === 'activo' || st === 'activo_por_renovacion';
+      return st === 'activo' || st === 'activo_por_renovacion' || st === 'activo por renovacion';
     });
 
     const activeDetails = [];
@@ -4723,7 +4726,7 @@ const db = {
     userCartons.forEach(carton => {
       const rawSt = String(carton.estado || carton.status || '').trim().toLowerCase();
 
-      if (rawSt === 'activo' || rawSt === 'activo_por_renovacion') {
+      if (rawSt === 'activo' || rawSt === 'activo_por_renovacion' || rawSt === 'activo por renovacion') {
         return;
       }
 
@@ -6201,7 +6204,7 @@ return {
         .eq('cliente_id', String(cedula).trim())
         .order('created_at', { ascending: false });
 
-      const activeStatesSet = new Set(['activo', 'activo_por_renovacion', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+      const activeStatesSet = new Set(['activo', 'activo_por_renovacion', 'activo por renovacion', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
       let carton = null;
       if (cartonsData && cartonsData.length > 0) {
         // Priorizar cartones con estado operativo activo o vencido
@@ -6529,7 +6532,7 @@ return {
     const rolloverVal = Math.round(Number(client.rollover_amount || client.saldo_anterior || 0));
     const discountVal = Math.round(Number(client.discount_amount || client.descuento || 0));
     const isRenov = client.isRenewal || client.is_renewal || rolloverVal > 0;
-    const cartonState = isRenov ? 'activo_por_renovacion' : 'activo';
+    const cartonState = isRenov ? 'ACTIVO POR RENOVACION' : 'activo';
     const newTotalDebt = Math.round(Number(client.totalDebt || client.monto_total || (montoPrestado ? montoPrestado * 1.2 : 0)));
     const newOutstanding = Math.round(Number(client.outstanding || newTotalDebt));
     const installmentsCount = Number(client.installmentsCount || client.installments_count || 30);
@@ -6695,7 +6698,7 @@ return {
       carton_id: newCartonUuid,
       numero_carton: newNumeroCarton,
       credit_id: newCreditId,
-      status: 'Activo',
+      status: isRenov ? 'ACTIVO POR RENOVACION' : 'Activo',
       estado: cartonState
     };
   },
@@ -6765,7 +6768,7 @@ return {
     const rolloverVal = Math.round(Number(payload.rollover_amount || payload.saldo_anterior || payload.old_outstanding || 0));
     const discountVal = Math.round(Number(payload.discount_amount || payload.descuento || 0));
     const isRenov = !!(payload.isRenewal || payload.is_renewal || rolloverVal > 0 || String(payload.status || '').toLowerCase().includes('renov'));
-    const newState = isRenov ? 'activo_por_renovacion' : 'activo';
+    const newState = isRenov ? 'ACTIVO POR RENOVACION' : 'activo';
     const newTotalDebt = Math.round(Number(payload.totalDebt || 0));
     const newMontoPrestado = Math.round(Number(payload.amount || payload.monto_prestado || 0));
     const netCashVal = (payload.net_cash !== undefined && payload.net_cash !== null && !isNaN(Number(payload.net_cash)))
@@ -6836,8 +6839,8 @@ return {
             numero_carton: newNumeroCarton,
             fecha_apertura: nowIso,
             created_at: nowIso,
-            estado: 'activo_por_renovacion',
-            status: 'activo_por_renovacion',
+            estado: 'ACTIVO POR RENOVACION',
+            status: 'ACTIVO POR RENOVACION',
             monto_prestado: newMontoPrestado,
             total_debt: newTotalDebt,
             outstanding: newTotalDebt,
@@ -6921,12 +6924,27 @@ return {
         targetOldIds.add(String(payload.old_numero_carton).trim());
       }
 
-      if (rpcSucceeded && payload.old_carton_id) {
+      if (rpcSucceeded && payload.old_carton_id && String(payload.old_carton_id).trim() !== String(newCartonUuid || '').trim()) {
         try {
           await supabase
             .from('cartones')
             .update({ estado: 'RENOVADO', status: 'RENOVADO', outstanding: 0, fecha_cierre: nowIso, liquidation_reason: 'Renovación', updated_at: nowIso })
             .eq('id', String(payload.old_carton_id).trim());
+        } catch (_) {}
+      }
+
+      if (rpcSucceeded && newCartonUuid) {
+        try {
+          const { error: errNewState } = await supabase
+            .from('cartones')
+            .update({ estado: 'ACTIVO POR RENOVACION', status: 'ACTIVO POR RENOVACION', updated_at: nowIso })
+            .eq('id', String(newCartonUuid).trim());
+          if (errNewState) {
+            await supabase
+              .from('cartones')
+              .update({ estado: 'ACTIVO POR RENOVACION' })
+              .eq('id', String(newCartonUuid).trim());
+          }
         } catch (_) {}
       }
 
@@ -6972,7 +6990,11 @@ return {
               .select('id, numero_carton, estado, outstanding')
               .eq('cliente_id', cedStr);
             (activeOldRows || []).forEach(r => {
-              if (r && r.id && String(r.id) !== String(newCartonUuid)) {
+              if (!r || !r.id || String(r.id) === String(newCartonUuid)) return;
+              const rEst = String(r.estado || '').trim().toLowerCase();
+              const isExplicitOld = payload.old_carton_id && String(r.id).trim() === String(payload.old_carton_id).trim();
+              const isOpenActive = rEst === 'activo' || rEst === 'activo_por_renovacion' || rEst === 'activo por renovacion' || rEst === 'vencido' || rEst === 'en mora' || rEst === 'mora' || rEst === 'atrasado' || rEst === 'demorado' || rEst === 'pendiente';
+              if (isExplicitOld || isOpenActive) {
                 targetOldIds.add(String(r.id).trim());
               }
             });
@@ -7048,7 +7070,8 @@ return {
             numero_carton: newNumeroCarton,
             fecha_apertura: nowIso,
             monto_prestado: newMontoPrestado,
-            estado: 'activo_por_renovacion',
+            estado: 'ACTIVO POR RENOVACION',
+            status: 'ACTIVO POR RENOVACION',
             saldo_anterior: rolloverVal,
             rollover_amount: rolloverVal,
             total_debt: newTotalDebt,
@@ -7069,8 +7092,9 @@ return {
             .select();
 
           if (cartonErr) {
-            console.warn("⚠️ Reintentando inserción de nuevo cartón sin rollover_amount...", cartonErr);
+            console.warn("⚠️ Reintentando inserción de nuevo cartón sin rollover_amount/status...", cartonErr);
             delete cartonPayload.rollover_amount;
+            delete cartonPayload.status;
             const { data: retryData, error: retryErr } = await supabase
               .from('cartones')
               .insert([cartonPayload])
@@ -7330,7 +7354,9 @@ return {
       saldo_anterior: rolloverVal,
       net_cash: netCashVal,
       outstanding: newTotalDebt, 
-      totalDebt: newTotalDebt, 
+      totalDebt: newTotalDebt,
+      estado: newState,
+      status: isRenov ? 'ACTIVO POR RENOVACION' : 'Activo',
       created_at: nowIso 
     };
   },
@@ -7467,7 +7493,7 @@ return {
           .from('cartones')
           .select('*')
           .eq('cliente_id', cedStr)
-          .in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente', 'liquidado'])
+          .in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente', 'liquidado'])
           .order('created_at', { ascending: false })
           .limit(1);
 
@@ -7481,7 +7507,7 @@ return {
             .from('cartones')
             .select('*')
             .eq('cliente_id', cedStr)
-            .in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente', 'liquidado'])
+            .in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente', 'liquidado'])
             .order('created_at', { ascending: false })
             .limit(1);
           if (cDataFallback && cDataFallback.length > 0) activeCarton = cDataFallback[0];
@@ -7866,7 +7892,7 @@ return {
           .from('cartones')
           .select('id')
           .eq('cliente_id', cedStr)
-          .in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente', 'liquidado'])
+          .in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente', 'liquidado'])
           .order('created_at', { ascending: false });
 
         if (currentAgentId && currentUser && (currentUser.role === 'Agente de Ruta' || currentUser.role === 'agent' || currentUser.role === 'Agente Independiente')) {
@@ -8520,15 +8546,20 @@ return {
     const outstanding = Number(client.outstanding ?? client.saldo_restante ?? client.totalDebt ?? client.total_debt ?? 0);
 
     // Campañas liquidadas / canceladas / paz y salvo nunca están en mora
+    // Nota: 'activo por renovacion' / 'activo_por_renovacion' SÍ es un cartón activo y entra en validación de vencimiento.
     const rawEstado = String(client.estado || client.status || '').trim().toLowerCase();
+    const isActiveRenewed = rawEstado === 'activo por renovacion' || rawEstado === 'activo_por_renovacion';
     const isClosedOrLiquidated = (
       outstanding <= 0 ||
-      rawEstado.includes('liquidado') ||
-      rawEstado.includes('cancelad') ||
-      rawEstado.includes('pagad') ||
-      rawEstado.includes('paz_y_salvo') ||
-      rawEstado.includes('cerrad') ||
-      rawEstado.includes('castigado')
+      (!isActiveRenewed && (
+        rawEstado === 'renovado' ||
+        rawEstado.includes('liquidado') ||
+        rawEstado.includes('cancelad') ||
+        rawEstado.includes('pagad') ||
+        rawEstado.includes('paz_y_salvo') ||
+        rawEstado.includes('cerrad') ||
+        rawEstado.includes('castigado')
+      ))
     );
 
     // Vencido por mora: Superó el plazo de 30 cuotas + 5 días de gabela con saldo pendiente
@@ -9218,7 +9249,7 @@ return {
       let qAct = supabase
         .from('cartones')
         .select('*')
-        .in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'vencido', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+        .in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
       if (!scope.isMaster && supId) {
         qAct = qAct.eq('supervisor_id', supId);
       } else if (!scope.isMaster && targetRouteIdStr) {
@@ -9510,7 +9541,7 @@ return {
       }
       if (!targetCarton && cedula) {
         try {
-          const { data: cData } = await supabase.from('cartones').select('*').eq('cliente_id', String(cedula)).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']).order('created_at', { ascending: false }).limit(1).maybeSingle();
+          const { data: cData } = await supabase.from('cartones').select('*').eq('cliente_id', String(cedula)).in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']).order('created_at', { ascending: false }).limit(1).maybeSingle();
           if (cData) targetCarton = cData;
         } catch(e){}
       }
@@ -9594,7 +9625,7 @@ return {
         }
         if (cedStr) {
           const { error: errCCed } = await this._updateCartonesSafe((q) => {
-            let qry = q.eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+            let qry = q.eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
             if (!scope.isMaster && supIdForScope) qry = qry.eq('supervisor_id', supIdForScope);
             return qry;
           }, cartonUpdatePayload);
@@ -9639,7 +9670,7 @@ return {
             await this._updateCartonesSafe((q) => {
               let qry = cartonId
                 ? q.eq('id', String(cartonId))
-                : q.eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
+                : q.eq('cliente_id', cedStr).in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente']);
               if (!scope.isMaster && supIdForScope) qry = qry.eq('supervisor_id', supIdForScope);
               return qry;
             }, {

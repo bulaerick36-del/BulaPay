@@ -2111,7 +2111,7 @@ const supervisorModule = {
           .from('cartones')
           .select('*')
           .eq('cliente_id', cedStr)
-          .in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'Activo', 'Activo_Por_Renovacion'])
+          .in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion'])
           .order('created_at', { ascending: false });
 
         if (!auditScope.isMaster && auditScope.supId) {
@@ -4315,7 +4315,7 @@ const supervisorModule = {
           return nRollover > 0 && renovPayAmount > 0 && nRollover === renovPayAmount;
         }) || candidateNewCartons.find(nc => {
           const nEst = String(nc.estado || nc.status || '').trim().toLowerCase();
-          return nEst === 'activo_por_renovacion' || nEst.includes('renov');
+          return nEst === 'activo_por_renovacion' || nEst === 'activo por renovacion' || nEst.includes('renov');
         }) || candidateNewCartons[0] || null;
       }
 
@@ -5474,7 +5474,7 @@ const supervisorModule = {
       const renovCartonesToday = cartonesToday.filter(c => {
         const cEstado = String(c.estado || c.status || '').trim().toLowerCase();
         const rollover = Number(c.saldo_anterior || c.rollover_amount || 0);
-        return cEstado === 'activo_por_renovacion' || rollover > 0;
+        return cEstado === 'activo_por_renovacion' || cEstado === 'activo por renovacion' || rollover > 0;
       });
 
       paymentsToday.forEach(p => {
@@ -5545,7 +5545,7 @@ const supervisorModule = {
         if (cId && matchedRenewalCartonIds.has(cId)) return;
         const cEstado = String(c.estado || c.status || '').trim().toLowerCase();
         const rollover = Number(c.saldo_anterior || c.rollover_amount || 0);
-        const isRenovCarton = cEstado === 'activo_por_renovacion' || rollover > 0;
+        const isRenovCarton = cEstado === 'activo_por_renovacion' || cEstado === 'activo por renovacion' || rollover > 0;
         const cTime = getTimestampMs(c, ['created_at', 'fecha_apertura']);
 
         feedItems.push({
@@ -6159,7 +6159,7 @@ const supervisorModule = {
 
         const cEstado = String(c.estado || c.status || '').trim().toLowerCase();
         const rollover = Math.round(Number(c.rollover_amount || c.saldo_anterior || 0));
-        if (rollover <= 0 && cEstado !== 'activo_por_renovacion') return;
+        if (rollover <= 0 && cEstado !== 'activo_por_renovacion' && cEstado !== 'activo por renovacion') return;
         if (rollover <= 0) return;
 
         const inWindow = (window.BulaPayDB && typeof window.BulaPayDB.isRecordInOperationalShift === 'function')

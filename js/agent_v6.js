@@ -788,7 +788,7 @@ const agentModule = {
                   await window.BulaPayDB._updateCartonesSafe((q) => (
                     cartonId
                       ? q.eq('id', String(cartonId))
-                      : q.eq('cliente_id', cedulaStr).in('estado', ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'])
+                      : q.eq('cliente_id', cedulaStr).in('estado', ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'])
                   ), postPayload);
                 } else {
                   await supabase.from('cartones').update(postPayload).eq('cliente_id', cedulaStr);
@@ -2768,15 +2768,20 @@ const agentModule = {
     const outstanding = Number(client.outstanding ?? client.saldo_restante ?? client.totalDebt ?? client.total_debt ?? 0);
 
     // Campañas liquidadas / canceladas / paz y salvo nunca están en mora
+    // Nota: 'activo por renovacion' / 'activo_por_renovacion' SÍ es un cartón activo y entra en validación de vencimiento.
     const rawEstado = String(client.estado || client.status || '').trim().toLowerCase();
+    const isActiveRenewed = rawEstado === 'activo por renovacion' || rawEstado === 'activo_por_renovacion';
     const isClosedOrLiquidated = (
       outstanding <= 0 ||
-      rawEstado.includes('liquidado') ||
-      rawEstado.includes('cancelad') ||
-      rawEstado.includes('pagad') ||
-      rawEstado.includes('paz_y_salvo') ||
-      rawEstado.includes('cerrad') ||
-      rawEstado.includes('castigado')
+      (!isActiveRenewed && (
+        rawEstado === 'renovado' ||
+        rawEstado.includes('liquidado') ||
+        rawEstado.includes('cancelad') ||
+        rawEstado.includes('pagad') ||
+        rawEstado.includes('paz_y_salvo') ||
+        rawEstado.includes('cerrad') ||
+        rawEstado.includes('castigado')
+      ))
     );
 
     // Vencido por mora: Superó el plazo de 30 cuotas + 5 días de gabela con saldo pendiente
@@ -2816,14 +2821,19 @@ const agentModule = {
     if (outstanding <= 0) return false;
 
     // REGLA CRÍTICA: Campañas liquidadas (por renovación, exitosas, pérdida, etc.) o canceladas NUNCA disparan la alerta
+    // Nota: 'activo por renovacion' / 'activo_por_renovacion' SÍ es un cartón activo y entra en evaluación de vencimiento / Lista Negra.
     const rawEstado = String(client.estado || client.status || '').trim().toLowerCase();
+    const isActiveRenewed = rawEstado === 'activo por renovacion' || rawEstado === 'activo_por_renovacion';
     if (
-      rawEstado.includes('liquidado') ||
-      rawEstado.includes('cancelad') ||
-      rawEstado.includes('pagad') ||
-      rawEstado.includes('paz_y_salvo') ||
-      rawEstado.includes('cerrad') ||
-      rawEstado.includes('castigado')
+      !isActiveRenewed && (
+        rawEstado === 'renovado' ||
+        rawEstado.includes('liquidado') ||
+        rawEstado.includes('cancelad') ||
+        rawEstado.includes('pagad') ||
+        rawEstado.includes('paz_y_salvo') ||
+        rawEstado.includes('cerrad') ||
+        rawEstado.includes('castigado')
+      )
     ) {
       return false;
     }
@@ -2899,8 +2909,9 @@ const agentModule = {
       // Filtrar créditos vigentes con saldo que pertenecen a la ruta o gestión del agente
       const myActiveCredits = activeCredits.filter(c => {
         if (!c) return false;
-        const st = String(c.estado || c.status || '').toLowerCase();
-        if (st.includes('liquidado') || st.includes('cancelad') || st.includes('pagad') || st.includes('castigado')) return false;
+        const st = String(c.estado || c.status || '').trim().toLowerCase();
+        const isActiveRenewed = st === 'activo por renovacion' || st === 'activo_por_renovacion';
+        if (!isActiveRenewed && (st === 'renovado' || st.includes('liquidado') || st.includes('cancelad') || st.includes('pagad') || st.includes('castigado'))) return false;
         const outstanding = Number(c.outstanding ?? c.saldo_restante ?? c.totalDebt ?? 0);
         if (outstanding <= 0) return false;
 
@@ -3118,8 +3129,8 @@ const agentModule = {
       }
       const { data: cartonesData } = await cartonQuery;
       const activeCarton = (cartonesData || []).find(c => {
-        const st = String(c.estado || c.status || '').toLowerCase();
-        return st === 'activo' || st === 'activo_por_renovacion' || st.includes('vencid') || st.includes('mora');
+        const st = String(c.estado || c.status || '').trim().toLowerCase();
+        return st === 'activo' || st === 'activo_por_renovacion' || st === 'activo por renovacion' || st.includes('vencid') || st.includes('mora');
       }) || (cartonesData || [])[0];
 
       let { data: clientData } = await supabase
@@ -3235,7 +3246,7 @@ const agentModule = {
       if (agentUsername) cartonUpdatePayload.agent_id = agentUsername;
 
       // Actualizar 'cartones' con el saldo pendiente real, estado 'liquidado_perdida' y vínculos obligatorios
-      const activeStatesForLiq = ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'];
+      const activeStatesForLiq = ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'];
       const updateCartonSafe = async (buildQ) => {
         if (window.BulaPayDB && typeof window.BulaPayDB._updateCartonesSafe === 'function') {
           return await window.BulaPayDB._updateCartonesSafe(buildQ, cartonUpdatePayload);
@@ -3358,7 +3369,7 @@ const agentModule = {
             updated_at: new Date().toISOString(),
             fecha_cierre: new Date().toISOString()
           };
-          const activeStatesPost = ['activo', 'activo_por_renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'];
+          const activeStatesPost = ['activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente'];
           const buildPostQ = (q) => {
             let qry = rawTargetCartonId
               ? q.eq('id', String(rawTargetCartonId))
@@ -5209,7 +5220,7 @@ const agentModule = {
         supervisor_id: supervisorId,
         isRenewal: !!this.isRenewalMode,
         is_renewal: !!this.isRenewalMode,
-        status: this.isRenewalMode ? 'activo_por_renovacion' : 'Activo'
+        status: this.isRenewalMode ? 'ACTIVO POR RENOVACION' : 'Activo'
       };
 
       const persistCapitalDeductionIfNeeded = async () => {
@@ -6235,8 +6246,8 @@ const agentModule = {
     const outstanding = Number(c.outstanding ?? c.saldo_restante ?? 0);
     if (outstanding <= 0) return false;
 
-    // Cartones activos, renovados, vencidos o en mora con deuda vigente
-    if (rawEstado === 'activo' || rawEstado === 'activo_por_renovacion' || rawEstado === 'vencido' || rawEstado === 'en mora' || rawEstado === 'mora' || rawEstado === 'atrasado' || rawStatus === 'ACTIVO' || rawStatus === 'ACTIVO_POR_RENOVACION' || rawStatus === 'VENCIDO') {
+    // Cartones activos, activos por renovación, vencidos o en mora con deuda vigente
+    if (rawEstado === 'activo' || rawEstado === 'activo_por_renovacion' || rawEstado === 'activo por renovacion' || rawEstado === 'vencido' || rawEstado === 'en mora' || rawEstado === 'mora' || rawEstado === 'atrasado' || rawStatus === 'ACTIVO' || rawStatus === 'ACTIVO_POR_RENOVACION' || rawStatus === 'ACTIVO POR RENOVACION' || rawStatus === 'VENCIDO') {
       return true;
     }
 

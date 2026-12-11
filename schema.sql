@@ -1227,7 +1227,7 @@ BEGIN
         SELECT * INTO v_old_carton 
         FROM cartones 
         WHERE cliente_id = p_cliente_id
-          AND estado IN ('activo', 'activo_por_renovacion', 'liquidado_por_renovacion', 'liquidado_renovacion', 'ACTIVO', 'Activo', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
+          AND estado IN ('activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'liquidado_por_renovacion', 'liquidado_renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
         ORDER BY created_at DESC 
         LIMIT 1;
     END IF;
@@ -1364,7 +1364,7 @@ BEGIN
         updated_at = v_now,
         liquidation_reason = 'Renovación'
     WHERE cliente_id = p_cliente_id
-      AND estado IN ('activo', 'activo_por_renovacion', 'liquidado_por_renovacion', 'ACTIVO', 'Activo', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
+      AND estado IN ('activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'liquidado_por_renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
       AND (v_target_old_id IS NULL OR id != v_target_old_id);
 
     -- ========================================================
@@ -1409,8 +1409,8 @@ BEGIN
         v_new_numero,
         v_now,
         p_monto_prestado,
-        'activo_por_renovacion',
-        'activo_por_renovacion',
+        'ACTIVO POR RENOVACION',
+        'ACTIVO POR RENOVACION',
         v_saldo_liquidar,
         v_saldo_liquidar,
         p_total_debt,

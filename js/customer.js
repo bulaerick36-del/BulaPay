@@ -79,7 +79,7 @@ const customerModule = {
       Array.isArray(listaNegraRows) &&
       listaNegraRows.some(ln => ln && String(ln.carton_id || '').trim().toLowerCase() === cartonIdStr)
     );
-    const isActiveOperable = rawEstado === 'activo' || rawEstado === 'activo_por_renovacion';
+    const isActiveOperable = rawEstado === 'activo' || rawEstado === 'activo_por_renovacion' || rawEstado === 'activo por renovacion';
     const isSyntheticBlacklist = !hasCartonesTableRows && (
       rawRisk === 'lista negra' ||
       rawRisk === 'rojo' ||

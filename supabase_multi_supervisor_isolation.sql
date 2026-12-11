@@ -483,7 +483,7 @@ BEGIN
         SELECT * INTO v_old_carton
         FROM cartones
         WHERE cliente_id = p_cliente_id
-          AND estado IN ('activo', 'activo_por_renovacion', 'liquidado_por_renovacion', 'liquidado_renovacion', 'ACTIVO', 'Activo', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
+          AND estado IN ('activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'liquidado_por_renovacion', 'liquidado_renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
           AND (v_sup_final IS NULL OR supervisor_id IS NULL OR LOWER(supervisor_id) = LOWER(v_sup_final))
         ORDER BY created_at DESC
         LIMIT 1;
@@ -543,7 +543,7 @@ BEGIN
     UPDATE cartones
     SET estado = 'RENOVADO', status = 'RENOVADO', outstanding = 0, fecha_cierre = v_now, updated_at = v_now, liquidation_reason = 'Renovación'
     WHERE cliente_id = p_cliente_id
-      AND estado IN ('activo', 'activo_por_renovacion', 'liquidado_por_renovacion', 'ACTIVO', 'Activo', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
+      AND estado IN ('activo', 'activo_por_renovacion', 'activo por renovacion', 'ACTIVO', 'ACTIVO_POR_RENOVACION', 'ACTIVO POR RENOVACION', 'Activo', 'Activo_Por_Renovacion', 'Activo Por Renovacion', 'liquidado_por_renovacion', 'vencido', 'VENCIDO', 'en mora', 'mora', 'atrasado', 'demorado', 'pendiente')
       AND (v_target_old_id IS NULL OR id != v_target_old_id)
       AND (v_sup_final IS NULL OR LOWER(supervisor_id) = LOWER(v_sup_final));
 
@@ -565,7 +565,7 @@ BEGIN
         installment_amount, discount_amount, net_cash, route_id, agent_id, supervisor_id,
         created_at, updated_at
     ) VALUES (
-        v_new_id, p_cliente_id, v_new_numero, v_now, p_monto_prestado, 'activo_por_renovacion', 'activo_por_renovacion',
+        v_new_id, p_cliente_id, v_new_numero, v_now, p_monto_prestado, 'ACTIVO POR RENOVACION', 'ACTIVO POR RENOVACION',
         v_saldo_liquidar, v_saldo_liquidar, p_total_debt, p_total_debt, p_installments_count,
         p_installment_amount, p_discount_amount, p_net_cash, v_route_final, p_agent_id, v_sup_final,
         v_now, v_now
