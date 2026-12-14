@@ -1093,11 +1093,16 @@
                   <span id="agent-active-route" style="font-size: 0.65rem; color: var(--text-secondary); display: block;">Conectando ruta...</span>
                 </div>
               </div>
-              <button id="btn-agent-route-tracking" class="btn" style="padding: 0.3rem 0.45rem; font-size: 0.68rem; font-weight: bold; background-color: var(--color-rojo-bg); color: var(--color-rojo); border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 6px; display: none; align-items: center; gap: 0.2rem; cursor: pointer; transition: var(--transition-smooth); margin-left: auto; white-space: nowrap;">
-                <span>🔒 Cierre de Caja Diario:</span>
-                <span id="agent-tracking-progress">0/0</span>
-                <span class="light-dot" id="agent-tracking-dot" style="width: 7px; height: 7px; border-radius: 50%; background-color: var(--color-rojo); display: inline-block;"></span>
-              </button>
+              <div style="display: flex; align-items: center; gap: 0.35rem; margin-left: auto; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end;">
+                <button id="btn-agent-route-tracking" class="btn" style="padding: 0.3rem 0.45rem; font-size: 0.68rem; font-weight: bold; background-color: var(--color-rojo-bg); color: var(--color-rojo); border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 6px; display: none; align-items: center; gap: 0.2rem; cursor: pointer; transition: var(--transition-smooth); white-space: nowrap;">
+                  <span>🔒 Cierre de Caja Diario:</span>
+                  <span id="agent-tracking-progress">0/0</span>
+                  <span class="light-dot" id="agent-tracking-dot" style="width: 7px; height: 7px; border-radius: 50%; background-color: var(--color-rojo); display: inline-block;"></span>
+                </button>
+                <button type="button" id="btn-agent-pagar-suscripcion" onclick="if(window.showCuentasRecaudoModal){ window.showCuentasRecaudoModal(); } else if(window.BulaPayDB && typeof window.BulaPayDB.showCuentasRecaudoModal === 'function'){ window.BulaPayDB.showCuentasRecaudoModal(); }" style="display: none; padding: 0.28rem 0.5rem; font-size: 0.66rem; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; border-radius: 6px; align-items: center; gap: 0.2rem; cursor: pointer; box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3); white-space: nowrap;" title="Pagar Suscripción">
+                  💵 Pagar
+                </button>
+              </div>
             </div>
 
             <!-- Pestañas internas de la terminal del agente -->
@@ -2323,12 +2328,12 @@
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="js/checkout.js?v=11053"></script>
-  <script src="js/db.js?v=11075"></script>
+  <script src="js/checkout.js?v=11054"></script>
+  <script src="js/db.js?v=11076"></script>
   <script src="js/ads.js?v=11056"></script>
   <script src="js/auth.js?v=11073"></script>
-  <script src="js/supervisor.js?v=11071"></script>
-  <script src="js/agent_v6.js?v=11067"></script>
+  <script src="js/supervisor.js?v=11072"></script>
+  <script src="js/agent_v6.js?v=11068"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
   <script src="js/superadmin.js?v=11075"></script>

@@ -11913,7 +11913,9 @@ return {
 
     let digitsOnly = String(waNumber || '3044191522').replace(/\D/g, '');
     if (digitsOnly.length === 10) digitsOnly = '57' + digitsOnly;
-    const waMsg = encodeURIComponent('Hola, requiero asistencia para renovar mi mensualidad en BulaPay ($50.000 COP)');
+    const baseFee = this.getSubscriptionBaseFee(user);
+    const feeFormatted = `$${Number(baseFee).toLocaleString('es-CO')} COP`;
+    const waMsg = encodeURIComponent(`Hola, requiero asistencia para renovar mi mensualidad en BulaPay (${feeFormatted})`);
     const waUrl = `https://wa.me/${digitsOnly}?text=${waMsg}`;
     window.open(waUrl, '_blank');
   },

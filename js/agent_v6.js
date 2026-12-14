@@ -241,6 +241,12 @@ const agentModule = {
       else if (uNorm.includes('jesus') || nNorm.includes('jesus')) preloadedRouteName = 'cuatecita Albania y hato nuevo';
     }
 
+    const btnPagarIndep = document.getElementById('btn-agent-pagar-suscripcion');
+    if (btnPagarIndep) {
+      const isIndepAgent = String(currentUser.role || '').trim().toLowerCase() === 'agente independiente';
+      btnPagarIndep.style.display = isIndepAgent ? 'inline-flex' : 'none';
+    }
+
     if (agentRouteElement) {
       if (currentUser.role === 'Agente Independiente') {
         agentRouteElement.textContent = 'Cobrador Independiente';
@@ -1065,7 +1071,13 @@ const agentModule = {
       const routes = await window.BulaPayDB.getRoutes();
       const myRoute = routes.find(r => r.agentUsername && r.agentUsername.split(', ').map(u => u.trim()).includes(currentUser.username));
       
-      if (agentRouteElement) {
+      const btnPagarIndep = document.getElementById('btn-agent-pagar-suscripcion');
+    if (btnPagarIndep) {
+      const isIndepAgent = String(currentUser.role || '').trim().toLowerCase() === 'agente independiente';
+      btnPagarIndep.style.display = isIndepAgent ? 'inline-flex' : 'none';
+    }
+
+    if (agentRouteElement) {
         if (currentUser.role === 'Agente Independiente') {
           agentRouteElement.textContent = 'Cobrador Independiente';
           
@@ -6313,6 +6325,11 @@ const agentModule = {
 
   async updateRouteTracking(forceRefresh = false) {
     const currentUser = window.BulaPayDB.getCurrentUser();
+    const btnPagarIndep = document.getElementById('btn-agent-pagar-suscripcion');
+    if (btnPagarIndep) {
+      const isIndepAgent = Boolean(currentUser && String(currentUser.role || '').trim().toLowerCase() === 'agente independiente');
+      btnPagarIndep.style.display = isIndepAgent ? 'inline-flex' : 'none';
+    }
     if (!currentUser || (currentUser.role !== 'Agente de Ruta' && currentUser.role !== 'agent' && currentUser.role !== 'Agente Independiente')) {
       const btn = document.getElementById('btn-agent-route-tracking');
       if (btn) btn.style.display = 'none';

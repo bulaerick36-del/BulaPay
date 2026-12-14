@@ -5752,7 +5752,8 @@ const supervisorModule = {
         badgeText = `⏳ Vigencia: Faltan ${infoVigencia.diasExactos} días`;
       }
 
-      badgeVigencia = `<span style="margin-left: 0.75rem; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeBorder}; padding: 0.2rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem;" title="Fecha de corte: ${infoVigencia.fechaCorteStr}">${badgeText}</span>`;
+      const btnPagarSup = `<button type="button" id="btn-supervisor-pagar-suscripcion" onclick="event.stopPropagation(); if(window.showCuentasRecaudoModal){ window.showCuentasRecaudoModal(); } else if(window.BulaPayDB && typeof window.BulaPayDB.showCuentasRecaudoModal === 'function'){ window.BulaPayDB.showCuentasRecaudoModal(); }" style="margin-left: 0.45rem; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; padding: 0.22rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.74rem; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3); vertical-align: middle; white-space: nowrap;" title="Pagar Suscripción BulaPay">💵 Pagar</button>`;
+      badgeVigencia = `<span style="margin-left: 0.75rem; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeBorder}; padding: 0.2rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem;" title="Fecha de corte: ${infoVigencia.fechaCorteStr}">${badgeText}</span>${btnPagarSup}`;
     }
 
     // Evaluar y disparar alertas preventivas de cobro / vencimiento en tiempo real para el supervisor
