@@ -2018,14 +2018,23 @@ const superadminModule = {
       const supabase = await window.BulaPayDB.initSupabase();
       if (!supabase || typeof supabase.channel !== 'function') return;
 
+      const handleSupportRealtime = async () => {
+        const supportTbody = document.getElementById('sa-support-table-body');
+        if (supportTbody) {
+          await this.loadSupportTickets({ silent: true });
+        } else {
+          await this.checkPendingNotifications();
+        }
+      };
+
       this._supportRealtimeChannel = supabase
         .channel('superadmin_support_tickets_live')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'support_tickets' }, async () => {
-          const supportTbody = document.getElementById('sa-support-table-body');
-          if (supportTbody) {
-            await this.loadSupportTickets({ silent: true });
-          } else {
-            await this.checkPendingNotifications();
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'support_tickets' }, handleSupportRealtime)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'bulapay_notificaciones' }, async (payload) => {
+          const catNew = payload && payload.new ? String(payload.new.categoria || '').toUpperCase() : '';
+          const catOld = payload && payload.old ? String(payload.old.categoria || '').toUpperCase() : '';
+          if (catNew === 'SOPORTE_TICKET' || catOld === 'SOPORTE_TICKET' || (payload && payload.eventType === 'DELETE')) {
+            await handleSupportRealtime();
           }
         })
         .subscribe();

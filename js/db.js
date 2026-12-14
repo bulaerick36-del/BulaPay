@@ -11147,9 +11147,75 @@ return {
   },
 
   // ==========================================
-  // MÓDULO DE SOPORTE Y MENSAJERÍA DIRECTA (SUPABASE: public.support_tickets)
+  // MÓDULO DE SOPORTE Y MENSAJERÍA DIRECTA (SUPABASE: support_tickets + fallback bulapay_notificaciones)
   // ==========================================
   SUPPORT_TICKETS_TABLE: 'support_tickets',
+  SUPPORT_NOTIF_CATEGORY: 'SOPORTE_TICKET',
+  SUPPORT_TICKET_PREFIX: '__BP_SUPPORT_TICKET__:',
+
+  _isMissingSupportTicketsTableError(error) {
+    if (!error) return false;
+    const code = String(error.code || '').trim().toUpperCase();
+    const status = Number(error.status || error.statusCode || 0);
+    const msg = `${error.message || ''} ${error.details || ''} ${error.hint || ''}`.toLowerCase();
+    if (code === 'PGRST205' || code === '42P01' || status === 404) return true;
+    return (
+      msg.includes('support_tickets') &&
+      (msg.includes('could not find') || msg.includes('schema cache') || msg.includes('does not exist'))
+    );
+  },
+
+  _buildSupportNotificationPayload(ticketObj) {
+    const t = ticketObj || {};
+    const status = String(t.status || 'Pendiente').trim() || 'Pendiente';
+    const name = String(t.name || 'Usuario').trim() || 'Usuario';
+    const docNum = String(t.document_number || '').trim();
+    const wa = String(t.whatsapp || '').trim();
+    return {
+      titulo: `[Soporte:${status}] ${name}`.slice(0, 180),
+      mensaje: this.SUPPORT_TICKET_PREFIX + JSON.stringify({
+        clientTicketId: t.id || null,
+        name,
+        document_number: docNum || 'N/A',
+        role: String(t.role || 'Usuario').trim() || 'Usuario',
+        whatsapp: wa,
+        category: String(t.category || 'hablar_asesor').trim() || 'hablar_asesor',
+        message: String(t.message || ''),
+        attachment: t.attachment || null,
+        status,
+        created_at: t.created_at || new Date().toISOString()
+      }),
+      categoria: this.SUPPORT_NOTIF_CATEGORY,
+      username: (docNum && docNum !== 'N/A') ? docNum : (wa || 'soporte_web'),
+      created_at: t.created_at || new Date().toISOString()
+    };
+  },
+
+  _parseSupportNotificationRow(row) {
+    if (!row || typeof row !== 'object') return null;
+    const rawMsg = String(row.mensaje || '');
+    let parsed = {};
+    if (rawMsg.startsWith(this.SUPPORT_TICKET_PREFIX)) {
+      try {
+        const jsonPart = rawMsg.slice(this.SUPPORT_TICKET_PREFIX.length);
+        const obj = JSON.parse(jsonPart);
+        if (obj && typeof obj === 'object') parsed = obj;
+      } catch (e) {}
+    } else {
+      parsed = {
+        name: String(row.titulo || 'Usuario').replace(/^\[Soporte:[^\]]*\]\s*/i, '').trim() || 'Usuario',
+        document_number: row.username || 'N/A',
+        message: rawMsg
+      };
+    }
+
+    const rowId = row.id != null ? `bn_${row.id}` : String(parsed.clientTicketId || '');
+    return this._normalizeSupportTicketRow({
+      ...parsed,
+      id: rowId,
+      created_at: parsed.created_at || row.created_at || new Date().toISOString()
+    });
+  },
 
   _normalizeSupportAttachment(rawAttachment) {
     if (!rawAttachment) return null;
@@ -11190,6 +11256,7 @@ return {
 
     return {
       id: String(row.id || ''),
+      clientTicketId: row.clientTicketId ? String(row.clientTicketId) : null,
       name: String(row.name || 'Sin Nombre').trim(),
       document_number: String(row.document_number || row.documentNumber || 'N/A').trim(),
       role: String(row.role || 'Usuario').trim(),
@@ -11237,19 +11304,44 @@ return {
       .from(this.SUPPORT_TICKETS_TABLE)
       .insert([newTicket]);
 
-    if (error) {
-      console.error('❌ [Soporte BulaPay] Error al insertar en Supabase (support_tickets):', error);
-      const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
-      const wrappedError = new Error(
-        `Error de Supabase (${error.code || 'INSERT_ERROR'}): ${errDetail || 'No se pudo guardar el mensaje de soporte.'}`
-      );
-      wrappedError.code = error.code;
-      wrappedError.supabaseError = error;
-      throw wrappedError;
+    if (!error) {
+      console.log('✅ [Soporte BulaPay] Mensaje guardado en Supabase (support_tickets):', newTicket.id);
+      return this._normalizeSupportTicketRow(newTicket);
     }
 
-    console.log('✅ [Soporte BulaPay] Mensaje guardado en Supabase (support_tickets):', newTicket.id);
-    return this._normalizeSupportTicketRow(newTicket);
+    if (this._isMissingSupportTicketsTableError(error)) {
+      console.warn('⚠️ [Soporte BulaPay] Tabla public.support_tickets no existe aún en Supabase; guardando en bulapay_notificaciones...');
+      const notifPayload = this._buildSupportNotificationPayload(newTicket);
+      const { data: insertedRows, error: fbError } = await supabase
+        .from('bulapay_notificaciones')
+        .insert([notifPayload])
+        .select('id, titulo, mensaje, categoria, username, created_at');
+
+      if (!fbError) {
+        const insertedRow = Array.isArray(insertedRows) ? insertedRows[0] : insertedRows;
+        const parsed = insertedRow ? this._parseSupportNotificationRow(insertedRow) : this._normalizeSupportTicketRow(newTicket);
+        console.log('✅ [Soporte BulaPay] Mensaje guardado en Supabase (bulapay_notificaciones):', parsed && parsed.id);
+        return parsed;
+      }
+
+      console.error('❌ [Soporte BulaPay] Error al insertar soporte en bulapay_notificaciones:', fbError);
+      const fbDetail = [fbError.message, fbError.details, fbError.hint].filter(Boolean).join(' | ');
+      const wrappedFbError = new Error(
+        `Error de Supabase (${fbError.code || 'INSERT_ERROR'}): ${fbDetail || 'No se pudo guardar el mensaje de soporte.'}`
+      );
+      wrappedFbError.code = fbError.code;
+      wrappedFbError.supabaseError = fbError;
+      throw wrappedFbError;
+    }
+
+    console.error('❌ [Soporte BulaPay] Error al insertar en Supabase (support_tickets):', error);
+    const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+    const wrappedError = new Error(
+      `Error de Supabase (${error.code || 'INSERT_ERROR'}): ${errDetail || 'No se pudo guardar el mensaje de soporte.'}`
+    );
+    wrappedError.code = error.code;
+    wrappedError.supabaseError = error;
+    throw wrappedError;
   },
 
   async getSupportTickets() {
@@ -11258,12 +11350,22 @@ return {
       throw new Error('No se pudo conectar con Supabase para consultar los mensajes de soporte.');
     }
 
-    const { data, error } = await supabase
-      .from(this.SUPPORT_TICKETS_TABLE)
-      .select('id, name, document_number, role, whatsapp, category, message, attachment, status, created_at')
-      .order('created_at', { ascending: false });
+    const [primaryRes, fallbackRes] = await Promise.all([
+      supabase
+        .from(this.SUPPORT_TICKETS_TABLE)
+        .select('id, name, document_number, role, whatsapp, category, message, attachment, status, created_at')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('bulapay_notificaciones')
+        .select('id, titulo, mensaje, categoria, username, created_at')
+        .eq('categoria', this.SUPPORT_NOTIF_CATEGORY)
+        .order('created_at', { ascending: false })
+    ]);
 
-    if (error) {
+    const primaryMissing = primaryRes && primaryRes.error && this._isMissingSupportTicketsTableError(primaryRes.error);
+
+    if (primaryRes && primaryRes.error && !primaryMissing) {
+      const error = primaryRes.error;
       console.error('❌ [Soporte BulaPay] Error leyendo support_tickets en Supabase:', error);
       const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
       const wrappedError = new Error(
@@ -11274,9 +11376,82 @@ return {
       throw wrappedError;
     }
 
-    return (data || [])
-      .map(row => this._normalizeSupportTicketRow(row))
-      .filter(Boolean);
+    if (primaryMissing && fallbackRes && fallbackRes.error) {
+      const error = fallbackRes.error;
+      console.error('❌ [Soporte BulaPay] Error leyendo mensajes de soporte en bulapay_notificaciones:', error);
+      const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+      const wrappedError = new Error(
+        `Error de Supabase (${error.code || 'SELECT_ERROR'}): ${errDetail || 'No se pudieron cargar los mensajes de soporte.'}`
+      );
+      wrappedError.code = error.code;
+      wrappedError.supabaseError = error;
+      throw wrappedError;
+    }
+
+    const combined = [];
+    const seenKeys = new Set();
+
+    const primaryRows = (primaryRes && !primaryRes.error && Array.isArray(primaryRes.data)) ? primaryRes.data : [];
+    primaryRows.forEach(row => {
+      const norm = this._normalizeSupportTicketRow(row);
+      if (!norm) return;
+      combined.push(norm);
+      if (norm.id) seenKeys.add(norm.id);
+    });
+
+    const fallbackRows = (fallbackRes && !fallbackRes.error && Array.isArray(fallbackRes.data)) ? fallbackRes.data : [];
+    fallbackRows.forEach(row => {
+      const norm = this._parseSupportNotificationRow(row);
+      if (!norm) return;
+      if (norm.clientTicketId && seenKeys.has(norm.clientTicketId)) return;
+      if (norm.id && seenKeys.has(norm.id)) return;
+      combined.push(norm);
+      if (norm.id) seenKeys.add(norm.id);
+    });
+
+    combined.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+    return combined;
+  },
+
+  async _updateFallbackSupportTicketStatus(rawNotifId, newStatus) {
+    const supabase = await initSupabase();
+    const cleanId = String(rawNotifId || '').replace(/^bn_/, '').trim();
+    if (!cleanId) {
+      throw new Error('ID de mensaje inválido para actualizar.');
+    }
+
+    const { data: existingRow, error: readErr } = await supabase
+      .from('bulapay_notificaciones')
+      .select('id, titulo, mensaje, categoria, username, created_at')
+      .eq('id', cleanId)
+      .maybeSingle();
+
+    if (readErr || !existingRow) {
+      const err = readErr || new Error('No se encontró el mensaje de soporte en Supabase.');
+      const errDetail = [err.message, err.details, err.hint].filter(Boolean).join(' | ');
+      throw new Error(`Error de Supabase (${err.code || 'UPDATE_ERROR'}): ${errDetail}`);
+    }
+
+    const parsed = this._parseSupportNotificationRow(existingRow) || {};
+    const updatedPayload = this._buildSupportNotificationPayload({
+      ...parsed,
+      status: newStatus
+    });
+
+    const { error: updErr } = await supabase
+      .from('bulapay_notificaciones')
+      .update({
+        titulo: updatedPayload.titulo,
+        mensaje: updatedPayload.mensaje
+      })
+      .eq('id', cleanId);
+
+    if (updErr) {
+      const errDetail = [updErr.message, updErr.details, updErr.hint].filter(Boolean).join(' | ');
+      throw new Error(`Error de Supabase (${updErr.code || 'UPDATE_ERROR'}): ${errDetail}`);
+    }
+
+    return true;
   },
 
   async updateSupportTicketStatus(ticketId, newStatus) {
@@ -11285,12 +11460,21 @@ return {
       throw new Error('No se pudo conectar con Supabase para actualizar el estado del mensaje.');
     }
 
-    const { error } = await supabase
+    const idStr = String(ticketId || '').trim();
+    if (idStr.startsWith('bn_')) {
+      return await this._updateFallbackSupportTicketStatus(idStr, newStatus);
+    }
+
+    const { data, error } = await supabase
       .from(this.SUPPORT_TICKETS_TABLE)
       .update({ status: newStatus })
-      .eq('id', ticketId);
+      .eq('id', idStr)
+      .select('id');
 
     if (error) {
+      if (this._isMissingSupportTicketsTableError(error)) {
+        return await this._updateFallbackSupportTicketStatus(idStr, newStatus);
+      }
       console.error('❌ [Soporte BulaPay] Error actualizando estado en support_tickets:', error);
       const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
       const wrappedError = new Error(
@@ -11299,6 +11483,10 @@ return {
       wrappedError.code = error.code;
       wrappedError.supabaseError = error;
       throw wrappedError;
+    }
+
+    if (!Array.isArray(data) || data.length === 0) {
+      return await this._updateFallbackSupportTicketStatus(idStr, newStatus);
     }
 
     return true;
@@ -11310,12 +11498,41 @@ return {
       throw new Error('No se pudo conectar con Supabase para eliminar el mensaje.');
     }
 
+    const idStr = String(ticketId || '').trim();
+    if (idStr.startsWith('bn_')) {
+      const rawNotifId = idStr.slice(3);
+      const { error: fbErr } = await supabase
+        .from('bulapay_notificaciones')
+        .delete()
+        .eq('id', rawNotifId)
+        .eq('categoria', this.SUPPORT_NOTIF_CATEGORY);
+
+      if (fbErr) {
+        console.error('❌ [Soporte BulaPay] Error eliminando ticket en bulapay_notificaciones:', fbErr);
+        const errDetail = [fbErr.message, fbErr.details, fbErr.hint].filter(Boolean).join(' | ');
+        throw new Error(`Error de Supabase (${fbErr.code || 'DELETE_ERROR'}): ${errDetail || 'No se pudo eliminar el registro.'}`);
+      }
+      return true;
+    }
+
     const { error } = await supabase
       .from(this.SUPPORT_TICKETS_TABLE)
       .delete()
-      .eq('id', ticketId);
+      .eq('id', idStr);
 
     if (error) {
+      if (this._isMissingSupportTicketsTableError(error)) {
+        const { error: fbErr } = await supabase
+          .from('bulapay_notificaciones')
+          .delete()
+          .eq('id', idStr)
+          .eq('categoria', this.SUPPORT_NOTIF_CATEGORY);
+        if (fbErr) {
+          const errDetail = [fbErr.message, fbErr.details, fbErr.hint].filter(Boolean).join(' | ');
+          throw new Error(`Error de Supabase (${fbErr.code || 'DELETE_ERROR'}): ${errDetail || 'No se pudo eliminar el registro.'}`);
+        }
+        return true;
+      }
       console.error('❌ [Soporte BulaPay] Error eliminando ticket en support_tickets:', error);
       const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
       const wrappedError = new Error(
@@ -12342,10 +12559,14 @@ return {
       try {
         const supabase = await initSupabase();
         if (supabase) {
-          // Limpieza automática en segundo plano de comunicados con más de 48 horas en Supabase
+          // Limpieza automática en segundo plano de comunicados con más de 48 horas en Supabase (preservando tickets de soporte)
           try {
             const cutoffIso = new Date(nowMs - FortyEightHoursMs).toISOString();
-            const { error: delErr } = await supabase.from('bulapay_notificaciones').delete().lt('created_at', cutoffIso);
+            const { error: delErr } = await supabase
+              .from('bulapay_notificaciones')
+              .delete()
+              .lt('created_at', cutoffIso)
+              .or(`categoria.is.null,categoria.neq.${this.SUPPORT_NOTIF_CATEGORY}`);
             if (delErr) console.warn("Aviso al limpiar comunicados con más de 48h:", delErr.message);
           } catch(eClean) {}
 
@@ -12375,6 +12596,8 @@ return {
               .map(normalize)
               .filter(n => {
                 if (!n || (!n.id && !n.titulo) || n.id === 'notif_welcome' || n.id === 'notif_welcome_clean' || String(n.id).includes('actualizacion')) return false;
+                if (String(n.categoria || '').trim().toUpperCase() === this.SUPPORT_NOTIF_CATEGORY) return false;
+                if (String(n.mensaje || '').startsWith(this.SUPPORT_TICKET_PREFIX)) return false;
 
                 // REQUISITO ESTRICTO: Filtrar comunicados con más de 48 horas de antigüedad
                 const createdAtMs = new Date(n.created_at || 0).getTime();

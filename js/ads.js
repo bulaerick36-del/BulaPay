@@ -537,6 +537,9 @@ const adsModule = {
           if (supabase && typeof supabase.channel === 'function') {
             supabase.channel('public:bulapay_notificaciones')
               .on('postgres_changes', { event: '*', schema: 'public', table: 'bulapay_notificaciones' }, async (payload) => {
+                const catNew = payload && payload.new ? String(payload.new.categoria || '').toUpperCase() : '';
+                const catOld = payload && payload.old ? String(payload.old.categoria || '').toUpperCase() : '';
+                if (catNew === 'SOPORTE_TICKET' || catOld === 'SOPORTE_TICKET') return;
                 console.log('⚡ [Supabase Realtime bulapay-v350] Cambio detectado en bulapay_notificaciones:', payload);
                 await this.updateComunicadosBadge();
                 const modal = document.getElementById('modal-pwa-comunicados');
