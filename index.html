@@ -254,8 +254,9 @@
               <button type="button" onclick="document.querySelectorAll('#modal-login-support').forEach(m=>m.style.display='none');" style="background:none; border:none; color:#fff; font-size:1.2rem; cursor:pointer;">✕</button>
             </div>
             <p style="font-size:0.82rem; color:#94a3b8; margin-bottom:12px;">Tu mensaje se enviará directamente al panel de administración:</p>
-            <form onsubmit="event.preventDefault(); alert('✅ Mensaje de soporte registrado.'); document.querySelectorAll('#modal-login-support').forEach(m=>m.style.display='none');">
+            <form onsubmit="event.preventDefault(); if(window.authModule && typeof window.authModule.handleSupportSubmit === 'function'){ window.authModule.handleSupportSubmit(event); } else { alert('❌ El módulo de soporte aún se está cargando. Intenta de nuevo en unos segundos.'); }">
               <input type="text" id="sop_nombre" placeholder="Nombre Completo" required style="width:100%; padding:10px; margin-bottom:8px; background:#0f172a; border:1px solid #334155; color:#fff; border-radius:8px; box-sizing:border-box;">
+              <input type="text" id="sop_cedula" placeholder="Número de Cédula / Documento" required style="width:100%; padding:10px; margin-bottom:8px; background:#0f172a; border:1px solid #334155; color:#fff; border-radius:8px; box-sizing:border-box;">
               <input type="tel" id="sop_whatsapp" placeholder="Número de WhatsApp" required style="width:100%; padding:10px; margin-bottom:8px; background:#0f172a; border:1px solid #334155; color:#fff; border-radius:8px; box-sizing:border-box;">
               <textarea id="sop_mensaje" placeholder="Describe tu consulta..." required style="width:100%; padding:10px; margin-bottom:12px; background:#0f172a; border:1px solid #334155; color:#fff; border-radius:8px; height:80px; box-sizing:border-box;"></textarea>
               <button type="submit" style="width:100%; padding:10px; background:#10b981; color:#fff; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🚀 Enviar Mensaje</button>
@@ -2323,14 +2324,14 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="js/checkout.js?v=11053"></script>
-  <script src="js/db.js?v=11070"></script>
+  <script src="js/db.js?v=11072"></script>
   <script src="js/ads.js?v=11053"></script>
-  <script src="js/auth.js?v=11053"></script>
+  <script src="js/auth.js?v=11072"></script>
   <script src="js/supervisor.js?v=11071"></script>
   <script src="js/agent_v6.js?v=11067"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
-  <script src="js/superadmin.js?v=11053"></script>
+  <script src="js/superadmin.js?v=11072"></script>
   <!-- Controlador Principal -->
   <script src="js/app.js?v=11055"></script>
 
@@ -3469,8 +3470,12 @@
         }
 
         if (btnEnviar && modal) {
-          btnEnviar.onclick = async function(e) {
+          const formSupport = document.getElementById('form-login-support');
+          let isSubmittingSupport = false;
+
+          const submitSupportMessage = async function(e) {
             if (e && typeof e.preventDefault === 'function') e.preventDefault();
+            if (isSubmittingSupport) return;
 
             const nomInp = document.getElementById('sop_nombre');
             const cedInp = document.getElementById('sop_cedula');
@@ -3490,6 +3495,20 @@
               alert('⚠️ Por favor completa tu Nombre Completo, Número de Cédula y WhatsApp.');
               return;
             }
+
+            if (!window.BulaPayDB || typeof window.BulaPayDB.createSupportTicket !== 'function') {
+              alert('❌ Error: El servicio de base de datos Supabase (BulaPayDB) no está disponible. Recarga la página e intenta nuevamente.');
+              return;
+            }
+
+            const originalBtnHtml = btnEnviar.innerHTML;
+            const setLoadingState = (loading) => {
+              isSubmittingSupport = loading;
+              btnEnviar.disabled = loading;
+              btnEnviar.style.opacity = loading ? '0.65' : '1';
+              btnEnviar.style.cursor = loading ? 'wait' : 'pointer';
+              btnEnviar.innerHTML = loading ? '⏳ Enviando...' : originalBtnHtml;
+            };
 
             // CASO 1: Restablecimiento Directo de Contraseña
             if (cat === 'perdida_contrasena') {
@@ -3527,40 +3546,48 @@
               if (confirmInp) confirmInp.style.borderColor = '#38bdf8';
               if (pwdInp) pwdInp.style.borderColor = '#38bdf8';
 
+              setLoadingState(true);
               try {
-                if (window.BulaPayDB && typeof window.BulaPayDB.resetUserPasswordDirectly === 'function') {
-                  await window.BulaPayDB.resetUserPasswordDirectly(ced || nom, pwd);
+                if (typeof window.BulaPayDB.resetUserPasswordDirectly === 'function') {
+                  try {
+                    await window.BulaPayDB.resetUserPasswordDirectly(ced || nom, pwd);
+                  } catch(errDb) {
+                    console.warn("Fallo actualizando contraseña desde modal de soporte:", errDb);
+                  }
                 }
-              } catch(errDb) {
-                console.warn("Fallo actualizando contraseña desde modal de soporte:", errDb);
+
+                // Mensaje Personalizado de Confirmación con Formato Exacto
+                const customMessage = `Hola ${nom}, BulaPay te informa que ya hemos establecido tu nueva contraseña la que recientemente suministraste: ${pwd}`;
+
+                const ticketPayload = {
+                  name: nom,
+                  documentNumber: ced,
+                  role: rol,
+                  whatsapp: wa,
+                  category: 'perdida_contrasena',
+                  message: customMessage,
+                  attachment: null
+                };
+
+                await window.BulaPayDB.createSupportTicket(ticketPayload);
+
+                window.dispatchEvent(new CustomEvent('credi_support_updated'));
+                if (window.superadminModule && typeof window.superadminModule.loadSupportTickets === 'function') {
+                  window.superadminModule.loadSupportTickets();
+                }
+
+                alert(`✅ ${customMessage}`);
+                closeModal();
+
+                if (pwdInp) pwdInp.value = '';
+                if (confirmInp) confirmInp.value = '';
+              } catch (err) {
+                console.error('❌ Error al guardar solicitud de contraseña en Supabase:', err);
+                const errMsg = (err && err.message) ? err.message : String(err || 'Error desconocido al conectar con Supabase.');
+                alert(`❌ No se pudo registrar tu solicitud de soporte en Supabase.\n\nDetalle del error: ${errMsg}`);
+              } finally {
+                setLoadingState(false);
               }
-
-              // Mensaje Personalizado de Confirmación con Formato Exacto
-              const customMessage = `Hola ${nom}, BulaPay te informa que ya hemos establecido tu nueva contraseña la que recientemente suministraste: ${pwd}`;
-
-              // Guardar registro de la solicitud
-              const ticketPayload = {
-                name: nom,
-                documentNumber: ced,
-                role: rol,
-                whatsapp: wa,
-                category: 'Pérdida de Contraseña',
-                message: customMessage,
-                attachment: null
-              };
-
-              try {
-                if (window.BulaPayDB && typeof window.BulaPayDB.createSupportTicket === 'function') {
-                  await window.BulaPayDB.createSupportTicket(ticketPayload);
-                }
-              } catch(err) {}
-
-              window.dispatchEvent(new CustomEvent('credi_support_updated'));
-              alert(`✅ ${customMessage}`);
-              closeModal();
-
-              if (pwdInp) pwdInp.value = '';
-              if (confirmInp) confirmInp.value = '';
               return;
             }
 
@@ -3571,67 +3598,65 @@
               return;
             }
 
-            let attachmentData = null;
-            if (fileInp && fileInp.files && fileInp.files[0]) {
-              const file = fileInp.files[0];
-              try {
+            setLoadingState(true);
+            try {
+              let attachmentData = null;
+              if (fileInp && fileInp.files && fileInp.files.length > 0 && fileInp.files[0]) {
+                const file = fileInp.files[0];
+                const maxAttachmentBytes = 4 * 1024 * 1024; // 4 MB límite seguro para JSONB
+                if (file.size > maxAttachmentBytes) {
+                  alert('⚠️ El archivo adjunto supera el límite permitido de 4 MB. Adjunta una imagen más liviana o envía el mensaje sin archivo.');
+                  return;
+                }
                 const base64 = await new Promise((resolve, reject) => {
                   const reader = new FileReader();
                   reader.onload = () => resolve(reader.result);
-                  reader.onerror = error => reject(error);
+                  reader.onerror = () => reject(new Error('No se pudo leer el archivo adjunto seleccionado.'));
                   reader.readAsDataURL(file);
                 });
-                attachmentData = { name: file.name, data: base64 };
-              } catch(e) {
-                console.warn("No se pudo procesar el archivo adjunto:", e);
+                attachmentData = {
+                  name: file.name || 'archivo',
+                  type: file.type || '',
+                  size: file.size || 0,
+                  data: base64
+                };
               }
-            }
 
-            const ticketPayload = {
-              name: nom,
-              documentNumber: ced,
-              role: rol,
-              whatsapp: wa,
-              category: cat,
-              message: msg,
-              attachment: attachmentData
-            };
+              const ticketPayload = {
+                name: nom,
+                documentNumber: ced,
+                role: rol,
+                whatsapp: wa,
+                category: cat,
+                message: msg,
+                attachment: attachmentData
+              };
 
-            try {
-              if (window.BulaPayDB && typeof window.BulaPayDB.createSupportTicket === 'function') {
-                await window.BulaPayDB.createSupportTicket(ticketPayload);
-              } else {
-                const rawLocal = localStorage.getItem('credi_support_tickets') || '[]';
-                let tickets = [];
-                try { tickets = JSON.parse(rawLocal); } catch(e) {}
-                tickets.unshift({
-                  id: 'ticket_' + Date.now(),
-                  name: nom,
-                  document_number: ced,
-                  role: rol,
-                  whatsapp: wa,
-                  category: cat,
-                  message: `📱 WhatsApp: ${wa}\n💬 Mensaje: ${msg}`,
-                  status: 'Pendiente',
-                  created_at: new Date().toISOString()
-                });
-                localStorage.setItem('credi_support_tickets', JSON.stringify(tickets));
+              await window.BulaPayDB.createSupportTicket(ticketPayload);
+
+              window.dispatchEvent(new CustomEvent('credi_support_updated'));
+              if (window.superadminModule && typeof window.superadminModule.loadSupportTickets === 'function') {
+                window.superadminModule.loadSupportTickets();
               }
-            } catch(err) {
-              console.warn("Error guardando ticket de soporte:", err);
+
+              alert('✅ ¡Mensaje de soporte enviado exitosamente! El equipo de administración revisará tu inquietud a la brevedad.');
+              closeModal();
+
+              if (msgInp) msgInp.value = '';
+              if (fileInp) fileInp.value = '';
+            } catch (err) {
+              console.error('❌ Error al guardar ticket de soporte en Supabase:', err);
+              const errMsg = (err && err.message) ? err.message : String(err || 'Error desconocido al conectar con Supabase.');
+              alert(`❌ No se pudo enviar tu mensaje de soporte.\n\nDetalle del error: ${errMsg}`);
+            } finally {
+              setLoadingState(false);
             }
-
-            window.dispatchEvent(new CustomEvent('credi_support_updated'));
-            if (window.superadminModule && typeof window.superadminModule.loadSupportTickets === 'function') {
-              window.superadminModule.loadSupportTickets();
-            }
-
-            alert('✅ ¡Mensaje de soporte enviado exitosamente! El equipo de administración revisará tu inquietud a la brevedad.');
-            closeModal();
-
-            if (msgInp) msgInp.value = '';
-            if (fileInp) fileInp.value = '';
           };
+
+          btnEnviar.onclick = submitSupportMessage;
+          if (formSupport) {
+            formSupport.onsubmit = submitSupportMessage;
+          }
         }
       }
 

@@ -11147,81 +11147,186 @@ return {
   },
 
   // ==========================================
-  // MÓDULO DE SOPORTE Y MENSAJERÍA DIRECTA
+  // MÓDULO DE SOPORTE Y MENSAJERÍA DIRECTA (SUPABASE: public.support_tickets)
   // ==========================================
+  SUPPORT_TICKETS_TABLE: 'support_tickets',
+
+  _normalizeSupportAttachment(rawAttachment) {
+    if (!rawAttachment) return null;
+    if (typeof rawAttachment === 'string') {
+      const trimmed = rawAttachment.trim();
+      if (!trimmed) return null;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') return parsed;
+      } catch (e) {}
+      return { name: 'Archivo adjunto', data: trimmed };
+    }
+    if (typeof rawAttachment === 'object') {
+      const name = rawAttachment.name || 'Archivo adjunto';
+      const data = rawAttachment.data || rawAttachment.url || null;
+      if (!data && !rawAttachment.name) return null;
+      return {
+        name: String(name),
+        type: rawAttachment.type ? String(rawAttachment.type) : '',
+        size: Number(rawAttachment.size) || 0,
+        data: data ? String(data) : null
+      };
+    }
+    return null;
+  },
+
+  _normalizeSupportTicketRow(row) {
+    if (!row || typeof row !== 'object') return null;
+
+    let whatsapp = row.whatsapp != null ? String(row.whatsapp).trim() : '';
+    let message = row.message != null ? String(row.message) : '';
+
+    // Compatibilidad con registros antiguos donde WhatsApp estaba embebido en message
+    if (!whatsapp && message && message.includes('WhatsApp:')) {
+      const match = message.match(/WhatsApp:\s*([0-9+\s-]+)/i);
+      if (match) whatsapp = match[1].trim();
+    }
+
+    return {
+      id: String(row.id || ''),
+      name: String(row.name || 'Sin Nombre').trim(),
+      document_number: String(row.document_number || row.documentNumber || 'N/A').trim(),
+      role: String(row.role || 'Usuario').trim(),
+      whatsapp: whatsapp || '',
+      category: String(row.category || 'hablar_asesor').trim(),
+      message,
+      attachment: this._normalizeSupportAttachment(row.attachment),
+      status: String(row.status || 'Pendiente').trim(),
+      created_at: row.created_at || new Date().toISOString()
+    };
+  },
+
   async createSupportTicket(ticketData) {
-    const wa = ticketData.whatsapp || ticketData.sop_whatsapp || ticketData.phone || '';
-    const rawMsg = ticketData.message || ticketData.sop_mensaje || '';
+    const supabase = await initSupabase();
+    if (!supabase) {
+      throw new Error('No se pudo conectar con Supabase. Verifica tu conexión a internet e intenta nuevamente.');
+    }
+
+    const name = String(ticketData.name || ticketData.sop_nombre || '').trim();
+    const documentNumber = String(ticketData.documentNumber || ticketData.document_number || ticketData.sop_cedula || '').trim() || 'N/A';
+    const role = String(ticketData.role || ticketData.sop_rol || 'Usuario').trim() || 'Usuario';
+    const whatsapp = String(ticketData.whatsapp || ticketData.sop_whatsapp || ticketData.phone || '').trim();
+    const category = String(ticketData.category || ticketData.sop_categoria || 'hablar_asesor').trim() || 'hablar_asesor';
+    const message = String(ticketData.message || ticketData.sop_mensaje || '').trim();
+    const attachment = this._normalizeSupportAttachment(ticketData.attachment || ticketData.sop_archivo || null);
+
+    if (!name || !message) {
+      throw new Error('Faltan campos obligatorios (nombre completo y mensaje de soporte).');
+    }
 
     const newTicket = {
-      id: 'ticket_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-      name: ticketData.name || ticketData.sop_nombre || 'Sin Nombre',
-      role: ticketData.role || ticketData.sop_rol || 'Usuario',
-      document_number: ticketData.documentNumber || ticketData.document_number || ticketData.sop_cedula || 'N/A',
-      message: wa ? `📱 WhatsApp: ${wa}\n💬 Inquietud: ${rawMsg}` : rawMsg,
-      attachment: ticketData.attachment || ticketData.sop_archivo || null,
+      id: ticketData.id || ('ticket_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)),
+      name,
+      document_number: documentNumber,
+      role,
+      whatsapp: whatsapp || null,
+      category,
+      message,
+      attachment: attachment || null,
       status: 'Pendiente',
       created_at: new Date().toISOString()
     };
 
-    // Persistencia en almacenamiento local sin llamados 404 a Supabase
-    this._saveSupportTicketLocal(newTicket);
-    return newTicket;
-  },
+    const { error } = await supabase
+      .from(this.SUPPORT_TICKETS_TABLE)
+      .insert([newTicket]);
 
-  _saveSupportTicketLocal(ticket) {
-    try {
-      const raw = localStorage.getItem('credi_support_tickets') || localStorage.getItem('credi_local_tickets');
-      const tickets = raw ? JSON.parse(raw) : [];
-      const existsIndex = tickets.findIndex(t => t.id === ticket.id);
-      if (existsIndex >= 0) {
-        tickets[existsIndex] = ticket;
-      } else {
-        tickets.unshift(ticket);
-      }
-      localStorage.setItem('credi_support_tickets', JSON.stringify(tickets));
-      localStorage.setItem('credi_local_tickets', JSON.stringify(tickets));
-    } catch(e) {
-      console.warn("Error guardando ticket en localStorage:", e);
+    if (error) {
+      console.error('❌ [Soporte BulaPay] Error al insertar en Supabase (support_tickets):', error);
+      const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+      const wrappedError = new Error(
+        `Error de Supabase (${error.code || 'INSERT_ERROR'}): ${errDetail || 'No se pudo guardar el mensaje de soporte.'}`
+      );
+      wrappedError.code = error.code;
+      wrappedError.supabaseError = error;
+      throw wrappedError;
     }
+
+    console.log('✅ [Soporte BulaPay] Mensaje guardado en Supabase (support_tickets):', newTicket.id);
+    return this._normalizeSupportTicketRow(newTicket);
   },
 
   async getSupportTickets() {
-    let localTickets = [];
-    try {
-      const raw = localStorage.getItem('credi_support_tickets') || localStorage.getItem('credi_local_tickets');
-      if (raw) localTickets = JSON.parse(raw);
-    } catch(e) {}
+    const supabase = await initSupabase();
+    if (!supabase) {
+      throw new Error('No se pudo conectar con Supabase para consultar los mensajes de soporte.');
+    }
 
-    localTickets.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-    return localTickets;
+    const { data, error } = await supabase
+      .from(this.SUPPORT_TICKETS_TABLE)
+      .select('id, name, document_number, role, whatsapp, category, message, attachment, status, created_at')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('❌ [Soporte BulaPay] Error leyendo support_tickets en Supabase:', error);
+      const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+      const wrappedError = new Error(
+        `Error de Supabase (${error.code || 'SELECT_ERROR'}): ${errDetail || 'No se pudieron cargar los mensajes de soporte.'}`
+      );
+      wrappedError.code = error.code;
+      wrappedError.supabaseError = error;
+      throw wrappedError;
+    }
+
+    return (data || [])
+      .map(row => this._normalizeSupportTicketRow(row))
+      .filter(Boolean);
   },
 
   async updateSupportTicketStatus(ticketId, newStatus) {
-    try {
-      const raw = localStorage.getItem('credi_support_tickets');
-      if (raw) {
-        const tickets = JSON.parse(raw);
-        const target = tickets.find(t => t.id === ticketId);
-        if (target) {
-          target.status = newStatus;
-          localStorage.setItem('credi_support_tickets', JSON.stringify(tickets));
-          localStorage.setItem('credi_local_tickets', JSON.stringify(tickets));
-        }
-      }
-    } catch(e) {}
+    const supabase = await initSupabase();
+    if (!supabase) {
+      throw new Error('No se pudo conectar con Supabase para actualizar el estado del mensaje.');
+    }
+
+    const { error } = await supabase
+      .from(this.SUPPORT_TICKETS_TABLE)
+      .update({ status: newStatus })
+      .eq('id', ticketId);
+
+    if (error) {
+      console.error('❌ [Soporte BulaPay] Error actualizando estado en support_tickets:', error);
+      const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+      const wrappedError = new Error(
+        `Error de Supabase (${error.code || 'UPDATE_ERROR'}): ${errDetail || 'No se pudo actualizar el estado.'}`
+      );
+      wrappedError.code = error.code;
+      wrappedError.supabaseError = error;
+      throw wrappedError;
+    }
+
+    return true;
   },
 
   async deleteSupportTicket(ticketId) {
-    try {
-      const raw = localStorage.getItem('credi_support_tickets');
-      if (raw) {
-        let tickets = JSON.parse(raw);
-        tickets = tickets.filter(t => t.id !== ticketId);
-        localStorage.setItem('credi_support_tickets', JSON.stringify(tickets));
-        localStorage.setItem('credi_local_tickets', JSON.stringify(tickets));
-      }
-    } catch(e) {}
+    const supabase = await initSupabase();
+    if (!supabase) {
+      throw new Error('No se pudo conectar con Supabase para eliminar el mensaje.');
+    }
+
+    const { error } = await supabase
+      .from(this.SUPPORT_TICKETS_TABLE)
+      .delete()
+      .eq('id', ticketId);
+
+    if (error) {
+      console.error('❌ [Soporte BulaPay] Error eliminando ticket en support_tickets:', error);
+      const errDetail = [error.message, error.details, error.hint].filter(Boolean).join(' | ');
+      const wrappedError = new Error(
+        `Error de Supabase (${error.code || 'DELETE_ERROR'}): ${errDetail || 'No se pudo eliminar el registro.'}`
+      );
+      wrappedError.code = error.code;
+      wrappedError.supabaseError = error;
+      throw wrappedError;
+    }
+
+    return true;
   },
 
 

@@ -477,7 +477,6 @@ const superadminModule = {
         const c = document.getElementById('tab-content-support');
         if (c) {
           await this.renderSupportTab(c);
-          await this.loadSupportTickets();
         }
       } else if (key === 'ads') {
         const c = document.getElementById('tab-content-ads');
@@ -1642,6 +1641,47 @@ const superadminModule = {
   // ==========================================
   // PESTAÑA 5: SOPORTE Y MENSAJES DIRECTOS (MENSAGERÍA NATIVA SUPABASE)
   // ==========================================
+  _escapeSupportHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
+  _formatSupportCategoryLabel(category) {
+    const raw = String(category || '').trim();
+    const map = {
+      hablar_asesor: 'Hablar con un asesor',
+      perdida_contrasena: 'Pérdida de Contraseña',
+      soporte_tecnico: 'Soporte técnico',
+      otros: 'Otros'
+    };
+    return map[raw.toLowerCase()] || raw || 'General';
+  },
+
+  _updateSupportBadges(tickets) {
+    const list = Array.isArray(tickets) ? tickets : [];
+    const pendingCount = list.filter(t => !t.status || t.status === 'Pendiente').length;
+    const bellBadge = document.getElementById('sa-bell-badge');
+    const tabBadge = document.getElementById('sa-tab-support-badge');
+    const drawerBadge = document.getElementById('sa-drawer-support-badge');
+
+    [bellBadge, tabBadge, drawerBadge].forEach(badge => {
+      if (badge) {
+        if (pendingCount > 0) {
+          badge.textContent = pendingCount;
+          badge.style.display = 'inline-block';
+        } else {
+          badge.style.display = 'none';
+        }
+      }
+    });
+
+    return pendingCount;
+  },
+
   async renderSupportTab(container) {
     container.innerHTML = `
       <div class="superadmin-card" style="background: #0f172a !important; border: 1px solid rgba(168, 85, 247, 0.25) !important; border-radius: 14px; padding: 1.5rem; color: #f8fafc; box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.5);">
@@ -1714,51 +1754,60 @@ const superadminModule = {
       </div>
     `;
 
+    this.subscribeSupportTicketsRealtime();
     await this.loadSupportTickets();
   },
 
-  async loadSupportTickets() {
+  async loadSupportTickets(options = {}) {
     const tbody = document.getElementById('sa-support-table-body');
     if (!tbody) return;
 
-    let dbTickets = [];
+    if (!options.silent) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7" style="padding: 2rem; text-align: center; color: #94a3b8;">⏳ Consultando mensajes de soporte en Supabase...</td>
+        </tr>
+      `;
+    }
+
+    let tickets = [];
     try {
-      if (window.BulaPayDB && typeof window.BulaPayDB.getSupportTickets === 'function') {
-        dbTickets = await window.BulaPayDB.getSupportTickets();
+      if (!window.BulaPayDB || typeof window.BulaPayDB.getSupportTickets !== 'function') {
+        throw new Error('Módulo de base de datos BulaPayDB no disponible.');
       }
-    } catch(e) {
-      console.warn("Fallo cargando tickets de soporte de BulaPayDB:", e);
+      tickets = await window.BulaPayDB.getSupportTickets();
+    } catch (err) {
+      console.error('❌ Error cargando mensajes de soporte desde Supabase:', err);
+      const errMsg = this._escapeSupportHtml((err && err.message) ? err.message : String(err || 'Error de conexión con Supabase.'));
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="7" style="padding: 2rem; text-align: center; color: #fca5a5;">
+            <div style="font-size: 1.6rem; margin-bottom: 0.4rem;">⚠️</div>
+            <div style="font-weight: 800; color: #f87171;">No se pudieron cargar los mensajes desde Supabase</div>
+            <div style="font-size: 0.8rem; margin-top: 0.35rem; color: #fecaca;">${errMsg}</div>
+          </td>
+        </tr>
+      `;
+      return;
     }
 
-    let localTickets = [];
-    try {
-      const raw = localStorage.getItem('credi_support_tickets') || localStorage.getItem('credi_local_tickets') || '[]';
-      localTickets = JSON.parse(raw);
-      if (!Array.isArray(localTickets)) localTickets = [];
-    } catch(e) {
-      localTickets = [];
-    }
-
-    // Combinar tickets asegurando que los registros guardados localmente siempre se rendericen
-    const ticketsMap = new Map();
-    (dbTickets || []).forEach(t => { if (t && t.id) ticketsMap.set(t.id, t); });
-    (localTickets || []).forEach(t => { if (t && t.id && !ticketsMap.has(t.id)) ticketsMap.set(t.id, t); });
-
-    const tickets = Array.from(ticketsMap.values());
+    tickets = Array.isArray(tickets) ? tickets : [];
     tickets.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+
+    this._lastSupportTicketsSignature = tickets.map(t => `${t.id}:${t.status}`).join('|');
 
     const countTotalEl = document.getElementById('sa-supp-count-total');
     const countPendingEl = document.getElementById('sa-supp-count-pending');
     const countResolvedEl = document.getElementById('sa-supp-count-resolved');
 
-    const pendingCount = tickets.filter(t => t.status === 'Pendiente').length;
+    const pendingCount = tickets.filter(t => !t.status || t.status === 'Pendiente').length;
     const resolvedCount = tickets.filter(t => t.status === 'Resuelto' || t.status === 'Resuelto / Atendido').length;
 
     if (countTotalEl) countTotalEl.textContent = tickets.length;
     if (countPendingEl) countPendingEl.textContent = pendingCount;
     if (countResolvedEl) countResolvedEl.textContent = resolvedCount;
 
-    this.checkPendingNotifications();
+    this._updateSupportBadges(tickets);
 
     if (tickets.length === 0) {
       tbody.innerHTML = `
@@ -1775,17 +1824,24 @@ const superadminModule = {
 
     let rowsHtml = '';
     tickets.forEach(t => {
+      const safeIdAttr = this._escapeSupportHtml(t.id || '').replace(/'/g, "\\'");
       const dateStr = t.created_at ? new Date(t.created_at).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : 'Reciente';
-      const isPending = t.status === 'Pendiente';
+      const isPending = !t.status || t.status === 'Pendiente';
 
       const statusBadge = isPending
         ? `<span style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); padding: 0.25rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.72rem; display: inline-block;">⏳ Pendiente</span>`
         : `<span style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); padding: 0.25rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.72rem; display: inline-block;">✅ Resuelto / Atendido</span>`;
 
-      const roleBadge = `<span style="background: rgba(168, 85, 247, 0.18); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); padding: 0.2rem 0.55rem; border-radius: 6px; font-weight: 700; font-size: 0.75rem;">${t.role || 'Usuario'}</span>`;
+      const safeName = this._escapeSupportHtml(t.name || 'Sin Nombre');
+      const safeDoc = this._escapeSupportHtml(t.document_number || 'N/A');
+      const safeRole = this._escapeSupportHtml(t.role || 'Usuario');
+      const categoryLabel = this._escapeSupportHtml(this._formatSupportCategoryLabel(t.category));
 
-      // Extraer número de WhatsApp
-      let wa = t.whatsapp || t.phone || '';
+      const roleBadge = `<span style="background: rgba(168, 85, 247, 0.18); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); padding: 0.2rem 0.55rem; border-radius: 6px; font-weight: 700; font-size: 0.75rem;">${safeRole}</span>`;
+      const categoryBadge = `<span style="display: inline-block; margin-bottom: 0.4rem; background: rgba(56, 189, 248, 0.14); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); padding: 0.15rem 0.5rem; border-radius: 9999px; font-weight: 700; font-size: 0.7rem;">📌 ${categoryLabel}</span>`;
+
+      // Número de WhatsApp sincronizado desde columna whatsapp (con fallback a registros antiguos)
+      let wa = t.whatsapp || '';
       if (!wa && t.message && t.message.includes('WhatsApp:')) {
         const match = t.message.match(/WhatsApp:\s*([0-9+\s-]+)/i);
         if (match) wa = match[1].trim();
@@ -1797,10 +1853,10 @@ const superadminModule = {
       const waLinkUrl = waNumber ? `https://wa.me/${waNumber}?text=${encodeURIComponent(waMessage)}` : '#';
 
       const waLinkHtml = wa
-        ? `<a href="${waLinkUrl}" target="_blank" style="display: inline-flex; align-items: center; gap: 0.3rem; background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35); padding: 0.25rem 0.6rem; border-radius: 6px; font-weight: 700; font-size: 0.78rem; text-decoration: none; white-space: nowrap;" title="Abrir chat en WhatsApp">📱 ${wa}</a>`
+        ? `<a href="${waLinkUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-flex; align-items: center; gap: 0.3rem; background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35); padding: 0.25rem 0.6rem; border-radius: 6px; font-weight: 700; font-size: 0.78rem; text-decoration: none; white-space: nowrap;" title="Abrir chat en WhatsApp">📱 ${this._escapeSupportHtml(wa)}</a>`
         : `<span style="color: #64748b; font-size: 0.78rem;">N/A</span>`;
 
-      // Limpiar mensaje desplegado
+      // Limpiar mensaje desplegado (compatibilidad con mensajes antiguos y nuevos)
       let cleanMessage = t.message || '';
       if (cleanMessage.includes('💬 Inquietud:')) {
         cleanMessage = cleanMessage.split('💬 Inquietud:')[1].trim();
@@ -1808,8 +1864,8 @@ const superadminModule = {
         cleanMessage = cleanMessage.split('💬 Mensaje:')[1].trim();
       }
 
-      // Enmascarar la contraseña si está presente en el mensaje de soporte
-      let formattedMsg = cleanMessage;
+      // Escapar HTML y enmascarar contraseña si está presente en el mensaje de soporte
+      let formattedMsg = this._escapeSupportHtml(cleanMessage);
       const pwdRegex = /(suministraste:|contraseña:|clave:)\s*([^\s<"']+)/i;
       const pwdMatch = cleanMessage.match(pwdRegex);
       if (pwdMatch) {
@@ -1817,13 +1873,13 @@ const superadminModule = {
         const rawPwd = pwdMatch[2].trim();
         if (rawPwd) {
           const parts = cleanMessage.split(pwdMatch[0]);
-          const textBefore = parts[0] + fullPrefixLabel + ' ';
-          const textAfter = parts.slice(1).join(pwdMatch[0]);
+          const textBefore = this._escapeSupportHtml(parts[0] + fullPrefixLabel + ' ');
+          const textAfter = this._escapeSupportHtml(parts.slice(1).join(pwdMatch[0]));
           const masked = '•'.repeat(Math.max(6, rawPwd.length));
-          const uid = `sop-pwd-${t.id || Math.random().toString(36).substring(2, 8)}`;
-          const safePwdEsc = rawPwd.replace(/'/g, "\\'").replace(/"/g, "&quot;");
+          const uid = `sop-pwd-${String(t.id || Math.random().toString(36).substring(2, 8)).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+          const safePwdAttr = this._escapeSupportHtml(rawPwd);
           formattedMsg = `
-            ${textBefore}<span id="${uid}" data-real="${safePwdEsc}" data-masked="${masked}" style="font-weight: 800; color: #38bdf8; background: rgba(56, 189, 248, 0.15); padding: 0.15rem 0.45rem; border-radius: 4px; font-family: monospace; letter-spacing: 1px;">${masked}</span>
+            ${textBefore}<span id="${uid}" data-real="${safePwdAttr}" data-masked="${masked}" style="font-weight: 800; color: #38bdf8; background: rgba(56, 189, 248, 0.15); padding: 0.15rem 0.45rem; border-radius: 4px; font-family: monospace; letter-spacing: 1px;">${masked}</span>
             <button onclick="
               const el = document.getElementById('${uid}');
               if (el) {
@@ -1836,14 +1892,27 @@ const superadminModule = {
         }
       }
 
+      let attachmentHtml = '';
+      if (t.attachment && typeof t.attachment === 'object') {
+        const attName = this._escapeSupportHtml(t.attachment.name || 'Archivo');
+        const attData = typeof t.attachment.data === 'string' ? t.attachment.data : '';
+        const isSafeHref = attData.startsWith('data:') || attData.startsWith('https://') || attData.startsWith('http://');
+        attachmentHtml = `
+          <div style="margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px dashed rgba(255,255,255,0.1); font-size: 0.75rem; color: #38bdf8;">
+            📎 Adjunto: <strong>${attName}</strong>
+            ${isSafeHref ? `<br><a href="${this._escapeSupportHtml(attData)}" download="${attName}" target="_blank" rel="noopener noreferrer" style="color: #38bdf8; text-decoration: underline; font-weight: 700;">Descargar / Ver Adjunto</a>` : ''}
+          </div>
+        `;
+      }
+
       rowsHtml += `
         <tr style="border-bottom: 1px solid rgba(255,255,255,0.06); background: ${isPending ? 'rgba(245, 158, 11, 0.02)' : 'transparent'};">
           <td style="padding: 0.85rem 1rem; color: #94a3b8; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">
-            ${dateStr}
+            ${this._escapeSupportHtml(dateStr)}
           </td>
           <td style="padding: 0.85rem 1rem;">
-            <div style="font-weight: 800; color: #ffffff; font-size: 0.9rem;">${t.name || 'Sin Nombre'}</div>
-            <div style="font-size: 0.75rem; color: #38bdf8; font-weight: 600; margin-top: 0.15rem;">💳 CC: ${t.document_number || 'N/A'}</div>
+            <div style="font-weight: 800; color: #ffffff; font-size: 0.9rem;">${safeName}</div>
+            <div style="font-size: 0.75rem; color: #38bdf8; font-weight: 600; margin-top: 0.15rem;">💳 CC: ${safeDoc}</div>
           </td>
           <td style="padding: 0.85rem 1rem; vertical-align: middle;">
             ${roleBadge}
@@ -1851,15 +1920,11 @@ const superadminModule = {
           <td style="padding: 0.85rem 1rem; vertical-align: middle;">
             ${waLinkHtml}
           </td>
-          <td style="padding: 0.85rem 1rem; color: #e2e8f0; line-height: 1.4; max-width: 320px;">
+          <td style="padding: 0.85rem 1rem; color: #e2e8f0; line-height: 1.4; max-width: 340px;">
             <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.08); padding: 0.6rem 0.8rem; border-radius: 8px; font-size: 0.83rem;">
-              "${formattedMsg}"
-              ${t.attachment ? `
-                <div style="margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px dashed rgba(255,255,255,0.1); font-size: 0.75rem; color: #38bdf8;">
-                  📎 Adjunto: <strong>${t.attachment.name || 'Archivo'}</strong>
-                  ${t.attachment.data ? `<br><a href="${t.attachment.data}" download="${t.attachment.name || 'adjunto'}" target="_blank" style="color: #38bdf8; text-decoration: underline; font-weight: 700;">Descargar / Ver Adjunto</a>` : ''}
-                </div>
-              ` : ''}
+              <div>${categoryBadge}</div>
+              <div>"${formattedMsg}"</div>
+              ${attachmentHtml}
             </div>
           </td>
           <td style="padding: 0.85rem 1rem; vertical-align: middle;">
@@ -1868,15 +1933,15 @@ const superadminModule = {
           <td style="padding: 0.85rem 1rem; vertical-align: middle; text-align: center;">
             <div style="display: flex; gap: 0.4rem; justify-content: center; flex-wrap: wrap;">
               ${isPending ? `
-                <button onclick="superadminModule.toggleTicketStatus('${t.id}', 'Resuelto')" style="padding: 0.4rem 0.75rem; font-size: 0.75rem; background: rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.4); color: #34d399; font-weight: 700; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 0.3rem;">
+                <button onclick="superadminModule.toggleTicketStatus('${safeIdAttr}', 'Resuelto')" style="padding: 0.4rem 0.75rem; font-size: 0.75rem; background: rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.4); color: #34d399; font-weight: 700; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 0.3rem;">
                   ✅ Resolver
                 </button>
               ` : `
-                <button onclick="superadminModule.toggleTicketStatus('${t.id}', 'Pendiente')" style="padding: 0.4rem 0.75rem; font-size: 0.75rem; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.3); color: #fbbf24; font-weight: 700; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 0.3rem;">
+                <button onclick="superadminModule.toggleTicketStatus('${safeIdAttr}', 'Pendiente')" style="padding: 0.4rem 0.75rem; font-size: 0.75rem; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.3); color: #fbbf24; font-weight: 700; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 0.3rem;">
                   ↩️ Pendiente
                 </button>
               `}
-              <button onclick="superadminModule.deleteTicket('${t.id}')" style="padding: 0.4rem 0.6rem; font-size: 0.75rem; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); color: #fca5a5; font-weight: 700; border-radius: 6px; cursor: pointer;" title="Eliminar Mensaje">
+              <button onclick="superadminModule.deleteTicket('${safeIdAttr}')" style="padding: 0.4rem 0.6rem; font-size: 0.75rem; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); color: #fca5a5; font-weight: 700; border-radius: 6px; cursor: pointer;" title="Eliminar Mensaje">
                 🗑️
               </button>
             </div>
@@ -1889,105 +1954,93 @@ const superadminModule = {
   },
 
   async toggleTicketStatus(id, newStatus) {
+    if (!window.BulaPayDB || typeof window.BulaPayDB.updateSupportTicketStatus !== 'function') {
+      alert('❌ No se encontró el servicio BulaPayDB para actualizar el estado.');
+      return;
+    }
+
     try {
-      const raw = localStorage.getItem('credi_support_tickets') || localStorage.getItem('credi_local_tickets') || '[]';
-      let tickets = JSON.parse(raw);
-      const target = tickets.find(t => t.id === id);
-      if (target) {
-        target.status = newStatus;
-        localStorage.setItem('credi_support_tickets', JSON.stringify(tickets));
-        localStorage.setItem('credi_local_tickets', JSON.stringify(tickets));
-      }
-    } catch(e) {
-      console.warn("Fallo actualizando ticket en localStorage:", e);
+      await window.BulaPayDB.updateSupportTicketStatus(id, newStatus);
+      await this.loadSupportTickets();
+    } catch (e) {
+      console.error('❌ Fallo actualizando estado del ticket en Supabase:', e);
+      alert(`❌ No se pudo actualizar el estado del mensaje en Supabase.\n\nDetalle: ${(e && e.message) ? e.message : e}`);
     }
-
-    if (window.BulaPayDB && typeof window.BulaPayDB.updateSupportTicketStatus === 'function') {
-      try {
-        await window.BulaPayDB.updateSupportTicketStatus(id, newStatus);
-      } catch(e) {
-        console.warn("Fallo actualizando ticket en BulaPayDB:", e);
-      }
-    }
-
-    await this.loadSupportTickets();
   },
 
   async deleteTicket(id) {
     if (!(await window.showCrediConfirm('¿Estás seguro de eliminar este registro de soporte?', "BulaPay"))) return;
 
+    if (!window.BulaPayDB || typeof window.BulaPayDB.deleteSupportTicket !== 'function') {
+      alert('❌ No se encontró el servicio BulaPayDB para eliminar el mensaje.');
+      return;
+    }
+
     try {
-      const raw = localStorage.getItem('credi_support_tickets') || localStorage.getItem('credi_local_tickets') || '[]';
-      let tickets = JSON.parse(raw);
-      tickets = tickets.filter(t => t.id !== id);
-      localStorage.setItem('credi_support_tickets', JSON.stringify(tickets));
-      localStorage.setItem('credi_local_tickets', JSON.stringify(tickets));
-    } catch(e) {
-      console.warn("Fallo eliminando ticket en localStorage:", e);
+      await window.BulaPayDB.deleteSupportTicket(id);
+      await this.loadSupportTickets();
+    } catch (e) {
+      console.error('❌ Fallo eliminando ticket en Supabase:', e);
+      alert(`❌ No se pudo eliminar el registro en Supabase.\n\nDetalle: ${(e && e.message) ? e.message : e}`);
     }
-
-    if (window.BulaPayDB && typeof window.BulaPayDB.deleteSupportTicket === 'function') {
-      try {
-        await window.BulaPayDB.deleteSupportTicket(id);
-      } catch(e) {
-        console.warn("Fallo eliminando ticket en BulaPayDB:", e);
-      }
-    }
-
-    await this.loadSupportTickets();
   },
 
   async checkPendingNotifications() {
     try {
-      let dbTickets = [];
-      if (window.BulaPayDB && typeof window.BulaPayDB.getSupportTickets === 'function') {
-        try {
-          dbTickets = await window.BulaPayDB.getSupportTickets();
-        } catch(e) {}
+      if (!window.BulaPayDB || typeof window.BulaPayDB.getSupportTickets !== 'function') {
+        return 0;
+      }
+      const tickets = await window.BulaPayDB.getSupportTickets();
+      const pendingCount = this._updateSupportBadges(tickets);
+
+      // Si el usuario está viendo la pestaña de soporte y llegaron cambios en Supabase, refrescar en vivo
+      const supportTbody = document.getElementById('sa-support-table-body');
+      const supportPane = document.getElementById('tab-content-support');
+      const isSupportTabVisible = supportTbody && supportPane && supportPane.style.display !== 'none';
+      if (isSupportTabVisible) {
+        const sig = (tickets || []).map(t => `${t.id}:${t.status}`).join('|');
+        if (sig !== this._lastSupportTicketsSignature) {
+          await this.loadSupportTickets({ silent: true });
+        }
       }
 
-      let localTickets = [];
-      try {
-        const raw = localStorage.getItem('credi_support_tickets') || localStorage.getItem('credi_local_tickets') || '[]';
-        localTickets = JSON.parse(raw);
-        if (!Array.isArray(localTickets)) localTickets = [];
-      } catch(e) {}
-
-      const ticketsMap = new Map();
-      (dbTickets || []).forEach(t => { if (t && t.id) ticketsMap.set(t.id, t); });
-      (localTickets || []).forEach(t => { if (t && t.id && !ticketsMap.has(t.id)) ticketsMap.set(t.id, t); });
-
-      const tickets = Array.from(ticketsMap.values());
-      const pendingCount = tickets.filter(t => t.status === 'Pendiente' || !t.status).length;
-
-      const bellBadge = document.getElementById('sa-bell-badge');
-      const tabBadge = document.getElementById('sa-tab-support-badge');
-      const drawerBadge = document.getElementById('sa-drawer-support-badge');
-
-      [bellBadge, tabBadge, drawerBadge].forEach(badge => {
-        if (badge) {
-          if (pendingCount > 0) {
-            badge.textContent = pendingCount;
-            badge.style.display = 'inline-block';
-          } else {
-            badge.style.display = 'none';
-          }
-        }
-      });
-
       return pendingCount;
-    } catch(e) {
-      console.warn("Fallo comprobando notificaciones de soporte:", e);
+    } catch (e) {
+      console.warn("Fallo comprobando notificaciones de soporte en Supabase:", e);
       return 0;
+    }
+  },
+
+  async subscribeSupportTicketsRealtime() {
+    if (this._supportRealtimeChannel) return;
+    try {
+      if (!window.BulaPayDB || typeof window.BulaPayDB.initSupabase !== 'function') return;
+      const supabase = await window.BulaPayDB.initSupabase();
+      if (!supabase || typeof supabase.channel !== 'function') return;
+
+      this._supportRealtimeChannel = supabase
+        .channel('superadmin_support_tickets_live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'support_tickets' }, async () => {
+          const supportTbody = document.getElementById('sa-support-table-body');
+          if (supportTbody) {
+            await this.loadSupportTickets({ silent: true });
+          } else {
+            await this.checkPendingNotifications();
+          }
+        })
+        .subscribe();
+    } catch (e) {
+      console.warn('No se pudo suscribir a Realtime de support_tickets (se usará polling):', e);
     }
   },
 
   startSupportNotificationPolling() {
     if (this._pollingInterval) clearInterval(this._pollingInterval);
+    this.subscribeSupportTicketsRealtime();
     this.checkPendingNotifications();
     this._pollingInterval = setInterval(() => {
       this.checkPendingNotifications();
-    }, 4000);
+    }, 6000);
   },
 
   // Módulo de Gestión de Anuncios y Publicidad (bulapay-v339)

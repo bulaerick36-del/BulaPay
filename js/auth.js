@@ -807,12 +807,15 @@ const authModule = {
     const cedInp = document.getElementById('sop_cedula') || document.getElementById('support-doc');
     const rolInp = document.getElementById('sop_rol') || document.getElementById('support-role');
     const waInp = document.getElementById('sop_whatsapp') || document.getElementById('support-phone');
+    const catInp = document.getElementById('sop_categoria');
     const msgInp = document.getElementById('sop_mensaje') || document.getElementById('support-message');
+    const fileInp = document.getElementById('sop_archivo');
 
     const nom = nomInp ? nomInp.value.trim() : '';
     const ced = cedInp ? cedInp.value.trim() : '';
     const rol = rolInp ? rolInp.value : 'Otro';
     const wa = waInp ? waInp.value.trim() : '';
+    const cat = catInp ? catInp.value : 'hablar_asesor';
     const msg = msgInp ? msgInp.value.trim() : '';
 
     if (!nom || !wa || !msg) {
@@ -820,21 +823,53 @@ const authModule = {
       return;
     }
 
+    if (!window.BulaPayDB || typeof window.BulaPayDB.createSupportTicket !== 'function') {
+      alert('❌ Error: El servicio de base de datos Supabase (BulaPayDB) no está disponible. Recarga la página e intenta nuevamente.');
+      return;
+    }
+
     try {
-      if (window.BulaPayDB && typeof window.BulaPayDB.createSupportTicket === 'function') {
-        await window.BulaPayDB.createSupportTicket({ name: nom, documentNumber: ced, role: rol, whatsapp: wa, message: msg });
+      let attachmentData = null;
+      if (fileInp && fileInp.files && fileInp.files.length > 0 && fileInp.files[0]) {
+        const file = fileInp.files[0];
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(new Error('No se pudo leer el archivo adjunto seleccionado.'));
+          reader.readAsDataURL(file);
+        });
+        attachmentData = {
+          name: file.name || 'archivo',
+          type: file.type || '',
+          size: file.size || 0,
+          data: base64
+        };
       }
-    } catch(err) {
-      console.warn("Fallo guardando ticket de soporte:", err);
-    }
 
-    window.dispatchEvent(new CustomEvent('credi_support_updated'));
-    if (window.superadminModule && typeof window.superadminModule.loadSupportTickets === 'function') {
-      window.superadminModule.loadSupportTickets();
-    }
+      await window.BulaPayDB.createSupportTicket({
+        name: nom,
+        documentNumber: ced,
+        role: rol,
+        whatsapp: wa,
+        category: cat,
+        message: msg,
+        attachment: attachmentData
+      });
 
-    alert('✅ ¡Mensaje de soporte enviado exitosamente! El equipo de administración revisará tu inquietud en breve.');
-    this.closeSupportModal();
+      window.dispatchEvent(new CustomEvent('credi_support_updated'));
+      if (window.superadminModule && typeof window.superadminModule.loadSupportTickets === 'function') {
+        window.superadminModule.loadSupportTickets();
+      }
+
+      alert('✅ ¡Mensaje de soporte enviado exitosamente! El equipo de administración revisará tu inquietud en breve.');
+      this.closeSupportModal();
+      if (msgInp) msgInp.value = '';
+      if (fileInp) fileInp.value = '';
+    } catch (err) {
+      console.error('❌ Fallo guardando ticket de soporte en Supabase:', err);
+      const errMsg = (err && err.message) ? err.message : String(err || 'Error desconocido al conectar con Supabase.');
+      alert(`❌ No se pudo enviar tu mensaje de soporte.\n\nDetalle del error: ${errMsg}`);
+    }
   },
 
   clearLoginErrors() {

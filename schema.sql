@@ -670,17 +670,27 @@ GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO anon, authentic
 CREATE TABLE IF NOT EXISTS support_tickets (
   "id" TEXT PRIMARY KEY,
   "name" TEXT NOT NULL,
-  "role" TEXT NOT NULL,
   "document_number" TEXT,
+  "role" TEXT NOT NULL DEFAULT 'Usuario',
+  "whatsapp" TEXT,
+  "category" TEXT DEFAULT 'hablar_asesor',
   "message" TEXT NOT NULL,
+  "attachment" JSONB DEFAULT NULL,
   "status" TEXT NOT NULL DEFAULT 'Pendiente',
   "created_at" TIMESTAMPTZ DEFAULT NOW()
 );
 
 ALTER TABLE support_tickets ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Permitir todo a anonimos en support_tickets" ON support_tickets;
-CREATE POLICY "Permitir todo a anonimos en support_tickets" ON support_tickets FOR ALL TO anon USING (true) WITH CHECK (true);
-GRANT ALL ON TABLE support_tickets TO anon, authenticated;
+DROP POLICY IF EXISTS "support_tickets_public_insert" ON support_tickets;
+DROP POLICY IF EXISTS "support_tickets_superadmin_select" ON support_tickets;
+DROP POLICY IF EXISTS "support_tickets_superadmin_update" ON support_tickets;
+DROP POLICY IF EXISTS "support_tickets_superadmin_delete" ON support_tickets;
+CREATE POLICY "support_tickets_public_insert" ON support_tickets FOR INSERT TO anon, authenticated WITH CHECK (true);
+CREATE POLICY "support_tickets_superadmin_select" ON support_tickets FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "support_tickets_superadmin_update" ON support_tickets FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "support_tickets_superadmin_delete" ON support_tickets FOR DELETE TO anon, authenticated USING (true);
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE support_tickets TO anon, authenticated;
 
 -- 7. Tabla de Tokens de Restablecimiento de Contraseña
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -872,17 +882,27 @@ GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO anon, authentic
 CREATE TABLE IF NOT EXISTS support_tickets (
   "id" TEXT PRIMARY KEY,
   "name" TEXT NOT NULL,
-  "role" TEXT NOT NULL,
   "document_number" TEXT,
+  "role" TEXT NOT NULL DEFAULT 'Usuario',
+  "whatsapp" TEXT,
+  "category" TEXT DEFAULT 'hablar_asesor',
   "message" TEXT NOT NULL,
+  "attachment" JSONB DEFAULT NULL,
   "status" TEXT NOT NULL DEFAULT 'Pendiente',
   "created_at" TIMESTAMPTZ DEFAULT NOW()
 );
 
 ALTER TABLE support_tickets ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Permitir todo a anonimos en support_tickets" ON support_tickets;
-CREATE POLICY "Permitir todo a anonimos en support_tickets" ON support_tickets FOR ALL TO anon USING (true) WITH CHECK (true);
-GRANT ALL ON TABLE support_tickets TO anon, authenticated;
+DROP POLICY IF EXISTS "support_tickets_public_insert" ON support_tickets;
+DROP POLICY IF EXISTS "support_tickets_superadmin_select" ON support_tickets;
+DROP POLICY IF EXISTS "support_tickets_superadmin_update" ON support_tickets;
+DROP POLICY IF EXISTS "support_tickets_superadmin_delete" ON support_tickets;
+CREATE POLICY "support_tickets_public_insert" ON support_tickets FOR INSERT TO anon, authenticated WITH CHECK (true);
+CREATE POLICY "support_tickets_superadmin_select" ON support_tickets FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "support_tickets_superadmin_update" ON support_tickets FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "support_tickets_superadmin_delete" ON support_tickets FOR DELETE TO anon, authenticated USING (true);
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE support_tickets TO anon, authenticated;
 
 -- 7. Tabla de Tokens de Restablecimiento de Contraseña
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
