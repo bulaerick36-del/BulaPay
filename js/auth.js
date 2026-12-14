@@ -532,13 +532,16 @@ const authModule = {
       }
     }
 
-    // Evaluación automática e interna de notificaciones de cobro privadas para este usuario
+    // Evaluación automática e interna de notificaciones de cobro privadas y actualización de campanita para este usuario
+    this.updateNavBar(user);
     if (window.BulaPayDB && typeof window.BulaPayDB.evaluateUserCobroNotifications === 'function') {
       window.BulaPayDB.evaluateUserCobroNotifications(user).then(() => {
         if (window.adsModule && typeof window.adsModule.updateComunicadosBadge === 'function') {
           window.adsModule.updateComunicadosBadge();
         }
       });
+    } else if (window.adsModule && typeof window.adsModule.updateComunicadosBadge === 'function') {
+      window.adsModule.updateComunicadosBadge();
     }
   },
 
@@ -555,6 +558,9 @@ const authModule = {
       }
     } else {
       if (this.userNavInfo) this.userNavInfo.style.display = 'none';
+    }
+    if (window.adsModule && typeof window.adsModule.updateComunicadosBadge === 'function') {
+      window.adsModule.updateComunicadosBadge();
     }
   },
 
@@ -668,7 +674,7 @@ const authModule = {
         });
       }
     } else {
-      this.userNavInfo.style.display = 'none';
+      this.updateNavBar(null);
     }
 
     // Sincronizar visibilidad de enlaces rápidos condicionalmente (Ocultar si hay sesión iniciada)

@@ -557,10 +557,52 @@ const adsModule = {
     }, 500);
   },
 
+  _getAuthenticatedUserKey() {
+    try {
+      const hash = String((window.location && window.location.hash) || '').toLowerCase();
+      if (hash.startsWith('#agent-login') || hash.startsWith('#auth')) {
+        return null;
+      }
+      const curUser = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function')
+        ? window.BulaPayDB.getCurrentUser()
+        : null;
+      if (curUser && (curUser.username || curUser.documentNumber || curUser.id)) {
+        return String(curUser.username || curUser.documentNumber || curUser.id).trim().toLowerCase();
+      }
+      if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('credi_superadmin_active') === 'true') {
+        if (hash === '#superadmin' || hash.startsWith('#superadmin/')) {
+          return 'superadmin';
+        }
+      }
+    } catch (e) {}
+    return null;
+  },
+
+  _getReadNotifStorageKey(userKey) {
+    return userKey ? `credi_read_notif_ids_${userKey}` : 'credi_read_notif_ids';
+  },
+
   async updateComunicadosBadge() {
-    this.setupRealtimeNotificaciones();
     const btnList = document.querySelectorAll('.btn-comunicados-nav, #btn-pwa-comunicados');
     const badgeList = document.querySelectorAll('.comunicados-badge, #pwa-comunicados-count');
+    const authUserKey = this._getAuthenticatedUserKey();
+
+    if (!authUserKey) {
+      btnList.forEach(btn => {
+        btn.classList.remove('has-unread');
+        btn.style.display = 'none';
+      });
+      badgeList.forEach(badgeEl => {
+        badgeEl.textContent = '0';
+        badgeEl.style.display = 'none';
+      });
+      return;
+    }
+
+    btnList.forEach(btn => {
+      btn.style.display = 'inline-flex';
+    });
+    this.setupRealtimeNotificaciones();
 
     try {
       const notifs = (window.BulaPayDB && typeof window.BulaPayDB.getNotificaciones === 'function')
@@ -569,7 +611,7 @@ const adsModule = {
 
       let readIds = new Set();
       try {
-        const rawRead = localStorage.getItem('credi_read_notif_ids');
+        const rawRead = localStorage.getItem(this._getReadNotifStorageKey(authUserKey));
         if (rawRead) readIds = new Set(JSON.parse(rawRead));
       } catch(e) {}
 
@@ -613,6 +655,19 @@ const adsModule = {
     const content = document.getElementById('modal-pwa-comunicados-content');
     if (!modal) return;
 
+    const authUserKey = this._getAuthenticatedUserKey();
+    if (!authUserKey) {
+      if (content) {
+        content.innerHTML = `
+          <div style="text-align: center; padding: 2rem; color: #94a3b8;">
+            <span style="font-size: 2rem;">🔒</span>
+            <p style="margin-top: 0.5rem; font-weight: 600;">Inicia sesión con tu usuario para ver tus comunicados.</p>
+          </div>
+        `;
+      }
+      return;
+    }
+
     if (modal.parentNode !== document.body) {
       document.body.appendChild(modal);
     }
@@ -636,16 +691,17 @@ const adsModule = {
           notifs.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
         }
 
-        // Marcar notificaciones como leídas al abrir la bandeja
+        // Marcar notificaciones como leídas para este usuario al abrir la bandeja
         if (Array.isArray(notifs) && notifs.length > 0) {
           try {
+            const readKey = this._getReadNotifStorageKey(authUserKey);
             let readIds = new Set();
             try {
-              const rawRead = localStorage.getItem('credi_read_notif_ids');
+              const rawRead = localStorage.getItem(readKey);
               if (rawRead) readIds = new Set(JSON.parse(rawRead));
             } catch(e) {}
             notifs.forEach(n => { if (n && n.id) readIds.add(String(n.id)); });
-            localStorage.setItem('credi_read_notif_ids', JSON.stringify(Array.from(readIds)));
+            localStorage.setItem(readKey, JSON.stringify(Array.from(readIds)));
           } catch(e) {}
         }
 
@@ -915,8 +971,9 @@ if (document.readyState === 'loading') {
   setTimeout(triggerBadgeUpdate, 150);
 }
 
-// Escuchas de reactivación al cambiar foco de pantalla en teléfono móvil
+// Escuchas de reactivación al cambiar foco de pantalla o navegar entre portales
 window.addEventListener('focus', triggerBadgeUpdate);
+window.addEventListener('hashchange', triggerBadgeUpdate);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') triggerBadgeUpdate();
 });
