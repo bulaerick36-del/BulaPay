@@ -4055,6 +4055,71 @@ const superadminModule = {
   // ---------------------------------------------------------------------------
   // PANEL DE GESTIÓN DE CICLOS DE SUSCRIPCIÓN (SUPERADMIN)
   // ---------------------------------------------------------------------------
+  _getSubscriptionBaseFee(userObj, supUser = null) {
+    if (window.BulaPayDB && typeof window.BulaPayDB.getSubscriptionBaseFee === 'function') {
+      return window.BulaPayDB.getSubscriptionBaseFee(userObj, supUser);
+    }
+    const target = supUser || userObj;
+    const roleLower = String((target && target.role) || '').toLowerCase().trim();
+    return (roleLower.includes('supervisor') || roleLower.includes('administrador')) ? 100000 : 50000;
+  },
+
+  _buildActiveCycleDetailHtml(baseFee, currentAmount, roleLabel = '') {
+    const val = Math.max(0, Math.round(Number(currentAmount ?? baseFee) || 0));
+    const formatted = `$${val.toLocaleString('es-CO')} COP`;
+    const baseFormatted = `$${Number(baseFee).toLocaleString('es-CO')} COP`;
+    const roleNote = roleLabel ? ` (${roleLabel}: ${baseFormatted})` : ` (Tarifa base: ${baseFormatted})`;
+
+    return `
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+        <span style="color: #f8fafc; font-weight: 700;">Ciclo Activo en Curso</span>
+        <span id="sa-suscrip-monto-badge" style="color: #34d399; font-weight: 800;">${formatted}</span>
+      </div>
+      <p style="margin: 0.25rem 0 0.65rem 0; font-size: 0.75rem;">
+        En vigencia actual. Presione <strong>'Marcar como Pagado'</strong> para cerrar este ciclo e iniciar el siguiente.
+      </p>
+      <div style="background: rgba(30, 41, 59, 0.75); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 0.6rem 0.75rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
+          <label for="sa-suscrip-monto-input" style="font-size: 0.74rem; font-weight: 700; color: #bae6fd; margin: 0;">
+            💵 Valor a cobrar${roleNote}:
+          </label>
+          <button type="button" id="btn-editar-monto-suscripcion" onclick="const inp = document.getElementById('sa-suscrip-monto-input'); if(inp){ inp.focus(); inp.select(); }" style="background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.35); color: #38bdf8; font-size: 0.72rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;" title="Editar valor o aplicar descuento">
+            ✏️ Editar valor / Descuento
+          </button>
+        </div>
+        <input type="number"
+               id="sa-suscrip-monto-input"
+               min="0"
+               step="1000"
+               value="${val}"
+               oninput="superadminModule.onSubscriptionAmountInput(this.value)"
+               style="width: 100%; padding: 0.5rem 0.7rem; background: #0b132b; border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 6px; color: #34d399; font-weight: 800; font-size: 0.92rem; outline: none; box-sizing: border-box;"
+               placeholder="Ej: 90000">
+      </div>
+    `;
+  },
+
+  onSubscriptionAmountInput(rawValue) {
+    const modalEl = document.getElementById('modal-gestion-suscripcion-sa');
+    const cleaned = String(rawValue == null ? '' : rawValue).replace(/[^\d.]/g, '');
+    const parsed = Math.max(0, Math.round(Number(cleaned) || 0));
+    const formatted = `$${parsed.toLocaleString('es-CO')} COP`;
+
+    if (modalEl) {
+      modalEl._customPayAmount = parsed;
+    }
+
+    const badgeEl = document.getElementById('sa-suscrip-monto-badge');
+    if (badgeEl) {
+      badgeEl.textContent = formatted;
+    }
+
+    const payBtn = document.getElementById('btn-marcar-ciclo-pagado');
+    if (payBtn) {
+      payBtn.textContent = `✅ Marcar como Pagado (${formatted})`;
+    }
+  },
+
   async openGestionSuscripcionModal(usernameTarget) {
     if (!usernameTarget) return;
 
@@ -4088,6 +4153,11 @@ const superadminModule = {
         user._supervisorUser = supUser;
       }
     }
+
+    const effectiveFeeUser = (isAgent && supUser) ? supUser : user;
+    const baseFee = this._getSubscriptionBaseFee(user, isAgent ? supUser : null);
+    const effectiveRoleLabel = baseFee >= 100000 ? 'Supervisor' : (effectiveFeeUser.role || 'Agente Independiente');
+    const baseFeeFormatted = `$${baseFee.toLocaleString('es-CO')} COP`;
 
     const cicloActual = Number((supUser && supUser.ciclo_actual) || user.ciclo_actual || 1);
     const diasInfo = (window.BulaPayDB && typeof window.BulaPayDB.getDiasRestantes === 'function')
@@ -4137,7 +4207,7 @@ const superadminModule = {
       : `<span style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); padding: 0.25rem 0.65rem; border-radius: 6px; font-weight: 800; font-size: 0.8rem;">🟢 Activo</span>`;
 
     modalEl.innerHTML = `
-      <div style="max-width: 560px; width: 100%; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 16px; padding: 1.75rem; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7); color: #ffffff; position: relative;">
+      <div style="max-width: 560px; width: 100%; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 16px; padding: 1.75rem; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7); color: #ffffff; position: relative; max-height: 92vh; overflow-y: auto;">
         
         <!-- Botón de Cierre -->
         <button type="button" 
@@ -4154,7 +4224,7 @@ const superadminModule = {
           <div>
             <h3 style="margin: 0; font-size: 1.25rem; font-weight: 900; color: #ffffff;">Gestión de Suscripción</h3>
             <p style="margin: 0.1rem 0 0 0; color: #94a3b8; font-size: 0.85rem;">
-              Usuario: <strong style="color: #38bdf8;">${user.name || user.username}</strong> (@${user.username})
+              Usuario: <strong style="color: #38bdf8;">${user.name || user.username}</strong> (@${user.username}) · ${effectiveRoleLabel}
             </p>
           </div>
         </div>
@@ -4208,22 +4278,17 @@ const superadminModule = {
 
           <!-- Detalle dinámico del Ciclo Seleccionado -->
           <div id="detalle-ciclo-container" style="margin-top: 0.6rem; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 0.75rem; font-size: 0.8rem; color: #94a3b8;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span style="color: #f8fafc; font-weight: 700;">Ciclo Activo en Curso</span>
-              <span style="color: #34d399; font-weight: 800;">$50.000 COP</span>
-            </div>
-            <p style="margin: 0.2rem 0 0 0; font-size: 0.75rem;">
-              En vigencia actual. Presione <strong>'Marcar como Pagado'</strong> para cerrar este ciclo e iniciar el siguiente.
-            </p>
+            ${this._buildActiveCycleDetailHtml(baseFee, baseFee, effectiveRoleLabel)}
           </div>
         </div>
 
         <!-- 3. Botón de Renovación Manual -->
         <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 1.1rem; display: flex; gap: 0.75rem; align-items: center;">
           <button type="button" 
+                  id="btn-marcar-ciclo-pagado"
                   onclick="superadminModule.ejecutarRenovacionManual('${usernameTarget}')" 
                   style="flex: 1; background: linear-gradient(135deg, #10b981, #059669); color: #ffffff; padding: 0.85rem 1rem; border-radius: 10px; font-weight: 800; font-size: 0.95rem; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.5rem; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); transition: all 0.2s;">
-            ✅ Marcar como Pagado ($50.000 COP)
+            ✅ Marcar como Pagado (${baseFeeFormatted})
           </button>
           <button type="button" 
                   onclick="document.getElementById('modal-gestion-suscripcion-sa').remove()" 
@@ -4236,32 +4301,32 @@ const superadminModule = {
     `;
 
     modalEl._historialData = historial;
+    modalEl._baseFee = baseFee;
+    modalEl._roleLabel = effectiveRoleLabel;
+    modalEl._customPayAmount = baseFee;
   },
 
   onSelectHistorialCicloChange(usernameTarget, selectedValue) {
     const container = document.getElementById('detalle-ciclo-container');
     if (!container) return;
 
+    const modalEl = document.getElementById('modal-gestion-suscripcion-sa');
+    const baseFee = modalEl && modalEl._baseFee != null ? Number(modalEl._baseFee) : 50000;
+    const roleLabel = modalEl && modalEl._roleLabel ? modalEl._roleLabel : '';
+    const currentAmount = modalEl && modalEl._customPayAmount != null ? Number(modalEl._customPayAmount) : baseFee;
+
     if (selectedValue === 'actual') {
-      container.innerHTML = `
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="color: #f8fafc; font-weight: 700;">Ciclo Activo en Curso</span>
-          <span style="color: #34d399; font-weight: 800;">$50.000 COP</span>
-        </div>
-        <p style="margin: 0.2rem 0 0 0; font-size: 0.75rem;">
-          En vigencia actual. Presione <strong>'Marcar como Pagado'</strong> para cerrar este ciclo e iniciar el siguiente (+30 días).
-        </p>
-      `;
+      container.innerHTML = this._buildActiveCycleDetailHtml(baseFee, currentAmount, roleLabel);
       return;
     }
 
-    const modalEl = document.getElementById('modal-gestion-suscripcion-sa');
     const historial = modalEl ? modalEl._historialData : [];
     const item = Array.isArray(historial) ? historial.find((h, idx) => String(h.id || idx) === String(selectedValue)) : null;
 
     if (item) {
       const fechaPagoStr = item.fecha_pago ? new Date(item.fecha_pago).toLocaleString('es-CO') : 'N/A';
-      const montoFormatted = item.monto ? `$${Number(item.monto).toLocaleString('es-CO')} COP` : '$50.000 COP';
+      const itemMonto = (item.monto !== undefined && item.monto !== null && item.monto !== '') ? Number(item.monto) : baseFee;
+      const montoFormatted = `$${itemMonto.toLocaleString('es-CO')} COP`;
       container.innerHTML = `
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.3rem;">
           <strong style="color: #38bdf8;">${item.nombre_ciclo || 'Ciclo Anterior'}</strong>
@@ -4292,6 +4357,23 @@ const superadminModule = {
     const nombreUser = userObj ? (userObj.name || userObj.username) : usernameTarget;
     const cicloActual = userObj ? Number(userObj.ciclo_actual || 1) : 1;
 
+    const modalEl = document.getElementById('modal-gestion-suscripcion-sa');
+    const montoInp = document.getElementById('sa-suscrip-monto-input');
+    const defaultFee = this._getSubscriptionBaseFee(userObj);
+
+    let montoCobrado = defaultFee;
+    if (montoInp && montoInp.value !== undefined && String(montoInp.value).trim() !== '') {
+      const parsedInp = Number(String(montoInp.value).trim());
+      if (isNaN(parsedInp) || parsedInp < 0) {
+        alert('⚠️ Por favor ingresa un monto válido (en pesos COP) antes de marcar como pagado.');
+        return;
+      }
+      montoCobrado = Math.round(parsedInp);
+    } else if (modalEl && modalEl._customPayAmount !== undefined && modalEl._customPayAmount !== null && !isNaN(Number(modalEl._customPayAmount))) {
+      montoCobrado = Math.max(0, Math.round(Number(modalEl._customPayAmount)));
+    }
+    const montoCobradoFormatted = `$${montoCobrado.toLocaleString('es-CO')} COP`;
+
     if (typeof Swal !== 'undefined') {
       const confirmResult = await Swal.fire({
         title: '✅ Confirmar Renovación de Ciclo',
@@ -4300,7 +4382,7 @@ const superadminModule = {
             <p style="margin: 0;">¿Está seguro de cerrar el <strong>Ciclo ${cicloActual}</strong> y marcar la suscripción como <strong>PAGADA</strong> para el usuario?</p>
             <div style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.3); padding: 0.85rem; border-radius: 8px;">
               <div>• Usuario: <strong style="color: #ffffff;">${nombreUser}</strong></div>
-              <div>• Valor de Pago: <strong style="color: #34d399;">$50.000 COP</strong></div>
+              <div>• Valor de Pago: <strong style="color: #34d399;">${montoCobradoFormatted}</strong></div>
               <div>• Transición: <strong style="color: #38bdf8;">Ciclo ${cicloActual} ➜ Ciclo ${cicloActual + 1}</strong></div>
               <div>• Vigencia: <strong style="color: #34d399;">+30 Días desde hoy</strong></div>
             </div>
@@ -4308,7 +4390,7 @@ const superadminModule = {
         `,
         icon: 'question',
         showCancelButton: true,
-        confirmButtonText: '✅ Marcar como Pagado',
+        confirmButtonText: `✅ Marcar como Pagado (${montoCobradoFormatted})`,
         confirmButtonColor: '#10b981',
         cancelButtonText: 'Cancelar',
         cancelButtonColor: '#64748b',
@@ -4325,7 +4407,7 @@ const superadminModule = {
         return;
       }
 
-      const res = await window.BulaPayDB.renovarCicloManual(usernameTarget);
+      const res = await window.BulaPayDB.renovarCicloManual(usernameTarget, { monto: montoCobrado });
       if (res && res.success) {
         const cascadeMsg = res.updatedAgentsCount > 0 
           ? `<div style="margin-top: 0.65rem; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.35); padding: 0.55rem; border-radius: 6px; color: #38bdf8; font-weight: 700; font-size: 0.82rem;">👥 Se sincronizó la vigencia de ${res.updatedAgentsCount} agente(s) de ruta asociado(s).</div>`

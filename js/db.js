@@ -11921,7 +11921,17 @@ return {
   // -------------------------------------------------------------
   // MÓDULO DE GESTIÓN DE CICLOS DE SUSCRIPCIÓN (30 DÍAS)
   // -------------------------------------------------------------
-  async renovarCicloManual(usernameTarget) {
+  getSubscriptionBaseFee(userObj, supUser = null) {
+    const target = supUser || userObj;
+    const roleLower = String((target && target.role) || '').toLowerCase().trim();
+    const isSupervisorRole = Boolean(
+      roleLower.includes('supervisor') ||
+      roleLower.includes('administrador')
+    );
+    return isSupervisorRole ? 100000 : 50000;
+  },
+
+  async renovarCicloManual(usernameTarget, options = {}) {
     if (!usernameTarget) return { success: false, error: 'Usuario no especificado' };
     try {
       const cleanUsername = String(usernameTarget).trim();
@@ -11946,6 +11956,16 @@ return {
       if (!userObj) {
         return { success: false, error: 'Usuario no encontrado en la base de datos' };
       }
+
+      const rawCustomMonto = (typeof options === 'number')
+        ? options
+        : (options && options.monto !== undefined && options.monto !== null ? options.monto : null);
+      const parsedCustomMonto = (rawCustomMonto !== null && rawCustomMonto !== '' && !isNaN(Number(rawCustomMonto)))
+        ? Math.max(0, Math.round(Number(rawCustomMonto)))
+        : null;
+      const montoFinal = parsedCustomMonto !== null
+        ? parsedCustomMonto
+        : this.getSubscriptionBaseFee(userObj);
 
       // 2. Consultar historial existente en Supabase para determinar con certeza el número del ciclo a cerrar
       let historialExistente = [];
@@ -11991,13 +12011,13 @@ return {
       const adminUser = this.getCurrentUser();
       const registradoPor = adminUser ? (adminUser.username || adminUser.name || 'Superadmin') : 'Superadmin';
 
-      // 4. HISTORIAL: Guardar ciclo que finaliza como "Pagado"
+      // 4. HISTORIAL: Guardar ciclo que finaliza como "Pagado" con el monto real cobrado
       const historyPayload = {
         username: userObj.username,
         ciclo_numero: cicloActual,
         anio: anio,
         nombre_ciclo: nombreCiclo,
-        monto: 50000,
+        monto: montoFinal,
         estado: 'Pagado',
         fecha_inicio: fechaInicioCiclo,
         fecha_vencimiento: userObj.fecha_corte || userObj.fecha_vencimiento || hoyFechaStr,
@@ -12104,6 +12124,7 @@ return {
         success: true,
         cicloCerrado: nombreCiclo,
         nuevoCiclo: siguienteCiclo,
+        monto: montoFinal,
         nuevaFechaCorteStr: nuevaFechaCorteStr,
         nuevaFechaCorteIso: nuevaFechaCorteIso,
         updatedAgentsCount: updatedAgentsCount,
