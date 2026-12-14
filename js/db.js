@@ -12511,6 +12511,42 @@ return {
     }
   },
 
+  _inferNotifMediaType(url, explicitType = '') {
+    const t = String(explicitType || '').trim().toLowerCase();
+    if (t === 'video' || t === 'image') return t;
+    const cleanUrl = String(url || '').split('?')[0].split('#')[0].toLowerCase();
+    if (/\.(mp4|webm|mov|m4v|ogv|ogg)$/i.test(cleanUrl)) return 'video';
+    if (cleanUrl) return 'image';
+    return null;
+  },
+
+  _extractNotifMediaMeta(rawTitle, rawMsg, rawRow = {}) {
+    let mediaUrl = String(rawRow.media_url || rawRow.mediaUrl || '').trim();
+    let mediaType = String(rawRow.media_type || rawRow.mediaType || '').trim().toLowerCase();
+    let cleanMsg = String(rawMsg || '');
+
+    const markerRegex = /\s*\[\[BP_MEDIA:(video|image)\|([^\]]+)\]\]\s*/i;
+    const match = cleanMsg.match(markerRegex);
+    if (match) {
+      if (!mediaType) mediaType = String(match[1] || '').toLowerCase();
+      if (!mediaUrl) mediaUrl = String(match[2] || '').trim();
+      cleanMsg = cleanMsg.replace(markerRegex, ' ').trim();
+    }
+
+    if (mediaUrl) {
+      mediaType = this._inferNotifMediaType(mediaUrl, mediaType) || 'image';
+    } else {
+      mediaType = null;
+    }
+
+    return {
+      titulo: rawTitle,
+      mensaje: cleanMsg,
+      media_url: mediaUrl || null,
+      media_type: mediaType
+    };
+  },
+
   async getNotificaciones(user) {
     const currentUser = user || this.getCurrentUser();
     const currentUsername = currentUser ? String(currentUser.username || currentUser.documentNumber || '').toLowerCase().trim() : null;
@@ -12535,11 +12571,15 @@ return {
       if (!rawTitle) rawTitle = n.title_description || 'Comunicado Oficial';
       if (!rawMsg) rawMsg = n.descripcion || '';
 
+      const mediaMeta = this._extractNotifMediaMeta(rawTitle, rawMsg, n);
+
       return {
         id: String(n.id || ('notif_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6))),
-        titulo: String(rawTitle).trim(),
-        mensaje: String(rawMsg).trim(),
+        titulo: String(mediaMeta.titulo).trim(),
+        mensaje: String(mediaMeta.mensaje).trim(),
         categoria: String(n.categoria || n.category || 'Institucional'),
+        media_url: mediaMeta.media_url,
+        media_type: mediaMeta.media_type,
         target_username: n.target_username || n.targetUsername || n.username || null,
         username: n.username || n.target_username || n.targetUsername || null,
         created_at: n.created_at || n.createdAt || new Date().toISOString()
@@ -12674,11 +12714,26 @@ return {
       ? String(notifData.target_username || notifData.targetUsername || notifData.username).trim()
       : null;
 
+    const rawMediaUrl = notifData && (notifData.media_url || notifData.mediaUrl)
+      ? String(notifData.media_url || notifData.mediaUrl).trim()
+      : '';
+    const mediaUrl = (rawMediaUrl.startsWith('https://') || rawMediaUrl.startsWith('http://')) ? rawMediaUrl : null;
+    const mediaType = mediaUrl
+      ? this._inferNotifMediaType(mediaUrl, notifData && (notifData.media_type || notifData.mediaType))
+      : null;
+
+    const cleanMensaje = String((notifData && (notifData.mensaje || notifData.message)) || '').trim();
+    const mensajeWithMarker = mediaUrl
+      ? `${cleanMensaje}\n[[BP_MEDIA:${mediaType}|${mediaUrl}]]`.trim()
+      : cleanMensaje;
+
     const payload = {
       id: stringId,
       titulo: String((notifData && (notifData.titulo || notifData.title)) || 'Comunicado Oficial').trim(),
-      mensaje: String((notifData && (notifData.mensaje || notifData.message)) || '').trim(),
+      mensaje: cleanMensaje,
       categoria: String((notifData && (notifData.categoria || notifData.category)) || 'Institucional').trim(),
+      media_url: mediaUrl,
+      media_type: mediaType,
       target_username: userVal,
       username: userVal,
       created_at: new Date().toISOString()
@@ -12693,89 +12748,50 @@ return {
     if (!window._supabase_notif_disabled) {
       try {
         const supabase = await initSupabase();
-        if (supabase) {
-          // Intento 1: Objeto estricto con id Texto, username y target_username
-          let { error } = await supabase.from('bulapay_notificaciones').insert([{
-            id: payload.id,
-            titulo: payload.titulo,
-            mensaje: payload.mensaje,
-            categoria: payload.categoria,
-            username: payload.username,
-            target_username: payload.target_username
-          }]);
-
-          // Intento 2: Objeto estricto con id Numérico, username y target_username
-          if (error) {
-            console.warn("⚠️ Intento 1 (id texto) falló. Probando id numérico con username...");
-            const res2 = await supabase.from('bulapay_notificaciones').insert([{
-              id: numericId,
-              titulo: payload.titulo,
-              mensaje: payload.mensaje,
-              categoria: payload.categoria,
-              username: payload.username,
-              target_username: payload.target_username
-            }]);
-            error = res2.error;
-          }
-
-          // Intento 3: Inserción sin campo id (con username y target_username)
-          if (error) {
-            console.warn("⚠️ Intento 2 falló. Probando inserción sin campo id...");
-            const res3 = await supabase.from('bulapay_notificaciones').insert([{
-              titulo: payload.titulo,
-              mensaje: payload.mensaje,
-              categoria: payload.categoria,
-              username: payload.username,
-              target_username: payload.target_username
-            }]);
-            error = res3.error;
-          }
-
-          // Intento 4: Fallback con columna username (si target_username no existe en la tabla de Supabase)
-          if (error) {
-            console.warn("⚠️ Intento 3 falló. Intentando inserción de fallback con columna 'username'...");
-            const res4 = await supabase.from('bulapay_notificaciones').insert([{
-              titulo: payload.titulo,
-              mensaje: payload.mensaje,
-              categoria: payload.categoria,
-              username: payload.username
-            }]);
-            error = res4.error;
-          }
-
-          // Intento 5: Fallback con columna target_username (si username no existe en la tabla de Supabase)
-          if (error) {
-            console.warn("⚠️ Intento 4 falló. Intentando inserción de fallback con columna 'target_username'...");
-            const res5 = await supabase.from('bulapay_notificaciones').insert([{
-              titulo: payload.titulo,
-              mensaje: payload.mensaje,
-              categoria: payload.categoria,
-              target_username: payload.target_username
-            }]);
-            error = res5.error;
-          }
-
-          // Intento 6: Fallback con id texto y solo username
-          if (error) {
-            console.warn("⚠️ Intento 5 falló. Intentando id texto con username...");
-            const res6 = await supabase.from('bulapay_notificaciones').insert([{
-              id: payload.id,
-              titulo: payload.titulo,
-              mensaje: payload.mensaje,
-              categoria: payload.categoria,
-              username: payload.username
-            }]);
-            error = res6.error;
-          }
-
-          if (!error) {
-            console.log(`✅ [BulaPay Comunicados Cloud-Only bulapay-v351] Publicado exitosamente en Supabase Cloud ("bulapay_notificaciones"):`, payload);
-          } else {
-            console.error("❌ Error guardando en Supabase Cloud bulapay_notificaciones:", error);
-            throw new Error((error && (error.message || error.details || error.hint)) || "Error al insertar en Supabase Cloud.");
-          }
-        } else {
+        if (!supabase) {
           throw new Error("No fue posible conectar con Supabase Cloud.");
+        }
+
+        const baseCols = {
+          titulo: payload.titulo,
+          mensaje: payload.mensaje,
+          categoria: payload.categoria
+        };
+        const mediaCols = mediaUrl ? { media_url: mediaUrl, media_type: mediaType } : {};
+        const fallbackMsgCols = {
+          titulo: payload.titulo,
+          mensaje: mensajeWithMarker,
+          categoria: payload.categoria
+        };
+
+        // Intentos ordenados: primero columnas nativas (media_url, media_type) y luego fallback compatible si faltan columnas
+        const candidateRows = [];
+        if (mediaUrl) {
+          candidateRows.push({ ...baseCols, ...mediaCols, username: payload.username, target_username: payload.target_username });
+          candidateRows.push({ ...baseCols, ...mediaCols, username: payload.username });
+          candidateRows.push({ id: numericId, ...baseCols, ...mediaCols, username: payload.username });
+        }
+        candidateRows.push({ ...fallbackMsgCols, username: payload.username, target_username: payload.target_username });
+        candidateRows.push({ ...fallbackMsgCols, username: payload.username });
+        candidateRows.push({ id: numericId, ...fallbackMsgCols, username: payload.username });
+        candidateRows.push({ id: payload.id, ...fallbackMsgCols, username: payload.username });
+
+        let lastError = null;
+        let inserted = false;
+        for (const row of candidateRows) {
+          const { error } = await supabase.from('bulapay_notificaciones').insert([row]);
+          if (!error) {
+            inserted = true;
+            break;
+          }
+          lastError = error;
+        }
+
+        if (inserted) {
+          console.log(`✅ [BulaPay Comunicados Cloud-Only bulapay-v351] Publicado exitosamente en Supabase Cloud ("bulapay_notificaciones"):`, payload);
+        } else {
+          console.error("❌ Error guardando en Supabase Cloud bulapay_notificaciones:", lastError);
+          throw new Error((lastError && (lastError.message || lastError.details || lastError.hint)) || "Error al insertar en Supabase Cloud.");
         }
       } catch(e) {
         console.error("Fallo publicando en Supabase Nube:", e);

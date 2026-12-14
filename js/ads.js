@@ -599,6 +599,15 @@ const adsModule = {
     }
   },
 
+  _escapeComunicadoHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
   async openComunicadosModal() {
     const modal = document.getElementById('modal-pwa-comunicados');
     const content = document.getElementById('modal-pwa-comunicados-content');
@@ -656,11 +665,16 @@ const adsModule = {
         const curRoleLower = curUser ? String(curUser.role || '').toLowerCase() : '';
         const isAgentViewer = curRoleLower === 'agente de ruta' || curRoleLower === 'agent' || curRoleLower === 'agente' || curRoleLower === 'cobrador';
 
+        this._comunicadosMediaCache = {};
         let html = '<div style="display: flex; flex-direction: column; gap: 0.85rem;">';
-        notifs.forEach(n => {
+        notifs.forEach((n, idx) => {
           const dateStr = n.created_at ? new Date(n.created_at).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
           const cat = n.categoria || n.category || 'Institucional';
           const title = n.titulo || n.title || 'Comunicado Oficial';
+          const rawMsg = n.mensaje || n.message || n.content || '';
+          const rawMediaUrl = String(n.media_url || n.mediaUrl || '').trim();
+          const hasValidMedia = rawMediaUrl.startsWith('https://') || rawMediaUrl.startsWith('http://');
+          const mediaType = n.media_type === 'video' || /\.(mp4|webm|mov|m4v|ogv|ogg)(\?|#|$)/i.test(rawMediaUrl) ? 'video' : 'image';
 
           const catUpper = String(cat).toUpperCase();
           const titleUpper = String(title).toUpperCase();
@@ -685,11 +699,32 @@ const adsModule = {
             textColor = '#34d399';
           }
 
-          const payButtonHtml = isCobroOrRecordatorio ? `
-            <div style="margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px solid rgba(255, 255, 255, 0.08); text-align: right;">
-              <button type="button" onclick="if(window.showCuentasRecaudoModal) window.showCuentasRecaudoModal();" style="padding: 0.35rem 0.85rem; font-size: 0.78rem; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);" title="Ver Cuentas Bancarias de Recaudo">
-                💵 Pagar
+          let verMediaBtnHtml = '';
+          if (hasValidMedia) {
+            const cacheKey = 'media_' + idx + '_' + String(n.id || idx).replace(/[^a-zA-Z0-9_-]/g, '');
+            this._comunicadosMediaCache[cacheKey] = {
+              title,
+              mediaUrl: rawMediaUrl,
+              mediaType,
+              message: rawMsg
+            };
+            verMediaBtnHtml = `
+              <button type="button" onclick="adsModule.openComunicadoMediaModal('${cacheKey}')" style="padding: 0.42rem 0.95rem; font-size: 0.78rem; font-weight: 800; background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%); color: #ffffff; border: none; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.35);" title="Reproducir o ver capacitación dentro de BulaPay">
+                ▶ Ver
               </button>
+            `;
+          }
+
+          const payButtonHtml = isCobroOrRecordatorio ? `
+            <button type="button" onclick="if(window.showCuentasRecaudoModal) window.showCuentasRecaudoModal();" style="padding: 0.42rem 0.9rem; font-size: 0.78rem; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);" title="Ver Cuentas Bancarias de Recaudo">
+              💵 Pagar
+            </button>
+          ` : '';
+
+          const actionFooterHtml = (verMediaBtnHtml || payButtonHtml) ? `
+            <div style="margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap;">
+              ${verMediaBtnHtml}
+              ${payButtonHtml}
             </div>
           ` : '';
 
@@ -697,17 +732,17 @@ const adsModule = {
             <div style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; padding: 1rem;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; flex-wrap: wrap; gap: 0.4rem;">
                 <span style="background: ${badgeColor}; color: ${textColor}; font-size: 0.72rem; font-weight: 800; padding: 0.2rem 0.55rem; border-radius: 6px; text-transform: uppercase;">
-                  ${cat}
+                  ${this._escapeComunicadoHtml(cat)}
                 </span>
-                <span style="font-size: 0.72rem; color: #94a3b8;">${dateStr}</span>
+                <span style="font-size: 0.72rem; color: #94a3b8;">${this._escapeComunicadoHtml(dateStr)}</span>
               </div>
               <h4 style="color: #ffffff; margin: 0 0 0.4rem 0; font-size: 0.95rem; font-weight: 700;">
-                ${title}
+                ${this._escapeComunicadoHtml(title)}
               </h4>
               <p style="color: #cbd5e1; font-size: 0.85rem; line-height: 1.45; margin: 0; white-space: pre-line;">
-                ${n.mensaje || n.message || n.content || ''}
+                ${this._escapeComunicadoHtml(rawMsg)}
               </p>
-              ${payButtonHtml}
+              ${actionFooterHtml}
             </div>
           `;
         });
@@ -721,7 +756,93 @@ const adsModule = {
     }
   },
 
+  _ensureComunicadoMediaModal() {
+    let modal = document.getElementById('modal-pwa-comunicado-media');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'modal-pwa-comunicado-media';
+      modal.className = 'pwa-ad-modal-overlay';
+      modal.style.cssText = 'display: none; z-index: 1000010;';
+      modal.innerHTML = `
+        <div class="pwa-ad-modal-card" style="max-width: 640px; width: 94vw; max-height: 90vh; border-radius: 20px; padding: 1.15rem !important; background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.3); display: flex; flex-direction: column;">
+          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 0.75rem; margin-bottom: 0.85rem; gap: 0.5rem;">
+            <h3 id="pwa-comunicado-media-title" style="margin: 0; color: #38bdf8; font-size: 1.05rem; font-weight: 800; line-height: 1.25;">🎓 Capacitación BulaPay</h3>
+            <button type="button" onclick="adsModule.closeComunicadoMediaModal()" aria-label="Cerrar reproductor" style="background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #ffffff; width: 32px; height: 32px; border-radius: 50%; font-size: 1rem; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">✕</button>
+          </div>
+          <div id="pwa-comunicado-media-stage" style="width: 100%; max-height: 62vh; background: #020617; border-radius: 12px; display: flex; justify-content: center; align-items: center; overflow: hidden;"></div>
+          <p id="pwa-comunicado-media-desc" style="color: #cbd5e1; font-size: 0.84rem; line-height: 1.4; margin: 0.8rem 0 0 0; max-height: 14vh; overflow-y: auto; white-space: pre-line;"></p>
+          <div style="margin-top: 0.9rem; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 0.75rem; display: flex; justify-content: flex-end;">
+            <button type="button" class="btn btn-primary" onclick="adsModule.closeComunicadoMediaModal()" style="padding: 0.55rem 1.25rem; font-size: 0.84rem; font-weight: 800; border-radius: 8px; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); border: none; color: #ffffff; cursor: pointer;">
+              Cerrar y volver al trabajo
+            </button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    } else if (modal.parentNode !== document.body) {
+      document.body.appendChild(modal);
+    }
+    return modal;
+  },
+
+  openComunicadoMediaModal(cacheKey) {
+    const item = this._comunicadosMediaCache ? this._comunicadosMediaCache[cacheKey] : null;
+    if (!item || !item.mediaUrl) return;
+    this.openDirectMediaModal(item);
+  },
+
+  openDirectMediaModal(item) {
+    if (!item || !item.mediaUrl) return;
+    const rawUrl = String(item.mediaUrl || '').trim();
+    if (!rawUrl.startsWith('https://') && !rawUrl.startsWith('http://')) return;
+
+    const modal = this._ensureComunicadoMediaModal();
+    const titleEl = document.getElementById('pwa-comunicado-media-title');
+    const stageEl = document.getElementById('pwa-comunicado-media-stage');
+    const descEl = document.getElementById('pwa-comunicado-media-desc');
+
+    if (titleEl) {
+      titleEl.textContent = `🎓 ${item.title || 'Capacitación BulaPay'}`;
+    }
+    if (descEl) {
+      const msg = String(item.message || '').trim();
+      descEl.textContent = msg;
+      descEl.style.display = msg ? 'block' : 'none';
+    }
+    if (stageEl) {
+      const safeUrl = this._escapeComunicadoHtml(rawUrl);
+      const isVideo = item.mediaType === 'video' || /\.(mp4|webm|mov|m4v|ogv|ogg)(\?|#|$)/i.test(rawUrl);
+      if (isVideo) {
+        stageEl.innerHTML = `<video id="pwa-comunicado-media-video" src="${safeUrl}" controls autoplay playsinline preload="metadata" style="width: 100%; max-height: 60vh; border-radius: 10px; background: #000; outline: none;"></video>`;
+      } else {
+        stageEl.innerHTML = `<img src="${safeUrl}" alt="${this._escapeComunicadoHtml(item.title || 'Capacitación')}" style="width: 100%; max-height: 60vh; object-fit: contain; border-radius: 10px;">`;
+      }
+    }
+
+    modal.style.zIndex = '1000010';
+    modal.style.setProperty('display', 'flex', 'important');
+    modal.classList.add('active');
+  },
+
+  closeComunicadoMediaModal() {
+    const modal = document.getElementById('modal-pwa-comunicado-media');
+    const stageEl = document.getElementById('pwa-comunicado-media-stage');
+    if (stageEl) {
+      const vid = stageEl.querySelector('video');
+      if (vid) {
+        try { vid.pause(); } catch (_) {}
+        try { vid.removeAttribute('src'); vid.load(); } catch (_) {}
+      }
+      stageEl.innerHTML = '';
+    }
+    if (modal) {
+      modal.style.setProperty('display', 'none', 'important');
+      modal.classList.remove('active');
+    }
+  },
+
   closeComunicadosModal() {
+    this.closeComunicadoMediaModal();
     const modal = document.getElementById('modal-pwa-comunicados');
     if (modal) {
       modal.style.setProperty('display', 'none', 'important');

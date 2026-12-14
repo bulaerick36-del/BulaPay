@@ -1000,6 +1000,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS "subscription_start_date" TIMESTAMPTZ
 
 ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "target_username" TEXT;
 ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "username" TEXT;
+ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "media_url" TEXT;
+ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "media_type" TEXT;
 ALTER TABLE notificaciones ADD COLUMN IF NOT EXISTS "target_username" TEXT;
 ALTER TABLE notificaciones ADD COLUMN IF NOT EXISTS "username" TEXT;
 

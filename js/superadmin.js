@@ -2088,7 +2088,7 @@ const superadminModule = {
                 <label style="display: block; font-size: 0.8rem; font-weight: 700; color: #cbd5e1; margin-bottom: 0.35rem;">
                   🏷️ Categoría:
                 </label>
-                <select id="notif-category" style="width: 100%; padding: 0.65rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #ffffff; font-weight: 600; outline: none;">
+                <select id="notif-category" onchange="superadminModule.handleNotifCategoryChange()" style="width: 100%; padding: 0.65rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #ffffff; font-weight: 600; outline: none;">
                   <option value="Institucional">🏛️ Institucional</option>
                   <option value="Aviso Gerencial">📣 Aviso Gerencial</option>
                   <option value="Urgente">🚨 Urgente</option>
@@ -2104,7 +2104,39 @@ const superadminModule = {
               <textarea id="notif-message" rows="3" placeholder="Escribe la notificación o aviso gerencial que recibirán los usuarios en la campanita de la PWA..." style="width: 100%; padding: 0.75rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #ffffff; font-family: inherit; font-size: 0.88rem; outline: none; resize: vertical;" required></textarea>
             </div>
 
-            <button type="submit" class="btn btn-primary" style="padding: 0.65rem 1.3rem; font-weight: 700; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); border: none; color: #ffffff; cursor: pointer; border-radius: 8px; font-size: 0.88rem;">
+            <!-- Bloque Multimedia Condicional para Capacitación (Solo Categoría Institucional) -->
+            <div id="notif-institucional-media-box" style="margin-bottom: 1rem; padding: 1rem; background: rgba(16, 185, 129, 0.08); border: 1px dashed rgba(16, 185, 129, 0.4); border-radius: 10px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.65rem; flex-wrap: wrap;">
+                <label style="font-size: 0.82rem; font-weight: 800; color: #34d399; margin: 0;">
+                  🎓 Multimedia de Capacitación (Video corto o Imagen - Opcional):
+                </label>
+                <button type="button" id="notif-media-clear-btn" onclick="superadminModule.clearNotifMedia()" style="display: none; padding: 0.25rem 0.6rem; font-size: 0.72rem; font-weight: 700; background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; cursor: pointer;">
+                  ✕ Quitar adjunto
+                </button>
+              </div>
+
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem;">
+                <div>
+                  <label for="notif-media-file" style="display: block; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; margin-bottom: 0.3rem;">
+                    📤 Subir desde equipo / celular (MP4, WebM o Imagen):
+                  </label>
+                  <input type="file" id="notif-media-file" accept="video/mp4,video/webm,video/quicktime,image/*" onchange="superadminModule.handleNotifMediaSelect(event)" style="width: 100%; padding: 0.45rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #94a3b8; font-size: 0.8rem;">
+                </div>
+                <div>
+                  <label for="notif-media-url" style="display: block; font-size: 0.74rem; font-weight: 600; color: #cbd5e1; margin-bottom: 0.3rem;">
+                    🔗 O URL directa del video / imagen (opcional):
+                  </label>
+                  <input type="url" id="notif-media-url" placeholder="https://.../tutorial-30s.mp4" oninput="superadminModule.handleNotifMediaUrlInput(event)" style="width: 100%; padding: 0.55rem 0.65rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #ffffff; font-size: 0.82rem; outline: none;">
+                </div>
+              </div>
+
+              <div id="notif-media-preview-container" style="display: none; margin-top: 0.75rem; padding-top: 0.65rem; border-top: 1px solid rgba(255,255,255,0.08);">
+                <p style="margin: 0 0 0.45rem 0; font-size: 0.75rem; color: #93c5fd; font-weight: 700;">Vista previa del material:</p>
+                <div id="notif-media-preview-box" style="max-height: 180px; display: flex; justify-content: center; align-items: center;"></div>
+              </div>
+            </div>
+
+            <button type="submit" id="btn-submit-notif" class="btn btn-primary" style="padding: 0.65rem 1.3rem; font-weight: 700; background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); border: none; color: #ffffff; cursor: pointer; border-radius: 8px; font-size: 0.88rem;">
               📢 Publicar Comunicado Gerencial
             </button>
           </form>
@@ -2236,8 +2268,97 @@ const superadminModule = {
       </div>
     `;
 
+    this._selectedNotifMediaFile = null;
+    this._selectedNotifMediaType = null;
+    this.handleNotifCategoryChange();
+
     await this.loadNotificacionesList();
     await this.loadAdsList();
+  },
+
+  handleNotifCategoryChange() {
+    const category = document.getElementById('notif-category')?.value || 'Institucional';
+    const mediaBox = document.getElementById('notif-institucional-media-box');
+    if (!mediaBox) return;
+    mediaBox.style.display = category === 'Institucional' ? 'block' : 'none';
+  },
+
+  clearNotifMedia() {
+    this._selectedNotifMediaFile = null;
+    this._selectedNotifMediaType = null;
+    const fileInp = document.getElementById('notif-media-file');
+    const urlInp = document.getElementById('notif-media-url');
+    const previewCont = document.getElementById('notif-media-preview-container');
+    const previewBox = document.getElementById('notif-media-preview-box');
+    const clearBtn = document.getElementById('notif-media-clear-btn');
+    if (fileInp) fileInp.value = '';
+    if (urlInp) urlInp.value = '';
+    if (previewCont) previewCont.style.display = 'none';
+    if (previewBox) previewBox.innerHTML = '';
+    if (clearBtn) clearBtn.style.display = 'none';
+  },
+
+  _inferNotifMediaTypeFromUrl(url) {
+    const clean = String(url || '').split('?')[0].split('#')[0].toLowerCase();
+    return /\.(mp4|webm|mov|m4v|ogv|ogg)$/i.test(clean) ? 'video' : 'image';
+  },
+
+  _renderNotifMediaPreview(srcUrl, mediaType) {
+    const previewCont = document.getElementById('notif-media-preview-container');
+    const previewBox = document.getElementById('notif-media-preview-box');
+    const clearBtn = document.getElementById('notif-media-clear-btn');
+    if (!previewCont || !previewBox) return;
+
+    const safeSrc = this._escapeSupportHtml(srcUrl);
+    if (mediaType === 'video') {
+      previewBox.innerHTML = `<video src="${safeSrc}" controls muted playsinline style="max-height: 170px; max-width: 100%; border-radius: 8px; background: #000;"></video>`;
+    } else {
+      previewBox.innerHTML = `<img src="${safeSrc}" alt="Vista previa capacitación" style="max-height: 170px; max-width: 100%; border-radius: 8px; object-fit: contain;">`;
+    }
+    previewCont.style.display = 'block';
+    if (clearBtn) clearBtn.style.display = 'inline-flex';
+  },
+
+  handleNotifMediaSelect(event) {
+    const fileInput = event && event.target ? event.target : null;
+    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+    if (!file) {
+      if (!document.getElementById('notif-media-url')?.value.trim()) {
+        this.clearNotifMedia();
+      }
+      return;
+    }
+
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name);
+    const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg)$/i.test(file.name);
+    if (!isVideo && !isImage) {
+      alert('⚠️ Selecciona un archivo de video (MP4/WebM) o imagen válido.');
+      if (fileInput) fileInput.value = '';
+      return;
+    }
+
+    this._selectedNotifMediaFile = file;
+    this._selectedNotifMediaType = isVideo ? 'video' : 'image';
+    const urlInp = document.getElementById('notif-media-url');
+    if (urlInp) urlInp.value = '';
+
+    const objUrl = URL.createObjectURL(file);
+    this._renderNotifMediaPreview(objUrl, this._selectedNotifMediaType);
+  },
+
+  handleNotifMediaUrlInput(event) {
+    const rawUrl = event && event.target ? event.target.value.trim() : '';
+    if (!rawUrl) {
+      if (!this._selectedNotifMediaFile) this.clearNotifMedia();
+      return;
+    }
+    if (rawUrl.startsWith('https://') || rawUrl.startsWith('http://')) {
+      this._selectedNotifMediaFile = null;
+      const fileInp = document.getElementById('notif-media-file');
+      if (fileInp) fileInp.value = '';
+      this._selectedNotifMediaType = this._inferNotifMediaTypeFromUrl(rawUrl);
+      this._renderNotifMediaPreview(rawUrl, this._selectedNotifMediaType);
+    }
   },
 
   handleAdImageSelect(event) {
@@ -2514,22 +2635,75 @@ const superadminModule = {
     const title = document.getElementById('notif-title')?.value.trim() || '';
     const category = document.getElementById('notif-category')?.value || 'Institucional';
     const message = document.getElementById('notif-message')?.value.trim() || '';
+    const submitBtn = document.getElementById('btn-submit-notif');
+    const directUrl = document.getElementById('notif-media-url')?.value.trim() || '';
 
     if (!title || !message) {
       alert('⚠️ Por favor ingresa el título y el contenido del comunicado.');
       return;
     }
 
+    let mediaUrl = null;
+    let mediaType = null;
+
     try {
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = '⏳ Publicando comunicado...';
+      }
+
+      if (category === 'Institucional') {
+        if (this._selectedNotifMediaFile) {
+          const supabase = (window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function')
+            ? await window.BulaPayDB.initSupabase()
+            : null;
+          if (!supabase || !supabase.storage) {
+            throw new Error('No se pudo conectar con Supabase Storage (bulapay-multimedia) para subir el archivo.');
+          }
+
+          if (submitBtn) submitBtn.textContent = '⏳ Subiendo multimedia...';
+          const file = this._selectedNotifMediaFile;
+          const fileExt = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+          const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'capacitacion';
+          const filePath = `comunicados/comunicado_${Date.now()}_${baseName}.${fileExt}`;
+
+          const { error: uploadErr } = await supabase.storage
+            .from('bulapay-multimedia')
+            .upload(filePath, file, { cacheControl: '3600', upsert: true });
+
+          if (uploadErr) {
+            throw new Error(`No se pudo subir el archivo a Supabase Storage (bulapay-multimedia): ${uploadErr.message}`);
+          }
+
+          const { data: publicUrlData } = supabase.storage
+            .from('bulapay-multimedia')
+            .getPublicUrl(filePath);
+
+          mediaUrl = publicUrlData ? publicUrlData.publicUrl : null;
+          mediaType = this._selectedNotifMediaType || this._inferNotifMediaTypeFromUrl(mediaUrl);
+        } else if (directUrl) {
+          if (!directUrl.startsWith('https://') && !directUrl.startsWith('http://')) {
+            throw new Error('La URL multimedia debe comenzar por https:// o http://.');
+          }
+          mediaUrl = directUrl;
+          mediaType = this._inferNotifMediaTypeFromUrl(directUrl);
+        }
+      }
+
+      if (submitBtn) submitBtn.textContent = '⏳ Guardando comunicado...';
       await window.BulaPayDB.saveNotificacion({
         titulo: title,
         categoria: category,
-        mensaje: message
+        mensaje: message,
+        media_url: mediaUrl,
+        media_type: mediaType
       });
 
       alert('✅ ¡Comunicado gerencial publicado exitosamente!');
       const form = document.getElementById('form-create-notif');
       if (form) form.reset();
+      this.clearNotifMedia();
+      this.handleNotifCategoryChange();
       await this.loadNotificacionesList();
       if (window.adsModule && typeof window.adsModule.updateComunicadosBadge === 'function') {
         window.adsModule.updateComunicadosBadge();
@@ -2537,6 +2711,11 @@ const superadminModule = {
     } catch(e) {
       console.error("Error al enviar comunicado:", e);
       alert('❌ Hubo un error al enviar el comunicado: ' + (e.message || 'Verifica la conexión.'));
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '📢 Publicar Comunicado Gerencial';
+      }
     }
   },
 
@@ -2586,8 +2765,15 @@ const superadminModule = {
                 ${n.titulo || n.title || 'Comunicado Gerencial'}
               </h5>
               <p style="color: #cbd5e1; font-size: 0.83rem; line-height: 1.4; margin: 0; white-space: pre-line;">
-                ${n.mensaje || n.message || ''}
+                ${this._escapeSupportHtml(n.mensaje || n.message || '')}
               </p>
+              ${n.media_url ? `
+                <div style="margin-top: 0.5rem; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                  <button type="button" onclick="if(window.adsModule && window.adsModule.openDirectMediaModal){ window.adsModule.openDirectMediaModal(${JSON.stringify({ title: n.titulo || 'Capacitación', mediaUrl: n.media_url, mediaType: n.media_type || 'image', message: n.mensaje || '' }).replace(/"/g, '&quot;')}); }" style="padding: 0.3rem 0.7rem; font-size: 0.74rem; font-weight: 800; border-radius: 6px; background: rgba(2, 132, 199, 0.25); border: 1px solid rgba(56, 189, 248, 0.45); color: #38bdf8; cursor: pointer;">
+                    ▶ Ver ${n.media_type === 'video' ? 'video' : 'imagen'} adjunto
+                  </button>
+                </div>
+              ` : ''}
             </div>
             <button onclick="superadminModule.deleteNotificacion('${n.id}')" style="padding: 0.4rem 0.75rem; font-size: 0.75rem; font-weight: 700; border-radius: 6px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); color: #f87171; cursor: pointer; white-space: nowrap;">
               🗑️ Eliminar
