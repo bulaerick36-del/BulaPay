@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9019">
+  <link rel="stylesheet" href="css/style.css?v=9020">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -2926,7 +2926,7 @@
       </div>
 
       <!-- Botones flotantes rápidos para deslizar arriba y abajo -->
-      <div style="position: absolute; right: 1.5rem; bottom: 5rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 999;">
+      <div class="liq-floating-scroll-btns" style="position: absolute; right: 1.5rem; bottom: 5rem; display: flex; flex-direction: column; gap: 0.5rem; z-index: 999;">
         <button type="button" onclick="supervisorModule.scrollLiquidatedCards(-320)" style="width: 42px; height: 42px; border-radius: 50%; background: #1e293b; border: 2px solid #3b82f6; color: #60a5fa; font-size: 1.15rem; font-weight: 900; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0,0,0,0.7); transition: transform 0.15s, background 0.15s;" onmouseover="this.style.background='#2563eb'; this.style.color='#fff';" onmouseout="this.style.background='#1e293b'; this.style.color='#60a5fa';" title="Deslizar hacia arriba">
           ▲
         </button>
@@ -2936,12 +2936,12 @@
       </div>
 
       <!-- Footer de Acciones: Confirmar, Archivar y Enviar al Historial -->
-      <div id="liquidated-cards-modal-footer" style="flex-shrink: 0; margin-top: auto; padding-top: 0.6rem; border-top: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-        <button type="button" onclick="supervisorModule.closeLiquidatedCardsModal()" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; border-radius: 8px; padding: 0.55rem 1.1rem; font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: background 0.2s;">
+      <div id="liquidated-cards-modal-footer" style="flex-shrink: 0; margin-top: auto; padding-top: 0.6rem; border-top: 1px solid rgba(148,163,184,0.3); display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+        <button type="button" class="liq-btn-close-footer" onclick="supervisorModule.closeLiquidatedCardsModal()" style="background: #f1f5f9; border: 1.5px solid #94a3b8; color: #1e293b; border-radius: 8px; padding: 0.55rem 1.1rem; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: background 0.2s;">
           Cerrar sin archivar
         </button>
-        <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-          <button type="button" onclick="supervisorModule.switchLiquidatedTab('archive')" style="background: rgba(59, 130, 246, 0.15); border: 1px solid #3b82f6; color: #60a5fa; border-radius: 8px; padding: 0.55rem 1rem; font-size: 0.82rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem;">
+        <div class="liq-footer-actions-group" style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+          <button type="button" class="liq-btn-archive-footer" onclick="supervisorModule.switchLiquidatedTab('archive')" style="background: rgba(59, 130, 246, 0.15); border: 1.5px solid #2563eb; color: #1d4ed8; border-radius: 8px; padding: 0.55rem 1rem; font-size: 0.82rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem;">
             📁 Ver Archivo Histórico
           </button>
           <button id="btn-modal-confirm-archive" type="button" onclick="supervisorModule.confirmarYArchivarLiquidaciones()" style="background: linear-gradient(135deg, #10b981, #059669); border: none; color: #ffffff; border-radius: 8px; padding: 0.55rem 1.3rem; font-size: 0.85rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.5rem; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.4);">

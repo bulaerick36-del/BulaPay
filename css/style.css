@@ -4605,9 +4605,10 @@ header span[id*="vigencia"] {
   #modal-liquidated-cards .supervisor-modal-card {
     width: 100% !important;
     max-width: 100% !important;
-    height: 95vh !important;
-    max-height: 95vh !important;
-    padding: 0.75rem !important;
+    height: 92vh !important;
+    height: 92dvh !important;
+    max-height: 92dvh !important;
+    padding: 0.7rem !important;
     box-sizing: border-box !important;
     overflow-x: hidden !important;
   }
@@ -4826,10 +4827,100 @@ header span[id*="vigencia"] {
   }
 
   #modal-liquidated-cards #liquidated-cards-container {
+    flex: 1 1 0 !important;
+    min-height: 110px !important;
     width: 100% !important;
     max-width: 100% !important;
     padding: 0.25rem 0.15rem 0.5rem 0.15rem !important;
     overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .liq-floating-scroll-btns {
+    right: 0.65rem !important;
+    bottom: 7.2rem !important;
+    gap: 0.4rem !important;
+  }
+
+  #modal-liquidated-cards .liq-floating-scroll-btns button {
+    width: 36px !important;
+    height: 36px !important;
+    font-size: 0.95rem !important;
+  }
+
+  /* Footer móvil 100% visible y con alto contraste */
+  #modal-liquidated-cards #liquidated-cards-modal-footer {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding-top: 0.55rem !important;
+    margin-top: 0.25rem !important;
+    border-top: 1px solid #e2e8f0 !important;
+    box-sizing: border-box !important;
+    flex-shrink: 0 !important;
+  }
+
+  #modal-liquidated-cards .liq-footer-actions-group {
+    display: contents !important;
+  }
+
+  #modal-liquidated-cards .liq-btn-close-footer {
+    grid-column: 1 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 38px !important;
+    padding: 0.45rem 0.35rem !important;
+    background: #e2e8f0 !important;
+    border: 1.5px solid #64748b !important;
+    color: #0f172a !important;
+    font-size: 0.72rem !important;
+    font-weight: 700 !important;
+    border-radius: 8px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .liq-btn-archive-footer {
+    grid-column: 2 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 38px !important;
+    padding: 0.45rem 0.35rem !important;
+    background: #dbeafe !important;
+    border: 1.5px solid #2563eb !important;
+    color: #1d4ed8 !important;
+    font-size: 0.71rem !important;
+    font-weight: 700 !important;
+    border-radius: 8px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0.25rem !important;
+    text-align: center !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards #btn-modal-confirm-archive {
+    grid-column: 1 / -1 !important;
+    width: 100% !important;
+    min-height: 40px !important;
+    padding: 0.5rem 0.85rem !important;
+    font-size: 0.82rem !important;
+    font-weight: 800 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     box-sizing: border-box !important;
   }
 }
@@ -4858,5 +4949,11 @@ header span[id*="vigencia"] {
   #modal-liquidated-cards .liq-pill-status {
     font-size: 0.62rem !important;
     padding: 5px 2px !important;
+  }
+
+  #modal-liquidated-cards .liq-btn-close-footer,
+  #modal-liquidated-cards .liq-btn-archive-footer {
+    font-size: 0.67rem !important;
+    padding: 0.4rem 0.25rem !important;
   }
 }
