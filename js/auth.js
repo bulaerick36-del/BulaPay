@@ -1191,7 +1191,7 @@ const authModule = {
       }
 
       // Triple validación estricta: Cédula + Correo + Teléfono (excluyendo superadmin maestro)
-      const matchedUser = (candidates || []).find(u => {
+      const matchedUsers = (candidates || []).filter(u => {
         if (!u || !u.username) return false;
         const unameLower = String(u.username).trim().toLowerCase();
         const roleLower = String(u.role || '').trim().toLowerCase();
@@ -1211,6 +1211,30 @@ const authModule = {
 
         return docOk && emailOk && phoneOk;
       });
+
+      // Si hay más de una cuenta con la misma cédula/correo/teléfono, priorizar la cuenta activa y del portal actual
+      const activePortalRole = (localStorage.getItem('crediRole') || '').toLowerCase();
+      const isUserPortalMatch = (u) => {
+        const r = String(u.role || '').toLowerCase();
+        if (activePortalRole === 'independent') return r.includes('independiente');
+        if (activePortalRole === 'supervisor') return r.includes('supervisor') || r.includes('administrador') || r.includes('comercio') || r.includes('otros');
+        return true;
+      };
+      const isUserQuickActive = (u) => {
+        if (u.bloqueado_por_mora === true || u.bloqueado_por_mora === 'true') return false;
+        if (window.BulaPayDB && typeof window.BulaPayDB.getDiasRestantes === 'function') {
+          const di = window.BulaPayDB.getDiasRestantes(u);
+          if (di && (di.status === 'suspendido' || di.diasExactos <= 0)) return false;
+        }
+        return true;
+      };
+
+      const matchedUser =
+        matchedUsers.find(u => isUserPortalMatch(u) && isUserQuickActive(u)) ||
+        matchedUsers.find(u => isUserQuickActive(u)) ||
+        matchedUsers.find(u => isUserPortalMatch(u)) ||
+        matchedUsers[0] ||
+        null;
 
       if (!matchedUser) {
         const nextAttempts = this._incrementRecoveryAttempts(docNorm);
@@ -1234,22 +1258,14 @@ const authModule = {
         return;
       }
 
-      // 2. Validar estado de mora / suscripción vencida
+      // 2. Validar estado de mora / suscripción vencida con la MISMA regla canónica del Superadmin y Login
       const isSuspended = await this.isUserAccountSuspended(matchedUser);
       const diasInfo = (window.BulaPayDB && typeof window.BulaPayDB.getDiasRestantes === 'function')
         ? window.BulaPayDB.getDiasRestantes(matchedUser)
         : null;
-      const isExpired = diasInfo ? (diasInfo.status === 'suspendido' || diasInfo.diasExactos < 0) : false;
-      const estadoLower = String(matchedUser.estado_suscripcion || '').trim().toLowerCase();
-      const isMoroso = Boolean(
-        isSuspended ||
-        isExpired ||
-        matchedUser.bloqueado_por_mora === true ||
-        matchedUser.bloqueado_por_mora === 'true' ||
-        estadoLower === 'suspendida' ||
-        estadoLower === 'vencida' ||
-        estadoLower === 'mora'
-      );
+      const isExplicitBlocked = matchedUser.bloqueado_por_mora === true || matchedUser.bloqueado_por_mora === 'true';
+      const isVigenciaExpired = diasInfo ? (diasInfo.status === 'suspendido' || diasInfo.diasExactos <= 0) : false;
+      const isMoroso = Boolean(isExplicitBlocked || isSuspended || isVigenciaExpired);
 
       if (isMoroso) {
         this._setRecoveryAlert(
