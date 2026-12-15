@@ -8924,15 +8924,16 @@ const supervisorModule = {
       const updatePayload = {
         name: newName,
         email: newEmail,
-        phone: newPhone,
-        updated_at: new Date().toISOString()
+        phone: newPhone
       };
       if (newPassword) {
         updatePayload.password = newPassword;
       }
       if (isUsernameChanged) {
         updatePayload.username = newUsername;
-        updatePayload.supervisor_id = newUsername;
+        if (snapshot && Object.prototype.hasOwnProperty.call(snapshot, 'supervisor_id')) {
+          updatePayload.supervisor_id = newUsername;
+        }
       }
 
       let updatedRow = null;
@@ -8955,9 +8956,11 @@ const supervisorModule = {
           const clonedRow = {
             ...fullRow,
             ...updatePayload,
-            username: newUsername,
-            supervisor_id: newUsername
+            username: newUsername
           };
+          if (Object.prototype.hasOwnProperty.call(fullRow, 'supervisor_id')) {
+            clonedRow.supervisor_id = newUsername;
+          }
           const { data: insData, error: insErr } = await supabase
             .from('users')
             .insert([clonedRow])
