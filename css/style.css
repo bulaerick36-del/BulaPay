@@ -3284,14 +3284,17 @@ header span[id*="vigencia"] {
 
 .supervisor-top-bar {
   display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 0.75rem;
   margin-bottom: 1.15rem;
 }
 
 .supervisor-welcome-row {
   cursor: pointer;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   transition: opacity 0.2s ease;
 }
 
@@ -3308,10 +3311,20 @@ header span[id*="vigencia"] {
 }
 
 .supervisor-top-actions {
-  display: flex;
+  display: contents;
+}
+
+.supervisor-vigencia-slot {
+  display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.45rem;
+}
+
+.supervisor-schedule-wrap {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
 }
 
 .supervisor-schedule-pill {
@@ -3333,6 +3346,222 @@ header span[id*="vigencia"] {
 .supervisor-schedule-pill:hover {
   border-color: #0f9d76;
   background: #f0fdf4;
+}
+
+/* Botón compacto Pagar Suscripción en el Header: oculto en escritorio */
+.btn-header-pagar-sup {
+  display: none !important;
+}
+
+/* Reorganización compacta del header y sub-encabezado del Panel Supervisor en móvil (<= 768px) */
+@media (max-width: 768px) {
+  .btn-header-pagar-sup.is-visible {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 34px;
+    padding: 0 11px;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: 9999px;
+    font-weight: 800;
+    font-size: 0.76rem;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.32);
+    flex-shrink: 0;
+    transition: transform 0.15s ease, filter 0.15s ease;
+  }
+
+  .btn-header-pagar-sup.is-visible:active {
+    transform: scale(0.96);
+    filter: brightness(0.96);
+  }
+
+  body.supervisor-header-active header .nav-container,
+  body.supervisor-header-active .nav-container {
+    padding: 10px 12px !important;
+    gap: 6px !important;
+  }
+
+  body.supervisor-header-active .header-left,
+  body.supervisor-header-active .header-left-group {
+    gap: 8px !important;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  body.supervisor-header-active .header-main-logo {
+    width: 96px !important;
+    max-width: 104px !important;
+    max-height: 36px !important;
+  }
+
+  body.supervisor-header-active .header-right,
+  body.supervisor-header-active .header-right-actions {
+    gap: 8px !important;
+    flex-shrink: 0;
+  }
+
+  body.supervisor-header-active .btn-comunicados-nav,
+  body.supervisor-header-active #btn-contactanos,
+  body.supervisor-header-active .btn-contactanos,
+  body.supervisor-header-active .btn-contact-card {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+  }
+
+  #view-supervisor .supervisor-top-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+    margin-bottom: 0.95rem;
+  }
+
+  #view-supervisor .supervisor-welcome-row {
+    width: 100%;
+  }
+
+  #view-supervisor .supervisor-welcome-text {
+    font-size: 0.94rem;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #view-supervisor .sup-welcome-company {
+    display: none !important;
+  }
+
+  #view-supervisor .supervisor-top-actions {
+    display: flex;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 8px;
+    width: 100%;
+  }
+
+  #view-supervisor .supervisor-vigencia-slot {
+    flex: 0 1 auto;
+    max-width: 52%;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0;
+  }
+
+  #view-supervisor .supervisor-vigencia-pill {
+    width: 100%;
+    min-height: 38px;
+    margin: 0 !important;
+    padding: 0 10px !important;
+    border-radius: 12px !important;
+    font-size: 0.72rem !important;
+    font-weight: 800 !important;
+    line-height: 1.15;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    white-space: nowrap !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-sizing: border-box;
+  }
+
+  #view-supervisor .supervisor-pagar-inline-btn,
+  #view-supervisor #btn-supervisor-pagar-suscripcion {
+    display: none !important;
+  }
+
+  #view-supervisor .supervisor-schedule-wrap {
+    flex: 1 1 0;
+    flex-basis: 0;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+  }
+
+  #view-supervisor .supervisor-schedule-pill {
+    width: 100%;
+    min-height: 38px;
+    padding: 5px 8px;
+    border-radius: 12px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.18;
+    justify-content: center;
+    gap: 5px;
+    text-align: center;
+    box-sizing: border-box;
+  }
+
+  #view-supervisor .supervisor-schedule-pill svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  body.supervisor-header-active header .nav-container,
+  body.supervisor-header-active .nav-container {
+    padding: 8px 10px !important;
+  }
+
+  body.supervisor-header-active .header-left,
+  body.supervisor-header-active .header-left-group {
+    gap: 6px !important;
+  }
+
+  body.supervisor-header-active .header-main-logo {
+    width: 82px !important;
+    max-width: 88px !important;
+    max-height: 32px !important;
+  }
+
+  body.supervisor-header-active .header-right,
+  body.supervisor-header-active .header-right-actions {
+    gap: 6px !important;
+  }
+
+  body.supervisor-header-active .btn-header-pagar-sup.is-visible {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 0.72rem;
+  }
+
+  body.supervisor-header-active .btn-comunicados-nav,
+  body.supervisor-header-active #btn-contactanos,
+  body.supervisor-header-active .btn-contactanos,
+  body.supervisor-header-active .btn-contact-card {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+  }
+
+  #view-supervisor .supervisor-top-actions {
+    gap: 6px;
+  }
+
+  #view-supervisor .supervisor-vigencia-pill {
+    padding: 0 7px !important;
+    font-size: 0.68rem !important;
+    min-height: 36px;
+  }
+
+  #view-supervisor .supervisor-schedule-pill {
+    padding: 4px 6px;
+    font-size: 0.68rem;
+    min-height: 36px;
+    gap: 4px;
+  }
 }
 
 /* Grid 2x2 de KPIs (siempre 2 columnas en móvil, 4 en escritorio ancho) */

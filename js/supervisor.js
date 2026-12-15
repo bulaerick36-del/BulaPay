@@ -5752,9 +5752,28 @@ const supervisorModule = {
         badgeText = `⏳ Vigencia: Faltan ${infoVigencia.diasExactos} días`;
       }
 
-      const btnPagarSup = `<button type="button" id="btn-supervisor-pagar-suscripcion" onclick="event.stopPropagation(); if(window.showCuentasRecaudoModal){ window.showCuentasRecaudoModal(); } else if(window.BulaPayDB && typeof window.BulaPayDB.showCuentasRecaudoModal === 'function'){ window.BulaPayDB.showCuentasRecaudoModal(); }" style="margin-left: 0.45rem; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; padding: 0.22rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.74rem; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3); vertical-align: middle; white-space: nowrap;" title="Pagar Suscripción BulaPay">💵 Pagar</button>`;
-      badgeVigencia = `<span style="margin-left: 0.75rem; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeBorder}; padding: 0.2rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem;" title="Fecha de corte: ${infoVigencia.fechaCorteStr}">${badgeText}</span>${btnPagarSup}`;
+      const btnPagarSup = `<button type="button" id="btn-supervisor-pagar-suscripcion" class="supervisor-pagar-inline-btn" onclick="event.stopPropagation(); if(window.showCuentasRecaudoModal){ window.showCuentasRecaudoModal(); } else if(window.BulaPayDB && typeof window.BulaPayDB.showCuentasRecaudoModal === 'function'){ window.BulaPayDB.showCuentasRecaudoModal(); }" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; padding: 0.22rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.74rem; display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3); vertical-align: middle; white-space: nowrap;" title="Pagar Suscripción BulaPay">💵 Pagar</button>`;
+      badgeVigencia = `<span id="supervisor-vigencia-pill" class="supervisor-vigencia-pill" style="background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeBorder}; padding: 0.2rem 0.65rem; border-radius: 9999px; font-weight: 800; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap;" title="Fecha de corte: ${infoVigencia.fechaCorteStr}"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${badgeText}</span></span>${btnPagarSup}`;
     }
+
+    const vigenciaSlot = document.getElementById('supervisor-vigencia-slot');
+    if (vigenciaSlot) {
+      vigenciaSlot.innerHTML = badgeVigencia;
+      vigenciaSlot.style.display = badgeVigencia ? '' : 'none';
+    }
+
+    const headerPagarBtn = document.getElementById('btn-header-supervisor-pagar');
+    if (headerPagarBtn) {
+      headerPagarBtn.classList.toggle('is-visible', Boolean(infoVigencia));
+    }
+    document.body.classList.toggle('supervisor-header-active', Boolean(infoVigencia));
+
+    const supDisplayName = String(currentUser.name || 'Usuario Supervisor').trim();
+    const supRawCompany = String(currentUser.company || '').trim();
+    const isDuplicateCompany = !supRawCompany || supRawCompany.toLowerCase() === supDisplayName.toLowerCase();
+    const supCompanyHtml = isDuplicateCompany
+      ? ''
+      : ` <span class="sup-welcome-company" style="color: var(--text-muted); font-size: 0.8rem;">| ${supRawCompany}</span>`;
 
     // Evaluar y disparar alertas preventivas de cobro / vencimiento en tiempo real para el supervisor
     if (window.BulaPayDB && typeof window.BulaPayDB.evaluateUserCobroNotifications === 'function') {
@@ -5764,11 +5783,13 @@ const supervisorModule = {
     // Check if the user is a commerce role
     if (currentUser.role === 'Otros (Comercios, Compraventas, Mercados)' || currentUser.role === 'Comercio Independiente') {
       if (this.welcomeMsg) {
-        this.welcomeMsg.innerHTML = `Bienvenido, <span style="color: var(--text-primary); font-weight: 600;">${currentUser.name}</span> <span style="color: var(--text-muted); font-size: 0.8rem;">| ${currentUser.company || 'Comercio'}</span> ${badgeVigencia}`;
+        this.welcomeMsg.innerHTML = `Bienvenido, <span style="color: var(--text-primary); font-weight: 600;">${supDisplayName}</span>${supCompanyHtml}`;
       }
       
       const btnSchedule = document.getElementById('btn-schedule-config');
       if (btnSchedule) btnSchedule.style.display = 'none';
+      const scheduleWrap = document.getElementById('supervisor-schedule-wrap');
+      if (scheduleWrap) scheduleWrap.style.display = 'none';
       
       const stdDashboard = document.getElementById('supervisor-dashboard-standard');
       if (stdDashboard) stdDashboard.style.display = 'none';
@@ -5791,7 +5812,9 @@ const supervisorModule = {
       return;
     } else {
       const btnSchedule = document.getElementById('btn-schedule-config');
-      if (btnSchedule) btnSchedule.style.display = 'flex';
+      if (btnSchedule) btnSchedule.style.display = 'inline-flex';
+      const scheduleWrap = document.getElementById('supervisor-schedule-wrap');
+      if (scheduleWrap) scheduleWrap.style.display = '';
       
       const stdDashboard = document.getElementById('supervisor-dashboard-standard');
       if (stdDashboard) stdDashboard.style.display = 'block';
@@ -5804,7 +5827,7 @@ const supervisorModule = {
     }
 
     if (this.welcomeMsg) {
-      this.welcomeMsg.innerHTML = `Bienvenido, <span style="color: var(--text-primary); font-weight: 600;">${currentUser.name}</span> <span style="color: var(--text-muted); font-size: 0.8rem;">| ${currentUser.company || 'BulaPay'}</span> ${badgeVigencia}`;
+      this.welcomeMsg.innerHTML = `Bienvenido, <span style="color: var(--text-primary); font-weight: 600;">${supDisplayName}</span>${supCompanyHtml}`;
     }
 
     // Actualizar Tarjeta Superior de GESTIÓN DE CAJA GLOBAL con totales consolidados de Supabase
@@ -8670,6 +8693,11 @@ const supervisorModule = {
     }
     this._activeCreateRouteField = null;
     document.body.classList.remove('supervisor-route-input-focused');
+    document.body.classList.remove('supervisor-header-active');
+    const headerPagarBtn = document.getElementById('btn-header-supervisor-pagar');
+    if (headerPagarBtn) {
+      headerPagarBtn.classList.remove('is-visible');
+    }
 
     if (this._orientationHandler) {
       window.removeEventListener('resize', this._orientationHandler);

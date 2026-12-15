@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9017">
+  <link rel="stylesheet" href="css/style.css?v=9018">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -442,8 +442,14 @@
         </a>
       </div>
 
-      <!-- Bloque Derecho: Campanita + Contacto -->
+      <!-- Bloque Derecho: Pagar (Supervisor móvil) + Campanita + Contacto -->
       <div class="header-right" style="display: flex; align-items: center; gap: 20px;">
+        <!-- Botón compacto Pagar Suscripción (visible solo en móvil dentro del Panel Supervisor) -->
+        <button type="button" id="btn-header-supervisor-pagar" class="btn-header-pagar-sup" onclick="event.stopPropagation(); if(window.showCuentasRecaudoModal){ window.showCuentasRecaudoModal(); } else if(window.BulaPayDB && typeof window.BulaPayDB.showCuentasRecaudoModal === 'function'){ window.BulaPayDB.showCuentasRecaudoModal(); }" title="Pagar Suscripción BulaPay" aria-label="Pagar Suscripción BulaPay">
+          <span aria-hidden="true">💵</span>
+          <span>Pagar</span>
+        </button>
+
         <!-- Botón Circular Minimalista de Comunicados / Notificaciones PWA (solo visible con sesión iniciada) -->
         <button type="button" id="btn-pwa-comunicados" class="btn-comunicados-nav" onclick="if(window.adsModule) window.adsModule.openComunicadosModal();" title="Ver Comunicados e Informes Gerenciales" aria-label="Ver Comunicados e Informes Gerenciales" style="display: none;">
           <span class="btn-comunicados-bell-icon">🔔</span>
@@ -700,10 +706,13 @@
           <p class="supervisor-welcome-text" id="supervisor-welcome-msg">Bienvenido, Usuario Supervisor</p>
         </div>
         <div class="supervisor-top-actions">
-          <button id="btn-schedule-config" type="button" class="supervisor-schedule-pill" onclick="supervisorModule.openScheduleModal()">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-            <span>Configurar Horario de Rutas</span>
-          </button>
+          <div id="supervisor-vigencia-slot" class="supervisor-vigencia-slot" style="display: none;"></div>
+          <div id="supervisor-schedule-wrap" class="supervisor-schedule-wrap">
+            <button id="btn-schedule-config" type="button" class="supervisor-schedule-pill" onclick="supervisorModule.openScheduleModal()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+              <span>Configurar Horario de Rutas</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2332,7 +2341,7 @@
   <script src="js/db.js?v=11076"></script>
   <script src="js/ads.js?v=11056"></script>
   <script src="js/auth.js?v=11073"></script>
-  <script src="js/supervisor.js?v=11072"></script>
+  <script src="js/supervisor.js?v=11073"></script>
   <script src="js/agent_v6.js?v=11068"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
