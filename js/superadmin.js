@@ -1727,8 +1727,12 @@ const superadminModule = {
 
         <!-- TABLA DE GESTIÓN DE TICKETS -->
         <div style="background: #0b132b; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden;">
-          <div style="padding: 1rem 1.25rem; background: rgba(255,255,255,0.03); border-bottom: 1px solid rgba(255,255,255,0.08); font-weight: 700; color: #f8fafc; font-size: 0.95rem;">
-            📋 Registros de Mensajería Interna de Soporte
+          <div class="sa-support-table-topbar" style="padding: 0.9rem 1.25rem; background: rgba(255,255,255,0.03); border-bottom: 1px solid rgba(255,255,255,0.08); font-weight: 700; color: #f8fafc; font-size: 0.95rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+            <span>📋 Registros de Mensajería Interna de Soporte</span>
+            <button type="button" id="btn-sa-mensajes-apoyo" class="sa-btn-mensajes-apoyo" onclick="superadminModule.openMensajesApoyoModal()">
+              <span>💬</span>
+              <span>Mensajes de Apoyo</span>
+            </button>
           </div>
           <div style="overflow-x: auto;">
             <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem; min-width: 900px;">
@@ -1756,6 +1760,213 @@ const superadminModule = {
 
     this.subscribeSupportTicketsRealtime();
     await this.loadSupportTickets();
+  },
+
+  _getMensajesApoyoTemplates() {
+    return [
+      {
+        id: 'cambio_temporal',
+        title: '🔑 Cambio Temporal de Contraseña',
+        text: 'Hola, validamos tu identidad en BulaPay. Tu contraseña temporal es: [ESCRIBIR_CLAVE]. Ingresa a bulapay.online y cámbiala por una personal desde el ícono de perfil junto a tu nombre.'
+      },
+      {
+        id: 'bienvenida_activacion',
+        title: '🎉 Bienvenida y Activación',
+        text: '¡Bienvenido a BulaPay! Tu cuenta ya está activa en bulapay.online. Revisa la campanita de notificaciones dentro de la app para ver los videos cortos de capacitación.'
+      },
+      {
+        id: 'recordatorio_vencimiento',
+        title: '⏳ Recordatorio de Vencimiento',
+        text: 'Hola, te recordamos que tu suscripción mensual en BulaPay vence en pocos días. Realiza tu pago a tiempo para evitar bloqueos en tus rutas.'
+      },
+      {
+        id: 'cuenta_mora',
+        title: '⚠️ Cuenta en Mora / Reactivación',
+        text: 'Hola, tu cuenta en BulaPay presenta suscripción vencida. Envíanos tu comprobante de pago por aquí para reactivar tus rutas de inmediato.'
+      },
+      {
+        id: 'confirmacion_pago',
+        title: '✅ Confirmación de Pago de Ciclo',
+        text: '¡Pago recibido! Hemos renovado tu suscripción en BulaPay por 30 días más. Gracias por seguir trabajando con nosotros.'
+      },
+      {
+        id: 'descuento_referido',
+        title: '🎁 Descuento Aplicado por Referido',
+        text: '¡Felicidades! Aplicamos tu 10% de descuento en este ciclo de BulaPay por referir un nuevo cliente. Sigue recomendándonos y gana más beneficios.'
+      },
+      {
+        id: 'instalar_pwa',
+        title: '📱 Instalar BulaPay en el Celular',
+        text: "Para abrir BulaPay como aplicación desde tu pantalla de inicio: entra a bulapay.online en Chrome o Safari, toca Compartir/Menú y elige 'Agregar a pantalla de inicio'."
+      },
+      {
+        id: 'capacitacion_pagos_masivos',
+        title: '🎓 Capacitación en Pagos Masivos',
+        text: '¿Necesitas agilizar el cobro diario? Entra a la campanita de notificaciones en tu panel de BulaPay y mira el video corto de 30 segundos sobre cómo usar Pagos Masivos.'
+      },
+      {
+        id: 'seguimiento_soporte',
+        title: '🛠️ Seguimiento de Soporte Técnico',
+        text: 'Recibimos tu reporte en BulaPay y ya estamos revisándolo. En breve te confirmamos la solución por este medio.'
+      },
+      {
+        id: 'invitacion_comercial',
+        title: '🚀 Invitación Comercial / Demo',
+        text: 'Hola, conoce BulaPay: controla tus cobros, rutas, cierre de caja y lista negra desde el celular sin cartones de papel. Escríbenos y te activamos tu prueba gratis.'
+      }
+    ];
+  },
+
+  openMensajesApoyoModal(prefillPhone = '') {
+    let modal = document.getElementById('modal-sa-mensajes-apoyo');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'modal-sa-mensajes-apoyo';
+      modal.className = 'sa-apoyo-modal-overlay';
+
+      const templates = this._getMensajesApoyoTemplates();
+      const cardsHtml = templates.map((tpl, idx) => `
+        <div class="sa-apoyo-card">
+          <div class="sa-apoyo-card-header">
+            <span class="sa-apoyo-card-num">${idx + 1}</span>
+            <h4 class="sa-apoyo-card-title">${this._escapeSupportHtml(tpl.title)}</h4>
+          </div>
+          <textarea id="sa-apoyo-text-${tpl.id}" class="sa-apoyo-textarea" rows="3" spellcheck="true">${this._escapeSupportHtml(tpl.text)}</textarea>
+          <div class="sa-apoyo-card-actions">
+            <button type="button" class="sa-apoyo-btn-copy" onclick="superadminModule.copyMensajeApoyo('${tpl.id}', this)">
+              📋 Copiar
+            </button>
+            <button type="button" class="sa-apoyo-btn-wa" onclick="superadminModule.sendMensajeApoyoWhatsApp('${tpl.id}')">
+              📲 Enviar por WhatsApp
+            </button>
+          </div>
+        </div>
+      `).join('');
+
+      modal.innerHTML = `
+        <div class="sa-apoyo-modal-card" role="dialog" aria-modal="true" aria-labelledby="sa-apoyo-modal-title">
+          <div class="sa-apoyo-modal-header">
+            <div>
+              <h3 id="sa-apoyo-modal-title" class="sa-apoyo-modal-title">💬 Plantillas de Mensajes de Apoyo (WhatsApp)</h3>
+              <p class="sa-apoyo-modal-subtitle">Edita, copia o envía respuestas rápidas por WhatsApp en un clic.</p>
+            </div>
+            <button type="button" class="sa-apoyo-modal-close" onclick="superadminModule.closeMensajesApoyoModal()" aria-label="Cerrar">&times;</button>
+          </div>
+
+          <div class="sa-apoyo-phone-bar">
+            <label for="sa-apoyo-wa-number" class="sa-apoyo-phone-label">📱 Número de WhatsApp destino (opcional)</label>
+            <div class="sa-apoyo-phone-input-wrap">
+              <span class="sa-apoyo-phone-prefix">+57</span>
+              <input type="tel" id="sa-apoyo-wa-number" class="sa-apoyo-phone-input" inputmode="numeric" placeholder="Ej. 3001234567 (vacío para elegir contacto en WhatsApp)" oninput="superadminModule.saveLastApoyoPhone(this.value)">
+              <button type="button" class="sa-apoyo-phone-clear" onclick="superadminModule.clearLastApoyoPhone()" title="Limpiar número" aria-label="Limpiar número">✕</button>
+            </div>
+          </div>
+
+          <div class="sa-apoyo-list">
+            ${cardsHtml}
+          </div>
+        </div>
+      `;
+
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.closeMensajesApoyoModal();
+      });
+      document.body.appendChild(modal);
+    }
+
+    const phoneInput = document.getElementById('sa-apoyo-wa-number');
+    if (phoneInput) {
+      if (prefillPhone) {
+        phoneInput.value = String(prefillPhone).trim();
+        this.saveLastApoyoPhone(phoneInput.value);
+      } else {
+        try {
+          const lastSaved = localStorage.getItem('bulapay_sa_support_last_wa') || '';
+          if (lastSaved) phoneInput.value = lastSaved;
+        } catch (e) {}
+      }
+    }
+
+    modal.classList.add('active');
+  },
+
+  closeMensajesApoyoModal() {
+    const modal = document.getElementById('modal-sa-mensajes-apoyo');
+    if (modal) modal.classList.remove('active');
+  },
+
+  saveLastApoyoPhone(val) {
+    try {
+      const clean = String(val || '').trim();
+      if (clean) {
+        localStorage.setItem('bulapay_sa_support_last_wa', clean);
+      } else {
+        localStorage.removeItem('bulapay_sa_support_last_wa');
+      }
+    } catch (e) {}
+  },
+
+  clearLastApoyoPhone() {
+    const phoneInput = document.getElementById('sa-apoyo-wa-number');
+    if (phoneInput) {
+      phoneInput.value = '';
+      phoneInput.focus();
+    }
+    this.saveLastApoyoPhone('');
+  },
+
+  async copyMensajeApoyo(templateId, btnEl) {
+    const ta = document.getElementById(`sa-apoyo-text-${templateId}`);
+    const text = ta ? ta.value : '';
+    if (!text) return;
+
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch (e) {}
+
+    if (!copied && ta) {
+      try {
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        copied = true;
+      } catch (e) {}
+    }
+
+    if (btnEl) {
+      const origHtml = btnEl.dataset.origHtml || btnEl.innerHTML;
+      btnEl.dataset.origHtml = origHtml;
+      btnEl.innerHTML = '✅ Copiado';
+      btnEl.classList.add('is-copied');
+      clearTimeout(btnEl._copyTimer);
+      btnEl._copyTimer = setTimeout(() => {
+        btnEl.innerHTML = origHtml;
+        btnEl.classList.remove('is-copied');
+      }, 1800);
+    }
+  },
+
+  sendMensajeApoyoWhatsApp(templateId) {
+    const ta = document.getElementById(`sa-apoyo-text-${templateId}`);
+    const text = ta ? ta.value.trim() : '';
+    if (!text) return;
+
+    const rawPhone = (document.getElementById('sa-apoyo-wa-number')?.value || '').trim();
+    const digits = rawPhone.replace(/\D/g, '');
+    const encoded = encodeURIComponent(text);
+
+    let url = `https://wa.me/?text=${encoded}`;
+    if (digits) {
+      this.saveLastApoyoPhone(rawPhone);
+      const waNumber = (digits.startsWith('57') && digits.length >= 12) ? digits : `57${digits}`;
+      url = `https://wa.me/${waNumber}?text=${encoded}`;
+    }
+
+    window.open(url, '_blank', 'noopener,noreferrer');
   },
 
   async loadSupportTickets(options = {}) {
