@@ -8709,6 +8709,22 @@ const supervisorModule = {
   // =========================================================================
   _supervisorProfileSnapshot: null,
 
+  async _getSupervisorProfileSupabase() {
+    try {
+      if (typeof initSupabase === 'function') {
+        const client = await initSupabase();
+        if (client) return client;
+      }
+    } catch (e) {}
+    try {
+      if (window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function') {
+        const client = await window.BulaPayDB.getSupabaseClient();
+        if (client) return client;
+      }
+    } catch (e) {}
+    return null;
+  },
+
   _showSupervisorProfileError(msg) {
     const box = document.getElementById('sup-profile-error-box');
     if (!box) return;
@@ -8762,9 +8778,7 @@ const supervisorModule = {
     }
 
     try {
-      const supabase = window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function'
-        ? await window.BulaPayDB.getSupabaseClient()
-        : null;
+      const supabase = await this._getSupervisorProfileSupabase();
       let freshUser = null;
       if (supabase) {
         const { data, error } = await supabase
@@ -8875,9 +8889,7 @@ const supervisorModule = {
     }
 
     try {
-      const supabase = window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function'
-        ? await window.BulaPayDB.getSupabaseClient()
-        : null;
+      const supabase = await this._getSupervisorProfileSupabase();
       if (!supabase) {
         throw new Error('No se pudo conectar con Supabase en este momento.');
       }
