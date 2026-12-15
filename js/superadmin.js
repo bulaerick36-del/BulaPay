@@ -982,38 +982,94 @@ const superadminModule = {
     `;
 
     const allUsers = await window.BulaPayDB.getAllUsers() || this.getFallbackUsers();
-    this.renderContractsTable(allUsers);
+    const contractUsers = (allUsers || []).filter(u => this._isEligibleForSuperadminContracts(u));
+    this.renderContractsTable(contractUsers);
     
-    document.getElementById('sa-contracts-search').oninput = (e) => this.searchContractByDoc(e.target.value, allUsers);
+    document.getElementById('sa-contracts-search').oninput = (e) => this.searchContractByDoc(e.target.value, contractUsers);
+  },
+
+  _isEligibleForSuperadminContracts(u) {
+    if (!u) return false;
+    const unameLower = String(u.username || '').trim().toLowerCase();
+    const rawRole = String(u.role || u.rol || '').trim().toLowerCase();
+    const normRole = rawRole.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+    // Excluir superadmin maestro
+    if (unameLower === 'admin' || normRole === 'superadmin' || normRole === 'superadministrador') {
+      return false;
+    }
+
+    // Excluir explícitamente cualquier Agente de Ruta / Cobrador
+    if (
+      normRole === 'agente de ruta' ||
+      normRole === 'agente_ruta' ||
+      normRole === 'agente' ||
+      normRole === 'agent' ||
+      normRole === 'cobrador' ||
+      normRole.includes('agente de ruta') ||
+      normRole.includes('agente_ruta') ||
+      normRole.includes('cobrador')
+    ) {
+      return false;
+    }
+
+    // Mostrar ÚNICAMENTE contratos de Supervisor o Agente Independiente
+    const isSupervisor =
+      normRole === 'usuario supervisor' ||
+      normRole === 'supervisor' ||
+      normRole === 'administrador' ||
+      normRole === 'administrador de rutas' ||
+      normRole.includes('supervisor');
+
+    const isIndependent =
+      normRole === 'agente independiente' ||
+      normRole === 'agente_independiente' ||
+      normRole === 'independiente' ||
+      normRole.includes('independiente');
+
+    return isSupervisor || isIndependent;
   },
 
   searchContractByDoc(query, users) {
-    const filtered = users.filter(u => (u.documentNumber || '').includes(query) || (u.name || '').toLowerCase().includes(query.toLowerCase()));
+    const q = String(query || '').trim().toLowerCase();
+    const eligible = (users || []).filter(u => this._isEligibleForSuperadminContracts(u));
+    const filtered = !q
+      ? eligible
+      : eligible.filter(u =>
+          String(u.documentNumber || u.cedula || '').toLowerCase().includes(q) ||
+          String(u.name || u.username || '').toLowerCase().includes(q)
+        );
     this.renderContractsTable(filtered);
   },
 
   renderContractsTable(users) {
     const wrapper = document.getElementById('sa-contracts-list-wrapper');
     if (!wrapper) return;
+
+    const eligibleUsers = (users || []).filter(u => this._isEligibleForSuperadminContracts(u));
     
     let html = `<table style="width:100%; border-collapse: collapse; font-size: 0.85rem;">
       <thead><tr style="border-bottom: 2px solid var(--border-color); color: var(--color-verde);">
         <th style="padding: 0.75rem;">Firmante</th><th style="padding: 0.75rem;">Documento</th><th style="padding: 0.75rem;">Sello</th><th style="padding: 0.75rem;">Acción</th>
       </tr></thead><tbody>`;
-      
-    users.forEach(u => {
-      const hash = u.hash_firma_digital || `BULAPAY-SIG-${u.username.toUpperCase()}-STAMP`;
-      const doc = u.documentNumber || 'N/A';
-      html += `
-        <tr>
-          <td style="padding: 0.75rem;">${u.name || u.username}</td>
-          <td style="padding: 0.75rem;">${doc}</td>
-          <td style="padding: 0.75rem; font-family: monospace;">${hash}</td>
-          <td style="padding: 0.75rem;">
-            <button class="btn btn-primary" onclick="superadminModule.openContractPDF('${encodeURIComponent(u.name || u.username)}', '${encodeURIComponent(doc)}', '${encodeURIComponent(new Date().toLocaleString())}', '${encodeURIComponent(hash)}')">🖨️ Ver / PDF</button>
-          </td>
-        </tr>`;
-    });
+
+    if (eligibleUsers.length === 0) {
+      html += `<tr><td colspan="4" style="padding: 1.5rem; text-align: center; color: #94a3b8;">No se encontraron contratos de Supervisores o Agentes Independientes.</td></tr>`;
+    } else {
+      eligibleUsers.forEach(u => {
+        const hash = u.hash_firma_digital || `BULAPAY-SIG-${String(u.username || 'USER').toUpperCase()}-STAMP`;
+        const doc = u.documentNumber || 'N/A';
+        html += `
+          <tr>
+            <td style="padding: 0.75rem;">${u.name || u.username}</td>
+            <td style="padding: 0.75rem;">${doc}</td>
+            <td style="padding: 0.75rem; font-family: monospace;">${hash}</td>
+            <td style="padding: 0.75rem;">
+              <button class="btn btn-primary" onclick="superadminModule.openContractPDF('${encodeURIComponent(u.name || u.username)}', '${encodeURIComponent(doc)}', '${encodeURIComponent(new Date().toLocaleString())}', '${encodeURIComponent(hash)}')">🖨️ Ver / PDF</button>
+            </td>
+          </tr>`;
+      });
+    }
     html += `</tbody></table>`;
     wrapper.innerHTML = html;
   },
