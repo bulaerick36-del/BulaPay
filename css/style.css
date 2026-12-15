@@ -5595,3 +5595,107 @@ header span[id*="vigencia"] {
     font-size: 0.78rem !important;
   }
 }
+
+/* ==========================================================================
+   MODAL ARQUEO Y CIERRE DE CAJA DIARIO (#modal-kpi-cierre-caja): ENCABEZADO
+   ========================================================================== */
+#modal-kpi-cierre-caja .cierre-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#modal-kpi-cierre-caja .cierre-modal-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 0 0.3rem 0;
+  line-height: 1.25;
+}
+
+#modal-kpi-cierre-caja .cierre-title-icon {
+  flex-shrink: 0;
+  line-height: 1.2;
+  -webkit-text-fill-color: initial;
+  background: none;
+}
+
+#modal-kpi-cierre-caja .cierre-modal-close {
+  position: static;
+  flex-shrink: 0;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+@media (max-width: 768px) {
+  #modal-kpi-cierre-caja {
+    padding: 0.65rem !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-kpi-cierre-caja .supervisor-modal-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 90vh !important;
+    max-height: 90dvh !important;
+    padding: 1.05rem 1rem !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-kpi-cierre-caja .cierre-modal-header {
+    gap: 10px !important;
+    margin-bottom: 0.35rem !important;
+  }
+
+  #modal-kpi-cierre-caja .cierre-modal-title {
+    margin: 0 !important;
+    font-size: 1.125rem !important;
+    line-height: 1.26 !important;
+    letter-spacing: -0.015em !important;
+    word-break: break-word !important;
+  }
+
+  #modal-kpi-cierre-caja .cierre-title-icon {
+    font-size: 1.1rem !important;
+    line-height: 1.25 !important;
+  }
+
+  #modal-kpi-cierre-caja .cierre-modal-close {
+    width: 32px !important;
+    height: 32px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: -2px -4px 0 0 !important;
+    padding: 0 !important;
+    font-size: 1.45rem !important;
+  }
+
+  #modal-kpi-cierre-caja .cierre-modal-subtitle {
+    font-size: 0.81rem !important;
+    line-height: 1.38 !important;
+    margin: 0 0 0.85rem 0 !important;
+  }
+
+  #modal-kpi-cierre-caja .cierre-top-action-row {
+    width: 100% !important;
+    margin-bottom: 0.85rem !important;
+  }
+
+  #modal-kpi-cierre-caja #btn-add-fund-cierre {
+    width: 100% !important;
+    min-height: 40px !important;
+    border-radius: 10px !important;
+    font-size: 0.84rem !important;
+    box-sizing: border-box !important;
+  }
+}
