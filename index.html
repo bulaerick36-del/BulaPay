@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9021">
+  <link rel="stylesheet" href="css/style.css?v=9022">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -2341,7 +2341,7 @@
   <script src="js/db.js?v=11076"></script>
   <script src="js/ads.js?v=11056"></script>
   <script src="js/auth.js?v=11073"></script>
-  <script src="js/supervisor.js?v=11075"></script>
+  <script src="js/supervisor.js?v=11076"></script>
   <script src="js/agent_v6.js?v=11069"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
@@ -2687,8 +2687,8 @@
       <button class="supervisor-modal-close" onclick="supervisorModule.closeJornadasArchivadasModal()">&times;</button>
       
       <!-- Encabezado con Flechitas para Deslizar y Actualizar -->
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; padding-right: 1.5rem; flex-shrink: 0; flex-wrap: wrap; gap: 0.5rem;">
-        <div>
+      <div class="jornadas-modal-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; padding-right: 1.5rem; flex-shrink: 0; flex-wrap: wrap; gap: 0.5rem;">
+        <div class="jornadas-modal-title-block">
           <h3 style="margin: 0; font-size: 1.35rem; display: flex; align-items: center; gap: 0.5rem; color: #0f172a; font-weight: 900;">
             <span>📁</span> Jornadas Archivadas
           </h3>
@@ -2698,7 +2698,7 @@
         </div>
         
         <!-- Flechitas para Deslizar Arriba/Abajo y Actualizar -->
-        <div style="display: flex; align-items: center; gap: 0.4rem;">
+        <div class="jornadas-header-tools" style="display: flex; align-items: center; gap: 0.4rem;">
           <div style="display: flex; gap: 0.25rem; background: #f1f5f9; padding: 0.2rem; border-radius: 8px; border: 1.5px solid #cbd5e1;">
             <button type="button" onclick="supervisorModule.scrollJornadasList('up')" style="background: #ffffff; border: 1px solid #cbd5e1; color: #0f172a; width: 32px; height: 30px; border-radius: 6px; font-size: 0.95rem; font-weight: 900; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 2px rgba(0,0,0,0.06);" title="Deslizar arriba">
               ⬆️
@@ -2714,11 +2714,11 @@
       </div>
 
       <!-- Barra Limpia de Solo 3 Opciones: Ruta, Fecha (Día/Mes/Año) y Agente + Botones Buscar y Ver / Limpiar -->
-      <div style="background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 0.85rem 1rem; margin-bottom: 0.85rem; flex-shrink: 0; box-shadow: 0 1px 4px rgba(0,0,0,0.04);">
-        <div style="display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: flex-end;">
+      <div class="jornadas-filter-box" style="background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 0.85rem 1rem; margin-bottom: 0.85rem; flex-shrink: 0; box-shadow: 0 1px 4px rgba(0,0,0,0.04);">
+        <div class="jornadas-filter-grid" style="display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: flex-end;">
           
           <!-- 1. Ruta -->
-          <div style="flex: 1 1 180px;">
+          <div class="jornadas-filter-field jornadas-filter-ruta" style="flex: 1 1 180px;">
             <label for="filter-jornadas-ruta" style="font-size: 0.78rem; font-weight: 800; color: #0f172a; display: block; margin-bottom: 0.25rem;">
               📍 Ruta:
             </label>
@@ -2728,7 +2728,7 @@
           </div>
 
           <!-- 2. Fecha (Día, Mes y Año incluida) -->
-          <div style="flex: 1 1 140px;">
+          <div class="jornadas-filter-field jornadas-filter-fecha" style="flex: 1 1 140px;">
             <label for="filter-jornadas-fecha" style="font-size: 0.78rem; font-weight: 800; color: #0f172a; display: block; margin-bottom: 0.25rem;">
               📅 Fecha (Día/Mes/Año):
             </label>
@@ -2736,7 +2736,7 @@
           </div>
 
           <!-- 3. Agente -->
-          <div style="flex: 1 1 160px;">
+          <div class="jornadas-filter-field jornadas-filter-agente" style="flex: 1 1 160px;">
             <label for="filter-jornadas-agente" style="font-size: 0.78rem; font-weight: 800; color: #0f172a; display: block; margin-bottom: 0.25rem;">
               👤 Agente:
             </label>
@@ -2746,11 +2746,11 @@
           </div>
 
           <!-- Botones de Acción: Buscar y Ver / Limpiar -->
-          <div style="display: flex; gap: 0.4rem;">
-            <button type="button" onclick="supervisorModule.applyJornadasFilters()" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; border-radius: 8px; padding: 0.52rem 0.85rem; font-size: 0.82rem; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 0.35rem; box-shadow: 0 2px 6px rgba(16,185,129,0.25); white-space: nowrap;" title="Buscar y ver cierre de caja archivado">
+          <div class="jornadas-filter-actions" style="display: flex; gap: 0.4rem;">
+            <button type="button" class="jornadas-btn-buscar" onclick="supervisorModule.applyJornadasFilters()" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; border-radius: 8px; padding: 0.52rem 0.85rem; font-size: 0.82rem; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 0.35rem; box-shadow: 0 2px 6px rgba(16,185,129,0.25); white-space: nowrap;" title="Buscar y ver cierre de caja archivado">
               🔍 Buscar y Ver
             </button>
-            <button type="button" onclick="supervisorModule.resetJornadasFilters()" style="background: #f1f5f9; color: #475569; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0.52rem 0.65rem; font-size: 0.82rem; font-weight: 800; cursor: pointer; white-space: nowrap;" title="Limpiar filtros">
+            <button type="button" class="jornadas-btn-limpiar" onclick="supervisorModule.resetJornadasFilters()" style="background: #f1f5f9; color: #475569; border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 0.52rem 0.65rem; font-size: 0.82rem; font-weight: 800; cursor: pointer; white-space: nowrap;" title="Limpiar filtros">
               🔄 Limpiar
             </button>
           </div>
@@ -2764,7 +2764,7 @@
       </div>
 
       <!-- Flechas Flotantes para Deslizar Arriba y Abajo -->
-      <div style="position: absolute; bottom: 1.25rem; right: 1.5rem; display: flex; flex-direction: column; gap: 0.4rem; z-index: 10;">
+      <div class="jornadas-floating-scroll-btns" style="position: absolute; bottom: 1.25rem; right: 1.5rem; display: flex; flex-direction: column; gap: 0.4rem; z-index: 10;">
         <button type="button" onclick="supervisorModule.scrollJornadasList('up')" style="width: 36px; height: 36px; border-radius: 50%; background: #ffffff; border: 2px solid #0284c7; color: #0284c7; font-size: 1.05rem; font-weight: 900; cursor: pointer; box-shadow: 0 3px 10px rgba(0,0,0,0.18); display: flex; align-items: center; justify-content: center; transition: all 0.2s;" onmouseover="this.style.background='#e0f2fe'" onmouseout="this.style.background='#ffffff'" title="Deslizar hacia arriba">
           ▲
         </button>

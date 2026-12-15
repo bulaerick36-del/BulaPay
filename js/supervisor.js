@@ -3144,12 +3144,14 @@ const supervisorModule = {
     const agentSelect = document.getElementById('filter-jornadas-agente');
 
     // 1. Selector de Rutas
+    this._jornadasRouteNameMap = this._jornadasRouteNameMap || {};
     if (routeSelect) {
       const routes = await window.BulaPayDB.getRoutes();
       const currentVal = routeSelect.value || 'ALL';
       routeSelect.innerHTML = '<option value="ALL">📍 Todas las rutas</option>';
       (routes || []).forEach(r => {
         if (!r || !r.id) return;
+        this._jornadasRouteNameMap[String(r.id).trim().toLowerCase()] = r.name || r.id;
         const opt = document.createElement('option');
         opt.value = r.id;
         opt.textContent = `📍 Ruta: ${r.name || r.id} (${r.agentName || r.agentUsername || 'Sin cobrador'})`;
@@ -3161,6 +3163,7 @@ const supervisorModule = {
     }
 
     // 2. Selector de Agentes
+    this._jornadasAgentNameMap = this._jornadasAgentNameMap || {};
     if (agentSelect) {
       const agents = await window.BulaPayDB.getAgents();
       const currentVal = agentSelect.value || 'ALL';
@@ -3171,6 +3174,9 @@ const supervisorModule = {
         const uName = a.username || a.id;
         if (!uName || seen.has(uName)) return;
         seen.add(uName);
+        if (a.name) {
+          this._jornadasAgentNameMap[String(uName).trim().toLowerCase()] = a.name;
+        }
         const opt = document.createElement('option');
         opt.value = uName;
         opt.textContent = `👤 ${a.name || uName} (${uName})`;
@@ -3290,59 +3296,77 @@ const supervisorModule = {
       const prestadoCap = Number(det.prestado_capital_asignado || det.prestadoCapitalAsignado || 0);
       const prestadoRec = Number(det.prestamos_nuevos_recaudo || det.prestamosNuevosRecaudo || 0);
       const hasAlert = det.auditoria_alerta || capitalUtilizado > 0;
-      const rName = det.routeName || c.routeName || c.route_id || 'Ruta';
-      const aName = c.agent_name || det.agentName || c.agent_id || 'Agente de Ruta';
+      const rawRouteId = String(c.route_id || det.routeId || '').trim();
+      const mappedRouteName = rawRouteId && this._jornadasRouteNameMap
+        ? this._jornadasRouteNameMap[rawRouteId.toLowerCase()]
+        : null;
+      const candidateRouteName = String(det.routeName || c.routeName || '').trim();
+      const isRawRouteId = !candidateRouteName || /^route_\d+$/i.test(candidateRouteName);
+      const rName = (!isRawRouteId ? candidateRouteName : null) || mappedRouteName || candidateRouteName || rawRouteId || 'Ruta';
+
+      const rawAgentId = String(c.agent_id || det.agentUsername || '').trim();
+      const mappedAgentName = rawAgentId && this._jornadasAgentNameMap
+        ? this._jornadasAgentNameMap[rawAgentId.toLowerCase()]
+        : null;
+      const aName = c.agent_name || det.agentName || mappedAgentName || rawAgentId || 'Agente de Ruta';
 
       return `
-        <div style="background: #ffffff; border: 1.5px solid ${hasAlert ? '#fca5a5' : '#cbd5e1'}; border-radius: 12px; padding: 0.95rem 1.15rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; box-shadow: 0 1px 4px rgba(0,0,0,0.05); transition: all 0.2s ease; flex-wrap: wrap;">
+        <div class="jornada-archived-card" style="background: #ffffff; border: 1.5px solid ${hasAlert ? '#fca5a5' : '#cbd5e1'}; border-radius: 12px; padding: 0.95rem 1.15rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; box-shadow: 0 1px 4px rgba(0,0,0,0.05); transition: all 0.2s ease; flex-wrap: wrap;">
           
-          <div style="display: flex; flex-direction: column; gap: 0.4rem; flex: 1 1 280px;">
+          <div class="jornada-card-main" style="display: flex; flex-direction: column; gap: 0.4rem; flex: 1 1 280px;">
             <!-- Fila 1: Fecha, Badges de Tipo y Alerta si aplica -->
-            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-              <span style="font-size: 1.25rem;">📅</span>
-              <strong style="color: #0f172a; font-size: 1.05rem; font-weight: 900; letter-spacing: -0.3px;">
-                ${fechaEspanol}
-              </strong>
-              <span style="font-size: 0.72rem; padding: 0.15rem 0.5rem; border-radius: 6px; font-weight: 800; ${isAuto ? 'background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;' : 'background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc;'}">
+            <div class="jornada-card-header-row" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <div class="jornada-card-date-group" style="display: inline-flex; align-items: center; gap: 0.45rem;">
+                <span style="font-size: 1.25rem;">📅</span>
+                <strong style="color: #0f172a; font-size: 1.05rem; font-weight: 900; letter-spacing: -0.3px;">
+                  ${fechaEspanol}
+                </strong>
+              </div>
+              <span class="jornada-card-type-badge" style="font-size: 0.72rem; padding: 0.15rem 0.5rem; border-radius: 6px; font-weight: 800; ${isAuto ? 'background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;' : 'background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc;'}">
                 ${tipo}
               </span>
               ${hasAlert ? `
-                <span style="font-size: 0.72rem; padding: 0.15rem 0.55rem; border-radius: 6px; font-weight: 800; background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; display: inline-flex; align-items: center; gap: 0.25rem;">
+                <span class="jornada-card-alert-badge" style="font-size: 0.72rem; padding: 0.15rem 0.55rem; border-radius: 6px; font-weight: 800; background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; display: inline-flex; align-items: center; gap: 0.25rem;">
                   🔔 Alerta: Usó $${capitalUtilizado.toLocaleString('es-CO')}
                 </span>
               ` : ''}
             </div>
 
             <!-- Fila 2: Ruta y Agente -->
-            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.82rem;">
-              <span style="background: #f1f5f9; color: #0f172a; padding: 0.2rem 0.6rem; border-radius: 6px; border: 1px solid #cbd5e1; font-weight: 800;">
+            <div class="jornada-card-meta-row" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.82rem;">
+              <span class="jornada-meta-route" style="background: #f1f5f9; color: #0f172a; padding: 0.2rem 0.6rem; border-radius: 6px; border: 1px solid #cbd5e1; font-weight: 800;">
                 📍 Ruta: <strong>${rName}</strong>
               </span>
-              <span style="background: #ede9fe; color: #5b21b6; padding: 0.2rem 0.6rem; border-radius: 6px; border: 1px solid #c4b5fd; font-weight: 800;">
-                👤 Agente: <strong>${aName}</strong>
-              </span>
-              <span style="color: #64748b; font-size: 0.78rem; font-weight: 600;">
-                🕒 Cierre: <strong>${fCierre}</strong>
-              </span>
+              <div class="jornada-meta-subrow" style="display: contents;">
+                <span class="jornada-meta-agent" style="background: #ede9fe; color: #5b21b6; padding: 0.2rem 0.6rem; border-radius: 6px; border: 1px solid #c4b5fd; font-weight: 800;">
+                  👤 Agente: <strong>${aName}</strong>
+                </span>
+                <span class="jornada-meta-time" style="color: #64748b; font-size: 0.78rem; font-weight: 600;">
+                  🕒 Cierre: <strong>${fCierre}</strong>
+                </span>
+              </div>
             </div>
 
             <!-- Fila 3: Cifras contables de la jornada -->
-            <div style="display: flex; align-items: center; gap: 0.85rem; font-size: 0.82rem; margin-top: 0.15rem; flex-wrap: wrap;">
-              <span style="color: #166534; font-weight: 800;">
-                💰 Recaudo: <strong style="font-size: 0.95rem; color: #15803d;">+$${recaudo.toLocaleString('es-CO')}</strong>
+            <div class="jornada-card-metrics-row" style="display: flex; align-items: center; gap: 0.85rem; font-size: 0.82rem; margin-top: 0.15rem; flex-wrap: wrap;">
+              <span class="jornada-metric-box jornada-metric-recaudo" style="color: #166534; font-weight: 800;">
+                <span class="jornada-metric-label">💰 Recaudo<span class="jornada-metric-colon">:</span></span>
+                <strong class="jornada-metric-value" style="font-size: 0.95rem; color: #15803d;">+$${recaudo.toLocaleString('es-CO')}</strong>
               </span>
-              <span style="color: #991b1b; font-weight: 800;">
-                📤 Prestado: <strong style="font-size: 0.95rem; color: #b91c1c;">-$${prestado.toLocaleString('es-CO')}</strong>
+              <span class="jornada-metric-box jornada-metric-prestado" style="color: #991b1b; font-weight: 800;">
+                <span class="jornada-metric-label">📤 Prestado<span class="jornada-metric-colon">:</span></span>
+                <strong class="jornada-metric-value" style="font-size: 0.95rem; color: #b91c1c;">-$${prestado.toLocaleString('es-CO')}</strong>
               </span>
-              <span style="color: #065f46; font-weight: 900; background: #ecfdf5; padding: 0.15rem 0.55rem; border-radius: 6px; border: 1px solid #a7f3d0;">
-                🏛️ A Entregar: <strong style="font-size: 0.98rem; color: #047857;">$${entrega.toLocaleString('es-CO')}</strong>
+              <span class="jornada-metric-box jornada-metric-entregar" style="color: #065f46; font-weight: 900; background: #ecfdf5; padding: 0.15rem 0.55rem; border-radius: 6px; border: 1px solid #a7f3d0;">
+                <span class="jornada-metric-label">🏛️ A Entregar<span class="jornada-metric-colon">:</span></span>
+                <strong class="jornada-metric-value" style="font-size: 0.98rem; color: #047857;">$${entrega.toLocaleString('es-CO')}</strong>
               </span>
             </div>
           </div>
 
           <!-- Botón Rojo de Ver que al usuario le encanta -->
-          <div style="display: flex; align-items: center; gap: 0.5rem;">
-            <button type="button" onclick="supervisorModule.mostrarDetalleAuditoriaCierre('${c.id}')" style="background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: #ffffff; border: none; border-radius: 8px; padding: 0.65rem 1.4rem; font-weight: 900; font-size: 0.92rem; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; box-shadow: 0 3px 10px rgba(220, 38, 38, 0.4); transition: all 0.2s ease;" onmouseover="this.style.filter='brightness(1.12)'; this.style.transform='scale(1.04)';" onmouseout="this.style.filter='none'; this.style.transform='scale(1)';" title="Ver tarjeta completa del cierre de caja">
+          <div class="jornada-card-cta-wrap" style="display: flex; align-items: center; gap: 0.5rem;">
+            <button type="button" class="jornada-btn-ver" onclick="supervisorModule.mostrarDetalleAuditoriaCierre('${c.id}')" style="background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); color: #ffffff; border: none; border-radius: 8px; padding: 0.65rem 1.4rem; font-weight: 900; font-size: 0.92rem; cursor: pointer; display: flex; align-items: center; gap: 0.45rem; box-shadow: 0 3px 10px rgba(220, 38, 38, 0.4); transition: all 0.2s ease;" onmouseover="this.style.filter='brightness(1.12)'; this.style.transform='scale(1.04)';" onmouseout="this.style.filter='none'; this.style.transform='scale(1)';" title="Ver tarjeta completa del cierre de caja">
               <span style="font-size: 1.05rem;">👁️</span> Ver
             </button>
           </div>
