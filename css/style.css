@@ -5386,19 +5386,28 @@ header span[id*="vigencia"] {
   }
 
   #modal-jornadas-archivadas .jornada-archived-card {
+    display: flex !important;
     flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    flex-shrink: 0 !important;
     align-items: stretch !important;
     gap: 0.65rem !important;
     padding: 0.85rem !important;
     width: 100% !important;
     max-width: 100% !important;
+    height: auto !important;
     box-sizing: border-box !important;
-    overflow: hidden !important;
+    overflow: visible !important;
   }
 
   #modal-jornadas-archivadas .jornada-card-main {
+    display: flex !important;
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
     flex: none !important;
+    flex-shrink: 0 !important;
     width: 100% !important;
+    height: auto !important;
     gap: 0.55rem !important;
     min-width: 0 !important;
   }
