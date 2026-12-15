@@ -5699,3 +5699,64 @@ header span[id*="vigencia"] {
     box-sizing: border-box !important;
   }
 }
+
+/* ==========================================================================
+   SOPORTE iOS PWA STANDALONE (SAFE-AREA-INSET-TOP: NOTCH / DYNAMIC ISLAND)
+   ========================================================================== */
+header {
+  height: auto !important;
+  min-height: 60px;
+  padding-top: env(safe-area-inset-top, 0px) !important;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  box-sizing: border-box;
+}
+
+.drawer-content {
+  padding-top: calc(1.5rem + env(safe-area-inset-top, 0px)) !important;
+  padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px)) !important;
+  box-sizing: border-box;
+}
+
+.pwa-ad-modal-header {
+  padding-top: calc(18px + env(safe-area-inset-top, 0px)) !important;
+}
+
+@media (max-width: 768px) {
+  header .nav-container,
+  .nav-container {
+    min-height: 60px;
+    align-items: center !important;
+  }
+
+  .supervisor-modal-overlay,
+  #modal-liquidated-cards,
+  #modal-jornadas-archivadas,
+  #modal-kpi-blacklist,
+  #modal-kpi-cierre-caja,
+  #modal-agent-audit-portfolio,
+  #private-panel-blacklist-modal,
+  #private-agent-panel-modal,
+  #private-panel-cash-modal,
+  #agent-cash-management-modal,
+  #modal-supervisor-caja-global,
+  #global-search-modal,
+  #modal-inject-capital,
+  #modal-login-support,
+  #modal-ads-analytics {
+    padding-top: calc(0.65rem + env(safe-area-inset-top, 0px)) !important;
+    padding-bottom: calc(0.65rem + env(safe-area-inset-bottom, 0px)) !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .supervisor-modal-card {
+    height: calc(100dvh - 1.3rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+    max-height: calc(100dvh - 1.3rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  #modal-jornadas-archivadas .supervisor-modal-card,
+  #modal-kpi-cierre-caja .supervisor-modal-card,
+  #modal-kpi-blacklist .supervisor-modal-card {
+    max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
