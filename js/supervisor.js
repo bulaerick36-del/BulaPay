@@ -5799,6 +5799,8 @@ const supervisorModule = {
     const supCompanyHtml = isDuplicateCompany
       ? ''
       : ` <span class="sup-welcome-company" style="color: var(--text-muted); font-size: 0.8rem;">| ${supRawCompany}</span>`;
+    const supAvatarBtnHtml = `<button type="button" class="sup-profile-avatar-btn" title="Ver y editar mi perfil" aria-label="Ver y editar mi perfil"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="4"></circle><path d="M4.5 20a7.5 7.5 0 0 1 15 0"></path></svg></button>`;
+    const supWelcomeHtml = `<span class="sup-welcome-prefix">Bienvenido,</span> ${supAvatarBtnHtml} <span class="sup-welcome-name">${supDisplayName}</span>${supCompanyHtml}`;
 
     // Evaluar y disparar alertas preventivas de cobro / vencimiento en tiempo real para el supervisor
     if (window.BulaPayDB && typeof window.BulaPayDB.evaluateUserCobroNotifications === 'function') {
@@ -5808,7 +5810,7 @@ const supervisorModule = {
     // Check if the user is a commerce role
     if (currentUser.role === 'Otros (Comercios, Compraventas, Mercados)' || currentUser.role === 'Comercio Independiente') {
       if (this.welcomeMsg) {
-        this.welcomeMsg.innerHTML = `Bienvenido, <span style="color: var(--text-primary); font-weight: 600;">${supDisplayName}</span>${supCompanyHtml}`;
+        this.welcomeMsg.innerHTML = supWelcomeHtml;
       }
       
       const btnSchedule = document.getElementById('btn-schedule-config');
@@ -5852,7 +5854,7 @@ const supervisorModule = {
     }
 
     if (this.welcomeMsg) {
-      this.welcomeMsg.innerHTML = `Bienvenido, <span style="color: var(--text-primary); font-weight: 600;">${supDisplayName}</span>${supCompanyHtml}`;
+      this.welcomeMsg.innerHTML = supWelcomeHtml;
     }
 
     // Actualizar Tarjeta Superior de GESTIÓN DE CAJA GLOBAL con totales consolidados de Supabase
@@ -8700,6 +8702,344 @@ const supervisorModule = {
     alert(`🔴 Salida de $${val.toLocaleString('es-CO')} registrada con éxito en Supabase.`);
     await this.renderCajaGlobalData();
     this.switchCajaTab('estado');
+  },
+
+  // =========================================================================
+  // MODAL: MI PERFIL DE SUPERVISOR (CONSULTA Y ACTUALIZACIÓN EN SUPABASE)
+  // =========================================================================
+  _supervisorProfileSnapshot: null,
+
+  _showSupervisorProfileError(msg) {
+    const box = document.getElementById('sup-profile-error-box');
+    if (!box) return;
+    if (!msg) {
+      box.textContent = '';
+      box.style.display = 'none';
+      return;
+    }
+    box.textContent = msg;
+    box.style.display = 'block';
+  },
+
+  populateSupervisorProfileForm(user) {
+    if (!user) return;
+    const setVal = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val || '';
+    };
+    setVal('sup-profile-name', user.name || '');
+    setVal('sup-profile-doc', user.documentNumber || user.cedula || user.documento_firmante || '');
+    setVal('sup-profile-username', user.username || '');
+    setVal('sup-profile-email', user.email || user.correo || '');
+    setVal('sup-profile-phone', user.phone || user.telefono || '');
+    const passEl = document.getElementById('sup-profile-password');
+    if (passEl) {
+      passEl.value = '';
+      passEl.type = 'password';
+    }
+    const eyeBtn = document.getElementById('btn-toggle-sup-profile-pass');
+    if (eyeBtn) eyeBtn.textContent = '👁️';
+  },
+
+  async openSupervisorProfileModal() {
+    const modal = document.getElementById('modal-supervisor-profile');
+    if (!modal) return;
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !currentUser.username) return;
+
+    this._showSupervisorProfileError('');
+    this._supervisorProfileSnapshot = { ...currentUser };
+    this.populateSupervisorProfileForm(currentUser);
+    modal.classList.add('active');
+
+    if (!modal.dataset.backdropBound) {
+      modal.dataset.backdropBound = 'true';
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.closeSupervisorProfileModal();
+      });
+    }
+
+    try {
+      const supabase = window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function'
+        ? await window.BulaPayDB.getSupabaseClient()
+        : null;
+      let freshUser = null;
+      if (supabase) {
+        const { data, error } = await supabase
+          .from('users')
+          .select('*')
+          .eq('username', currentUser.username)
+          .maybeSingle();
+        if (!error && data) {
+          freshUser = data;
+        }
+      }
+      if (!freshUser && window.BulaPayDB && typeof window.BulaPayDB.getUserByUsername === 'function') {
+        freshUser = await window.BulaPayDB.getUserByUsername(currentUser.username, false, true);
+      }
+      if (freshUser) {
+        this._supervisorProfileSnapshot = { ...currentUser, ...freshUser };
+        this.populateSupervisorProfileForm(this._supervisorProfileSnapshot);
+      }
+    } catch (err) {
+      console.warn('Aviso al consultar perfil de supervisor en Supabase:', err);
+    }
+  },
+
+  closeSupervisorProfileModal() {
+    const modal = document.getElementById('modal-supervisor-profile');
+    if (modal) modal.classList.remove('active');
+    this._showSupervisorProfileError('');
+    const passEl = document.getElementById('sup-profile-password');
+    if (passEl) {
+      passEl.value = '';
+      passEl.type = 'password';
+    }
+    const eyeBtn = document.getElementById('btn-toggle-sup-profile-pass');
+    if (eyeBtn) eyeBtn.textContent = '👁️';
+  },
+
+  toggleSupervisorProfilePassword() {
+    const passEl = document.getElementById('sup-profile-password');
+    const eyeBtn = document.getElementById('btn-toggle-sup-profile-pass');
+    if (!passEl) return;
+    const isHidden = passEl.type === 'password';
+    passEl.type = isHidden ? 'text' : 'password';
+    if (eyeBtn) eyeBtn.textContent = isHidden ? '🙈' : '👁️';
+  },
+
+  async _cascadeSupervisorUsernameRefs(supabase, oldUsername, newUsername) {
+    if (!supabase || !oldUsername || !newUsername || oldUsername === newUsername) return;
+    const tasks = [
+      () => supabase.from('users').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('users').update({ supervisor: newUsername }).eq('supervisor', oldUsername),
+      () => supabase.from('routes').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('clients').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('cartones').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('payments').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('cierres_jornada').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('capital_injections').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('caja_movimientos').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('bulapay_notificaciones').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('agentes_ruta').update({ supervisor_id: newUsername }).eq('supervisor_id', oldUsername),
+      () => supabase.from('historial_suscripciones').update({ username: newUsername }).eq('username', oldUsername)
+    ];
+    for (const run of tasks) {
+      try {
+        await run();
+      } catch (e) {
+        console.warn('Aviso no crítico al migrar referencia de supervisor_id:', e);
+      }
+    }
+  },
+
+  async saveSupervisorProfile(event) {
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    this._showSupervisorProfileError('');
+
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !currentUser.username) return;
+
+    const snapshot = this._supervisorProfileSnapshot || currentUser;
+    const oldUsername = String(snapshot.username || currentUser.username).trim();
+
+    const newName = (document.getElementById('sup-profile-name')?.value || '').trim();
+    const newUsername = (document.getElementById('sup-profile-username')?.value || '').trim();
+    const newEmail = (document.getElementById('sup-profile-email')?.value || '').trim();
+    const newPhone = (document.getElementById('sup-profile-phone')?.value || '').trim();
+    const rawPassword = document.getElementById('sup-profile-password')?.value || '';
+    const newPassword = rawPassword.trim() ? rawPassword : '';
+
+    if (!newName || !newUsername || !newEmail || !newPhone) {
+      this._showSupervisorProfileError('⚠️ Completa Nombre Completo, Usuario, Correo Electrónico y Teléfono.');
+      return;
+    }
+    if (/\s/.test(newUsername)) {
+      this._showSupervisorProfileError('⚠️ El nombre de usuario no puede contener espacios.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+      this._showSupervisorProfileError('⚠️ Ingresa un correo electrónico válido.');
+      return;
+    }
+
+    const saveBtn = document.getElementById('btn-save-sup-profile');
+    const originalBtnText = saveBtn ? saveBtn.innerHTML : '💾 Guardar Cambios';
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '⏳ Guardando...';
+    }
+
+    try {
+      const supabase = window.BulaPayDB && typeof window.BulaPayDB.getSupabaseClient === 'function'
+        ? await window.BulaPayDB.getSupabaseClient()
+        : null;
+      if (!supabase) {
+        throw new Error('No se pudo conectar con Supabase en este momento.');
+      }
+
+      const isUsernameChanged = newUsername !== oldUsername;
+      const isDifferentCaseOrName = newUsername.toLowerCase() !== oldUsername.toLowerCase();
+
+      // 1. Validar que el nuevo Usuario no exista ya en otro registro de la tabla users
+      if (isDifferentCaseOrName) {
+        const { data: existingUsers, error: checkErr } = await supabase
+          .from('users')
+          .select('username')
+          .ilike('username', newUsername);
+
+        if (checkErr) throw checkErr;
+
+        const conflict = (existingUsers || []).find(
+          u => u && String(u.username || '').trim().toLowerCase() === newUsername.toLowerCase() &&
+               String(u.username || '').trim().toLowerCase() !== oldUsername.toLowerCase()
+        );
+        if (conflict) {
+          const dupMsg = `⚠️ El usuario "${newUsername}" ya está registrado en otra cuenta. Elige un usuario diferente.`;
+          this._showSupervisorProfileError(dupMsg);
+          if (window.Swal) {
+            Swal.fire({ icon: 'warning', title: 'Usuario no disponible', text: dupMsg });
+          }
+          return;
+        }
+      }
+
+      // 2. Construir payload de actualización para Supabase (tabla users)
+      const updatePayload = {
+        name: newName,
+        email: newEmail,
+        phone: newPhone,
+        updated_at: new Date().toISOString()
+      };
+      if (newPassword) {
+        updatePayload.password = newPassword;
+      }
+      if (isUsernameChanged) {
+        updatePayload.username = newUsername;
+        updatePayload.supervisor_id = newUsername;
+      }
+
+      let updatedRow = null;
+      const { data: updData, error: updError } = await supabase
+        .from('users')
+        .update(updatePayload)
+        .eq('username', oldUsername)
+        .select();
+
+      if (updError) {
+        // Si PostgreSQL bloquea el cambio de PK por FK (23503), migrar de forma segura sin perder referencias
+        if (isUsernameChanged && String(updError.code || '') === '23503') {
+          const { data: fullRow, error: readErr } = await supabase
+            .from('users')
+            .select('*')
+            .eq('username', oldUsername)
+            .maybeSingle();
+          if (readErr || !fullRow) throw updError;
+
+          const clonedRow = {
+            ...fullRow,
+            ...updatePayload,
+            username: newUsername,
+            supervisor_id: newUsername
+          };
+          const { data: insData, error: insErr } = await supabase
+            .from('users')
+            .insert([clonedRow])
+            .select();
+          if (insErr) throw insErr;
+
+          await this._cascadeSupervisorUsernameRefs(supabase, oldUsername, newUsername);
+          await supabase.from('users').delete().eq('username', oldUsername);
+          updatedRow = (insData && insData[0]) ? insData[0] : clonedRow;
+        } else {
+          throw updError;
+        }
+      } else {
+        updatedRow = (updData && updData[0]) ? updData[0] : null;
+        if (isUsernameChanged) {
+          await this._cascadeSupervisorUsernameRefs(supabase, oldUsername, newUsername);
+        }
+      }
+
+      // 3. Actualizar sesión activa en localStorage / sessionStorage y cachés locales
+      const updatedUser = {
+        ...snapshot,
+        ...currentUser,
+        ...(updatedRow || {}),
+        name: newName,
+        username: newUsername,
+        email: newEmail,
+        phone: newPhone,
+        supervisor_id: isUsernameChanged ? newUsername : (currentUser.supervisor_id || newUsername),
+        supervisor: isUsernameChanged ? newUsername : (currentUser.supervisor || currentUser.supervisor_id || newUsername)
+      };
+      if (newPassword) {
+        updatedUser.password = newPassword;
+      }
+
+      if (window.BulaPayDB && typeof window.BulaPayDB.setCurrentUser === 'function') {
+        window.BulaPayDB.setCurrentUser(updatedUser);
+      }
+      try {
+        const userJson = JSON.stringify(updatedUser);
+        ['credi_current_user', 'bulapay_user', 'currentUser'].forEach(k => {
+          if (sessionStorage.getItem(k) !== null) {
+            sessionStorage.setItem(k, userJson);
+          }
+        });
+      } catch (eSess) {}
+
+      try {
+        if (window.BulaPayDB && typeof window.BulaPayDB.getUsersFromLocalStorage === 'function' && typeof window.BulaPayDB.saveUsersToLocalStorage === 'function') {
+          const localUsers = window.BulaPayDB.getUsersFromLocalStorage();
+          const idx = localUsers.findIndex(u => u && String(u.username || '').toLowerCase() === oldUsername.toLowerCase());
+          if (idx >= 0) {
+            localUsers[idx] = { ...localUsers[idx], ...updatedUser };
+            window.BulaPayDB.saveUsersToLocalStorage(localUsers);
+          }
+        }
+      } catch (eLoc) {}
+
+      if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+        window.BulaPayDB.invalidateCache();
+      }
+
+      this._supervisorProfileSnapshot = { ...updatedUser };
+
+      if (window.authModule && typeof window.authModule.updateNavBar === 'function') {
+        window.authModule.updateNavBar(updatedUser);
+      }
+
+      this.closeSupervisorProfileModal();
+      await this.renderDashboard();
+
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'success',
+          title: 'Perfil actualizado',
+          text: isUsernameChanged
+            ? `Tus datos fueron guardados y tu nuevo usuario de acceso es "${newUsername}".`
+            : 'Los datos de tu perfil de supervisor fueron actualizados correctamente.',
+          timer: 2600,
+          showConfirmButton: false
+        });
+      } else {
+        alert('✅ Datos de perfil actualizados correctamente.');
+      }
+    } catch (err) {
+      console.error('Error al actualizar perfil de supervisor:', err);
+      const errMsg = err && err.message ? err.message : 'No se pudieron guardar los cambios en el servidor.';
+      this._showSupervisorProfileError(`❌ Error al guardar cambios: ${errMsg}`);
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = originalBtnText;
+      }
+    }
   },
 
   destroy() {

@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9025">
+  <link rel="stylesheet" href="css/style.css?v=9026">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -702,7 +702,7 @@
     <!-- 2. PANEL DE CONTROL DEL USUARIO SUPERVISOR (DASHBOARD REMODELADO MOBILE-FIRST) -->
     <section id="view-supervisor" class="view-section supervisor-modern-view">
       <div class="supervisor-top-bar">
-        <div id="supervisor-profile-trigger" class="supervisor-welcome-row" title="Ver perfil de supervisor">
+        <div id="supervisor-profile-trigger" class="supervisor-welcome-row" title="Ver y editar mi perfil" role="button" tabindex="0" aria-label="Ver y editar mi perfil">
           <p class="supervisor-welcome-text" id="supervisor-welcome-msg">Bienvenido, Usuario Supervisor</p>
         </div>
         <div class="supervisor-top-actions">
@@ -2340,8 +2340,8 @@
   <script src="js/checkout.js?v=11054"></script>
   <script src="js/db.js?v=11076"></script>
   <script src="js/ads.js?v=11056"></script>
-  <script src="js/auth.js?v=11073"></script>
-  <script src="js/supervisor.js?v=11076"></script>
+  <script src="js/auth.js?v=11074"></script>
+  <script src="js/supervisor.js?v=11077"></script>
   <script src="js/agent_v6.js?v=11069"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
@@ -3326,6 +3326,71 @@
           Continuar de todos modos
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MI PERFIL DE SUPERVISOR -->
+  <div class="supervisor-modal-overlay" id="modal-supervisor-profile" style="z-index: 99999 !important;">
+    <div class="supervisor-modal-card sup-profile-modal-card" style="max-width: 460px; width: 100%; box-sizing: border-box;">
+      <div class="sup-profile-modal-header">
+        <div class="sup-profile-modal-title-wrap">
+          <span class="sup-profile-header-avatar" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="8.5" r="4"></circle>
+              <path d="M4.5 20a7.5 7.5 0 0 1 15 0"></path>
+            </svg>
+          </span>
+          <div>
+            <h3 class="sup-profile-modal-title">Mi Perfil de Supervisor</h3>
+            <p class="sup-profile-modal-subtitle">Consulta y actualiza los datos de tu cuenta.</p>
+          </div>
+        </div>
+        <button type="button" class="supervisor-modal-close sup-profile-modal-close" onclick="supervisorModule.closeSupervisorProfileModal()" aria-label="Cerrar">&times;</button>
+      </div>
+
+      <div id="sup-profile-error-box" class="sup-profile-error-box" style="display: none;" role="alert"></div>
+
+      <form id="form-supervisor-profile" onsubmit="supervisorModule.saveSupervisorProfile(event)" novalidate>
+        <div class="sup-profile-fields">
+          <div class="sup-profile-field">
+            <label for="sup-profile-name">Nombre Completo</label>
+            <input type="text" id="sup-profile-name" required autocomplete="name" placeholder="Tu nombre completo">
+          </div>
+
+          <div class="sup-profile-field">
+            <label for="sup-profile-doc">Cédula / Documento <span class="sup-profile-readonly-tag">🔒 Solo lectura</span></label>
+            <input type="text" id="sup-profile-doc" readonly tabindex="-1" aria-readonly="true" placeholder="Sin documento registrado">
+          </div>
+
+          <div class="sup-profile-field">
+            <label for="sup-profile-username">Usuario (Login)</label>
+            <input type="text" id="sup-profile-username" required autocomplete="username" placeholder="Nombre de usuario">
+          </div>
+
+          <div class="sup-profile-field">
+            <label for="sup-profile-email">Correo Electrónico</label>
+            <input type="email" id="sup-profile-email" required autocomplete="email" placeholder="correo@ejemplo.com">
+          </div>
+
+          <div class="sup-profile-field">
+            <label for="sup-profile-phone">Teléfono / WhatsApp</label>
+            <input type="tel" id="sup-profile-phone" required autocomplete="tel" placeholder="Ej. 3001234567">
+          </div>
+
+          <div class="sup-profile-field">
+            <label for="sup-profile-password">Cambiar Contraseña <span class="sup-profile-optional-tag">(Opcional)</span></label>
+            <div class="sup-profile-password-wrap">
+              <input type="password" id="sup-profile-password" autocomplete="new-password" placeholder="Dejar en blanco para mantener la contraseña actual">
+              <button type="button" id="btn-toggle-sup-profile-pass" class="sup-profile-eye-btn" onclick="supervisorModule.toggleSupervisorProfilePassword()" title="Mostrar u ocultar contraseña" aria-label="Mostrar u ocultar contraseña">👁️</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sup-profile-modal-footer">
+          <button type="button" class="sup-profile-btn-cancel" onclick="supervisorModule.closeSupervisorProfileModal()">Cancelar</button>
+          <button type="submit" id="btn-save-sup-profile" class="sup-profile-btn-save">💾 Guardar Cambios</button>
+        </div>
+      </form>
     </div>
   </div>
 

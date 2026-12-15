@@ -322,8 +322,22 @@ const authModule = {
 
     // Triggers de Perfil de Usuario
     const supTrigger = document.getElementById('supervisor-profile-trigger');
-    if (supTrigger) {
-      supTrigger.addEventListener('click', () => this.openUserProfileModal());
+    if (supTrigger && !supTrigger.dataset.profileBound) {
+      supTrigger.dataset.profileBound = 'true';
+      const openSupProfile = () => {
+        if (window.supervisorModule && typeof window.supervisorModule.openSupervisorProfileModal === 'function') {
+          window.supervisorModule.openSupervisorProfileModal();
+        } else {
+          this.openUserProfileModal();
+        }
+      };
+      supTrigger.addEventListener('click', openSupProfile);
+      supTrigger.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openSupProfile();
+        }
+      });
     }
     const agentTrigger = document.getElementById('agent-profile-trigger');
     if (agentTrigger) {
