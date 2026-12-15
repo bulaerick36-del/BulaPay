@@ -360,6 +360,8 @@ const authModule = {
           this.switchTab('register');
         });
       }
+      const forgotWrap = document.getElementById('auth-forgot-password-wrap');
+      if (forgotWrap) forgotWrap.style.display = 'block';
     } else {
       this.tabRegister.classList.add('active');
       this.tabLogin.classList.remove('active');
@@ -372,6 +374,8 @@ const authModule = {
           this.switchTab('login');
         });
       }
+      const forgotWrap = document.getElementById('auth-forgot-password-wrap');
+      if (forgotWrap) forgotWrap.style.display = 'none';
       // Sincronizar el selector de tipo de cuenta con la navegación actual
       const regSelect = document.getElementById('register-type');
       const currentBulaRole = localStorage.getItem('crediRole');
@@ -929,6 +933,503 @@ const authModule = {
         </button>
       </div>
     `;
+  },
+
+  // =========================================================================
+  // RECUPERACIÓN NATIVA DE CONTRASEÑA (#auth: SUPERVISOR / AGENTE INDEPENDIENTE)
+  // =========================================================================
+  _recoveryMaxAttempts: 3,
+  _recoveryVerifiedUser: null,
+  _recoveryLastReason: 'Recuperación de contraseña bloqueada',
+  _recoveryLastCedula: '',
+  _recoveryLastPhone: '',
+
+  _normDocForRecovery(val) {
+    const raw = String(val || '').trim();
+    const digits = raw.replace(/\D/g, '');
+    return digits || raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  },
+
+  _normEmailForRecovery(val) {
+    return String(val || '').trim().toLowerCase();
+  },
+
+  _normPhoneDigits(val) {
+    return String(val || '').replace(/\D/g, '');
+  },
+
+  _phonesMatchForRecovery(storedPhone, inputPhone) {
+    const a = this._normPhoneDigits(storedPhone);
+    const b = this._normPhoneDigits(inputPhone);
+    if (!a || !b || a.length < 7 || b.length < 7) return false;
+    if (a === b) return true;
+    const aLast10 = a.length >= 10 ? a.slice(-10) : a;
+    const bLast10 = b.length >= 10 ? b.slice(-10) : b;
+    return aLast10 === bLast10;
+  },
+
+  _getRecoveryAttempts(docNorm = '') {
+    let sessionCount = 0;
+    let docCount = 0;
+    try {
+      sessionCount = parseInt(localStorage.getItem('bulapay_pwd_rec_session_attempts') || '0', 10) || 0;
+      if (docNorm) {
+        docCount = parseInt(localStorage.getItem(`bulapay_pwd_rec_doc_${docNorm}`) || '0', 10) || 0;
+      }
+    } catch (e) {}
+    return Math.max(sessionCount, docCount);
+  },
+
+  _incrementRecoveryAttempts(docNorm = '') {
+    let nextSession = 1;
+    let nextDoc = 1;
+    try {
+      const curSession = parseInt(localStorage.getItem('bulapay_pwd_rec_session_attempts') || '0', 10) || 0;
+      nextSession = curSession + 1;
+      localStorage.setItem('bulapay_pwd_rec_session_attempts', String(nextSession));
+
+      if (docNorm) {
+        const curDoc = parseInt(localStorage.getItem(`bulapay_pwd_rec_doc_${docNorm}`) || '0', 10) || 0;
+        nextDoc = curDoc + 1;
+        localStorage.setItem(`bulapay_pwd_rec_doc_${docNorm}`, String(nextDoc));
+      }
+    } catch (e) {}
+    return Math.max(nextSession, nextDoc);
+  },
+
+  _clearRecoveryAttempts(docNorm = '') {
+    try {
+      localStorage.removeItem('bulapay_pwd_rec_session_attempts');
+      if (docNorm) {
+        localStorage.removeItem(`bulapay_pwd_rec_doc_${docNorm}`);
+      }
+    } catch (e) {}
+  },
+
+  _setRecoveryAlert(type, message, showContactAdmin = false, contactReason = '') {
+    const alertBox = document.getElementById('rec-alert-box');
+    const contactWrap = document.getElementById('rec-contact-admin-wrap');
+
+    if (alertBox) {
+      if (!message) {
+        alertBox.textContent = '';
+        alertBox.style.display = 'none';
+        alertBox.className = 'pwd-recovery-alert';
+      } else {
+        alertBox.textContent = message;
+        alertBox.className = `pwd-recovery-alert ${type ? `pwd-alert-${type}` : ''}`;
+        alertBox.style.display = 'block';
+      }
+    }
+
+    if (contactWrap) {
+      contactWrap.style.display = showContactAdmin ? 'block' : 'none';
+    }
+    if (contactReason) {
+      this._recoveryLastReason = contactReason;
+    }
+  },
+
+  _setRecoveryVerifyLocked(isLocked) {
+    const verifyBtn = document.getElementById('btn-rec-verify');
+    if (verifyBtn) {
+      verifyBtn.disabled = Boolean(isLocked);
+    }
+  },
+
+  openPasswordRecoveryModal() {
+    const modal = document.getElementById('modal-password-recovery');
+    if (!modal) return;
+
+    this._recoveryVerifiedUser = null;
+    this._recoveryLastReason = 'Recuperación de contraseña bloqueada';
+
+    const step1 = document.getElementById('form-recovery-step-1');
+    const step2 = document.getElementById('form-recovery-step-2');
+    const pill1 = document.getElementById('rec-step-pill-1');
+    const pill2 = document.getElementById('rec-step-pill-2');
+    const subtitle = document.getElementById('pwd-recovery-subtitle');
+
+    if (step1) {
+      step1.reset();
+      step1.style.display = 'block';
+    }
+    if (step2) {
+      step2.reset();
+      step2.style.display = 'none';
+    }
+    if (pill1) pill1.classList.add('active');
+    if (pill2) pill2.classList.remove('active');
+    if (subtitle) subtitle.textContent = 'Valida tus 3 datos registrados para restablecer tu acceso.';
+
+    ['rec-new-password', 'rec-confirm-password'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.type = 'password';
+    });
+    modal.querySelectorAll('.pwd-eye-btn').forEach(btn => { btn.textContent = '👁️'; });
+
+    this._setRecoveryAlert('', '', false);
+    this._setRecoveryVerifyLocked(false);
+
+    // Revisar si la sesión del navegador ya superó los 3 intentos permitidos
+    const currentAttempts = this._getRecoveryAttempts('');
+    if (currentAttempts >= this._recoveryMaxAttempts) {
+      this._setRecoveryVerifyLocked(true);
+      this._setRecoveryAlert(
+        'locked',
+        '🔒 Has superado los 3 intentos permitidos. Por seguridad, contacta al administrador para recuperar tu cuenta.',
+        true,
+        'Recuperación de contraseña bloqueada'
+      );
+    }
+
+    if (!modal.dataset.backdropBound) {
+      modal.dataset.backdropBound = 'true';
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.closePasswordRecoveryModal();
+      });
+    }
+
+    modal.classList.add('active');
+  },
+
+  closePasswordRecoveryModal() {
+    const modal = document.getElementById('modal-password-recovery');
+    if (modal) modal.classList.remove('active');
+    this._recoveryVerifiedUser = null;
+    ['rec-new-password', 'rec-confirm-password'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.value = '';
+        el.type = 'password';
+      }
+    });
+  },
+
+  checkRecoveryLockStateForInput() {
+    const docInput = (document.getElementById('rec-input-cedula')?.value || '').trim();
+    const docNorm = this._normDocForRecovery(docInput);
+    const attempts = this._getRecoveryAttempts(docNorm);
+
+    if (attempts >= this._recoveryMaxAttempts) {
+      this._recoveryLastCedula = docInput;
+      this._setRecoveryVerifyLocked(true);
+      this._setRecoveryAlert(
+        'locked',
+        '🔒 Has superado los 3 intentos permitidos. Por seguridad, contacta al administrador para recuperar tu cuenta.',
+        true,
+        'Recuperación de contraseña bloqueada'
+      );
+    } else {
+      this._setRecoveryVerifyLocked(false);
+    }
+  },
+
+  async handlePasswordRecoveryVerify(event) {
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+
+    const rawCedula = (document.getElementById('rec-input-cedula')?.value || '').trim();
+    const rawEmail = (document.getElementById('rec-input-email')?.value || '').trim();
+    const rawPhone = (document.getElementById('rec-input-phone')?.value || '').trim();
+
+    this._recoveryLastCedula = rawCedula;
+    this._recoveryLastPhone = rawPhone;
+
+    const docNorm = this._normDocForRecovery(rawCedula);
+    const emailNorm = this._normEmailForRecovery(rawEmail);
+
+    // 1. Verificar si ya está bloqueado por 3 intentos fallidos
+    const existingAttempts = this._getRecoveryAttempts(docNorm);
+    if (existingAttempts >= this._recoveryMaxAttempts) {
+      this._setRecoveryVerifyLocked(true);
+      this._setRecoveryAlert(
+        'locked',
+        '🔒 Has superado los 3 intentos permitidos. Por seguridad, contacta al administrador para recuperar tu cuenta.',
+        true,
+        'Recuperación de contraseña bloqueada'
+      );
+      return;
+    }
+
+    if (!rawCedula || !rawEmail || !rawPhone) {
+      this._setRecoveryAlert('warning', '⚠️ Por favor ingresa tu Cédula, Correo Electrónico y Teléfono / WhatsApp registrados.', false);
+      return;
+    }
+
+    const verifyBtn = document.getElementById('btn-rec-verify');
+    const origText = verifyBtn ? verifyBtn.innerHTML : '🔍 Verificar Datos';
+    if (verifyBtn) {
+      verifyBtn.disabled = true;
+      verifyBtn.innerHTML = '⏳ Verificando...';
+    }
+
+    let keepLocked = false;
+    try {
+      const supabase = typeof initSupabase === 'function' ? await initSupabase() : null;
+      if (!supabase) {
+        throw new Error('No se pudo conectar con Supabase en este momento.');
+      }
+
+      // Consultar candidatos desde tabla users en Supabase
+      let candidates = [];
+      const { data: qData, error: qErr } = await supabase
+        .from('users')
+        .select('*')
+        .or(`documentNumber.eq."${rawCedula}",documentNumber.eq."${docNorm}",documento_firmante.ilike.%${docNorm}%`);
+
+      if (!qErr && Array.isArray(qData) && qData.length > 0) {
+        candidates = qData;
+      } else {
+        // Respaldo de consulta por correo exacto si la cédula tenía formato distinto
+        const { data: emailData, error: emailErr } = await supabase
+          .from('users')
+          .select('*')
+          .ilike('email', emailNorm);
+        if (!emailErr && Array.isArray(emailData)) {
+          candidates = emailData;
+        }
+      }
+
+      // Triple validación estricta: Cédula + Correo + Teléfono (excluyendo superadmin maestro)
+      const matchedUser = (candidates || []).find(u => {
+        if (!u || !u.username) return false;
+        const unameLower = String(u.username).trim().toLowerCase();
+        const roleLower = String(u.role || '').trim().toLowerCase();
+        if (unameLower === 'admin' || roleLower === 'superadmin' || roleLower === 'superadministrador') {
+          return false;
+        }
+
+        const storedDocs = [u.documentNumber, u.cedula, u.documento_firmante]
+          .filter(Boolean)
+          .map(v => this._normDocForRecovery(v));
+        const docOk = storedDocs.some(sd => sd && sd === docNorm);
+
+        const storedEmail = this._normEmailForRecovery(u.email || u.correo);
+        const emailOk = Boolean(storedEmail && storedEmail === emailNorm);
+
+        const phoneOk = this._phonesMatchForRecovery(u.phone || u.telefono, rawPhone);
+
+        return docOk && emailOk && phoneOk;
+      });
+
+      if (!matchedUser) {
+        const nextAttempts = this._incrementRecoveryAttempts(docNorm);
+        const remaining = Math.max(0, this._recoveryMaxAttempts - nextAttempts);
+
+        if (nextAttempts >= this._recoveryMaxAttempts) {
+          keepLocked = true;
+          this._setRecoveryAlert(
+            'locked',
+            '🔒 Has superado los 3 intentos permitidos. Por seguridad, contacta al administrador para recuperar tu cuenta.',
+            true,
+            'Recuperación de contraseña bloqueada'
+          );
+        } else {
+          this._setRecoveryAlert(
+            'error',
+            `⚠️ Los datos ingresados no coinciden. Te quedan ${remaining} ${remaining === 1 ? 'intento' : 'intentos'}.`,
+            false
+          );
+        }
+        return;
+      }
+
+      // 2. Validar estado de mora / suscripción vencida
+      const isSuspended = await this.isUserAccountSuspended(matchedUser);
+      const diasInfo = (window.BulaPayDB && typeof window.BulaPayDB.getDiasRestantes === 'function')
+        ? window.BulaPayDB.getDiasRestantes(matchedUser)
+        : null;
+      const isExpired = diasInfo ? (diasInfo.status === 'suspendido' || diasInfo.diasExactos < 0) : false;
+      const estadoLower = String(matchedUser.estado_suscripcion || '').trim().toLowerCase();
+      const isMoroso = Boolean(
+        isSuspended ||
+        isExpired ||
+        matchedUser.bloqueado_por_mora === true ||
+        matchedUser.bloqueado_por_mora === 'true' ||
+        estadoLower === 'suspendida' ||
+        estadoLower === 'vencida' ||
+        estadoLower === 'mora'
+      );
+
+      if (isMoroso) {
+        this._setRecoveryAlert(
+          'mora',
+          '⚠️ Cuenta en mora: Tu suscripción está vencida. Ponte al día para recuperar el acceso',
+          true,
+          'Recuperación de contraseña bloqueada - Cuenta en mora'
+        );
+        return;
+      }
+
+      // 3. Coincidencia válida y cuenta al día -> desbloquear Paso 2
+      this._recoveryVerifiedUser = matchedUser;
+      this._setRecoveryAlert('', '', false);
+
+      const step1 = document.getElementById('form-recovery-step-1');
+      const step2 = document.getElementById('form-recovery-step-2');
+      const pill1 = document.getElementById('rec-step-pill-1');
+      const pill2 = document.getElementById('rec-step-pill-2');
+      const subtitle = document.getElementById('pwd-recovery-subtitle');
+      const banner = document.getElementById('rec-verified-user-banner');
+
+      if (step1) step1.style.display = 'none';
+      if (step2) step2.style.display = 'block';
+      if (pill1) pill1.classList.remove('active');
+      if (pill2) pill2.classList.add('active');
+      if (subtitle) subtitle.textContent = 'Identidad confirmada. Crea tu nueva contraseña de acceso.';
+      if (banner) {
+        banner.innerHTML = `✅ Identidad verificada: <strong>${matchedUser.name || matchedUser.username}</strong> <span class="pwd-verified-username">(@${matchedUser.username})</span>`;
+      }
+
+      const newPassInput = document.getElementById('rec-new-password');
+      if (newPassInput) newPassInput.focus();
+    } catch (err) {
+      console.error('Error en validación de recuperación de contraseña:', err);
+      this._setRecoveryAlert('error', `❌ Error al verificar los datos: ${err && err.message ? err.message : 'Intenta nuevamente.'}`, false);
+    } finally {
+      if (verifyBtn) {
+        verifyBtn.innerHTML = origText;
+        verifyBtn.disabled = keepLocked;
+      }
+    }
+  },
+
+  toggleRecoveryPasswordVisibility(inputId, btnEl) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+    if (btnEl) btnEl.textContent = isHidden ? '🙈' : '👁️';
+  },
+
+  async handlePasswordRecoverySave(event) {
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    this._setRecoveryAlert('', '', false);
+
+    const verifiedUser = this._recoveryVerifiedUser;
+    if (!verifiedUser || !verifiedUser.username) {
+      this._setRecoveryAlert('error', '⚠️ La sesión de verificación expiró. Vuelve a validar tus datos.', false);
+      return;
+    }
+
+    const newPwd = document.getElementById('rec-new-password')?.value || '';
+    const confirmPwd = document.getElementById('rec-confirm-password')?.value || '';
+
+    if (newPwd.length < 6) {
+      this._setRecoveryAlert('warning', '⚠️ La nueva contraseña debe tener al menos 6 caracteres.', false);
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      this._setRecoveryAlert('error', '⚠️ Las contraseñas no coinciden. Verifica ambos campos.', false);
+      return;
+    }
+
+    const saveBtn = document.getElementById('btn-rec-save-password');
+    const origText = saveBtn ? saveBtn.innerHTML : '💾 Guardar Nueva Contraseña';
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.innerHTML = '⏳ Guardando...';
+    }
+
+    try {
+      const supabase = typeof initSupabase === 'function' ? await initSupabase() : null;
+      if (!supabase) {
+        throw new Error('No se pudo conectar con Supabase en este momento.');
+      }
+
+      const { error: updErr } = await supabase
+        .from('users')
+        .update({ password: newPwd })
+        .eq('username', verifiedUser.username);
+
+      if (updErr) throw updErr;
+
+      // Sincronizar caché local si el usuario estaba almacenado localmente
+      try {
+        if (window.BulaPayDB && typeof window.BulaPayDB.getUsersFromLocalStorage === 'function' && typeof window.BulaPayDB.saveUsersToLocalStorage === 'function') {
+          const localUsers = window.BulaPayDB.getUsersFromLocalStorage();
+          const idx = localUsers.findIndex(u => u && String(u.username || '').toLowerCase() === String(verifiedUser.username).toLowerCase());
+          if (idx >= 0) {
+            localUsers[idx].password = newPwd;
+            window.BulaPayDB.saveUsersToLocalStorage(localUsers);
+          }
+        }
+      } catch (eLoc) {}
+
+      // Limpiar contador de intentos fallidos para esta cédula y sesión
+      const docNorm = this._normDocForRecovery(verifiedUser.documentNumber || this._recoveryLastCedula);
+      this._clearRecoveryAttempts(docNorm);
+
+      const targetUsername = verifiedUser.username;
+      this.closePasswordRecoveryModal();
+
+      // Regresar limpio al formulario de login con el usuario listo
+      this.switchTab('login');
+      const loginUserInput = document.getElementById('login-username');
+      const loginPassInput = document.getElementById('login-password');
+      if (loginUserInput) loginUserInput.value = targetUsername;
+      if (loginPassInput) {
+        loginPassInput.value = '';
+        loginPassInput.focus();
+      }
+
+      if (window.Swal) {
+        Swal.fire({
+          icon: 'success',
+          title: 'Contraseña actualizada',
+          text: '✅ Contraseña actualizada exitosamente. Ya puedes iniciar sesión',
+          confirmButtonColor: '#10b981'
+        });
+      } else {
+        alert('✅ Contraseña actualizada exitosamente. Ya puedes iniciar sesión');
+      }
+    } catch (err) {
+      console.error('Error al actualizar contraseña recuperada:', err);
+      this._setRecoveryAlert('error', `❌ Error al guardar la nueva contraseña: ${err && err.message ? err.message : 'Intenta nuevamente.'}`, false);
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = origText;
+      }
+    }
+  },
+
+  contactAdminFromRecovery() {
+    const cedulaVal = (document.getElementById('rec-input-cedula')?.value || this._recoveryLastCedula || '').trim();
+    const phoneVal = (document.getElementById('rec-input-phone')?.value || this._recoveryLastPhone || '').trim();
+    const reasonVal = this._recoveryLastReason || 'Recuperación de contraseña bloqueada';
+
+    this.closePasswordRecoveryModal();
+
+    if (typeof window.abrirContactoMailto === 'function') {
+      window.abrirContactoMailto();
+    } else if (typeof this.openSupportModal === 'function') {
+      this.openSupportModal();
+    }
+
+    setTimeout(() => {
+      const cedInp = document.getElementById('sop_cedula');
+      const waInp = document.getElementById('sop_whatsapp');
+      const catInp = document.getElementById('sop_categoria');
+      const msgInp = document.getElementById('sop_mensaje');
+      const rolInp = document.getElementById('sop_rol');
+
+      if (cedInp && cedulaVal) cedInp.value = cedulaVal;
+      if (waInp && phoneVal) waInp.value = phoneVal;
+      if (rolInp) {
+        const curRole = localStorage.getItem('crediRole');
+        rolInp.value = curRole === 'independent' ? 'Agente Independiente' : 'Usuario Supervisor';
+      }
+      if (catInp) {
+        catInp.value = 'hablar_asesor';
+        catInp.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (msgInp) {
+        msgInp.value = cedulaVal
+          ? `${reasonVal} (Cédula: ${cedulaVal})`
+          : reasonVal;
+      }
+    }, 60);
   }
 };
 

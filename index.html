@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9027">
+  <link rel="stylesheet" href="css/style.css?v=9028">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -664,6 +664,9 @@
 
         <div class="auth-footer">
           <p id="auth-switch-text">¿No tienes cuenta? <a href="#" id="auth-link-register">Regístrate gratis</a></p>
+          <p id="auth-forgot-password-wrap" class="auth-forgot-wrap">
+            ¿Olvidaste tu contraseña? <a href="#" id="auth-link-forgot-password" onclick="event.preventDefault(); if(window.authModule && typeof window.authModule.openPasswordRecoveryModal === 'function') window.authModule.openPasswordRecoveryModal();">Recupérala aquí</a>
+          </p>
         </div>
       </div>
     </section>
@@ -2340,7 +2343,7 @@
   <script src="js/checkout.js?v=11054"></script>
   <script src="js/db.js?v=11076"></script>
   <script src="js/ads.js?v=11056"></script>
-  <script src="js/auth.js?v=11074"></script>
+  <script src="js/auth.js?v=11075"></script>
   <script src="js/supervisor.js?v=11079"></script>
   <script src="js/agent_v6.js?v=11069"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
@@ -3326,6 +3329,91 @@
           Continuar de todos modos
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: RECUPERACIÓN NATIVA DE CONTRASEÑA (#auth) -->
+  <div class="supervisor-modal-overlay" id="modal-password-recovery" style="z-index: 99999 !important;">
+    <div class="supervisor-modal-card pwd-recovery-modal-card" style="max-width: 450px; width: 100%; box-sizing: border-box;">
+      <div class="pwd-recovery-header">
+        <div class="pwd-recovery-title-wrap">
+          <span class="pwd-recovery-icon" aria-hidden="true">🔐</span>
+          <div>
+            <h3 class="pwd-recovery-title">Recuperar Contraseña</h3>
+            <p id="pwd-recovery-subtitle" class="pwd-recovery-subtitle">Valida tus 3 datos registrados para restablecer tu acceso.</p>
+          </div>
+        </div>
+        <button type="button" class="supervisor-modal-close pwd-recovery-close" onclick="authModule.closePasswordRecoveryModal()" aria-label="Cerrar">&times;</button>
+      </div>
+
+      <!-- Indicador de pasos -->
+      <div class="pwd-recovery-steps" aria-hidden="true">
+        <span id="rec-step-pill-1" class="pwd-step-pill active">1. Validar Identidad</span>
+        <span id="rec-step-pill-2" class="pwd-step-pill">2. Nueva Contraseña</span>
+      </div>
+
+      <!-- Caja dinámica de alertas / bloqueos -->
+      <div id="rec-alert-box" class="pwd-recovery-alert" style="display: none;" role="alert"></div>
+
+      <!-- Botón Contactar al Administrador (visible en bloqueo por 3 intentos o mora) -->
+      <div id="rec-contact-admin-wrap" class="pwd-recovery-contact-wrap" style="display: none;">
+        <button type="button" id="btn-rec-contact-admin" class="pwd-btn-contact-admin" onclick="authModule.contactAdminFromRecovery()">
+          📩 Contactar al Administrador
+        </button>
+      </div>
+
+      <!-- PASO 1: TRIPLE VALIDACIÓN -->
+      <form id="form-recovery-step-1" onsubmit="authModule.handlePasswordRecoveryVerify(event)" novalidate>
+        <div class="pwd-recovery-fields">
+          <div class="pwd-recovery-field">
+            <label for="rec-input-cedula">🆔 Número de Cédula / Documento de Identidad</label>
+            <input type="text" id="rec-input-cedula" inputmode="numeric" required autocomplete="off" placeholder="Ej. 1121338578" oninput="authModule.checkRecoveryLockStateForInput()">
+          </div>
+
+          <div class="pwd-recovery-field">
+            <label for="rec-input-email">📧 Correo Electrónico registrado</label>
+            <input type="email" id="rec-input-email" required autocomplete="email" placeholder="correo@ejemplo.com">
+          </div>
+
+          <div class="pwd-recovery-field">
+            <label for="rec-input-phone">📱 Número de Teléfono / WhatsApp registrado</label>
+            <input type="tel" id="rec-input-phone" required autocomplete="tel" placeholder="Ej. 3001234567">
+          </div>
+        </div>
+
+        <div class="pwd-recovery-footer">
+          <button type="button" class="pwd-btn-cancel" onclick="authModule.closePasswordRecoveryModal()">Cancelar</button>
+          <button type="submit" id="btn-rec-verify" class="pwd-btn-primary">🔍 Verificar Datos</button>
+        </div>
+      </form>
+
+      <!-- PASO 2: CAMBIO DIRECTO DE CONTRASEÑA -->
+      <form id="form-recovery-step-2" style="display: none;" onsubmit="authModule.handlePasswordRecoverySave(event)" novalidate>
+        <div id="rec-verified-user-banner" class="pwd-verified-banner"></div>
+
+        <div class="pwd-recovery-fields">
+          <div class="pwd-recovery-field">
+            <label for="rec-new-password">🔑 Nueva Contraseña</label>
+            <div class="pwd-input-wrap">
+              <input type="password" id="rec-new-password" required minlength="6" autocomplete="new-password" placeholder="Mínimo 6 caracteres">
+              <button type="button" class="pwd-eye-btn" onclick="authModule.toggleRecoveryPasswordVisibility('rec-new-password', this)" title="Mostrar u ocultar contraseña" aria-label="Mostrar u ocultar contraseña">👁️</button>
+            </div>
+          </div>
+
+          <div class="pwd-recovery-field">
+            <label for="rec-confirm-password">🔑 Confirmar Contraseña</label>
+            <div class="pwd-input-wrap">
+              <input type="password" id="rec-confirm-password" required minlength="6" autocomplete="new-password" placeholder="Repite tu nueva contraseña">
+              <button type="button" class="pwd-eye-btn" onclick="authModule.toggleRecoveryPasswordVisibility('rec-confirm-password', this)" title="Mostrar u ocultar contraseña" aria-label="Mostrar u ocultar contraseña">👁️</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pwd-recovery-footer">
+          <button type="button" class="pwd-btn-cancel" onclick="authModule.closePasswordRecoveryModal()">Cancelar</button>
+          <button type="submit" id="btn-rec-save-password" class="pwd-btn-primary">💾 Guardar Nueva Contraseña</button>
+        </div>
+      </form>
     </div>
   </div>
 

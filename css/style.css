@@ -5757,7 +5757,8 @@ header {
   #modal-jornadas-archivadas .supervisor-modal-card,
   #modal-kpi-cierre-caja .supervisor-modal-card,
   #modal-kpi-blacklist .supervisor-modal-card,
-  #modal-supervisor-profile .supervisor-modal-card {
+  #modal-supervisor-profile .supervisor-modal-card,
+  #modal-password-recovery .supervisor-modal-card {
     max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
   }
 }
@@ -6095,5 +6096,328 @@ header {
 
   #modal-supervisor-profile .sup-profile-field input {
     font-size: 0.9rem;
+  }
+}
+
+/* ==========================================================================
+   RECUPERACIÓN NATIVA DE CONTRASEÑA (#auth + #modal-password-recovery)
+   ========================================================================== */
+.auth-forgot-wrap {
+  margin-top: 0.65rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+#auth-link-forgot-password {
+  color: #0284c7;
+  font-weight: 700;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+#auth-link-forgot-password:hover {
+  color: #0369a1;
+  text-decoration: underline;
+}
+
+#modal-password-recovery .pwd-recovery-modal-card {
+  max-width: 450px;
+  width: 100%;
+  max-height: 92vh;
+  padding: 1.25rem 1.25rem 1.15rem;
+  border-radius: 18px;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+#modal-password-recovery .pwd-recovery-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+#modal-password-recovery .pwd-recovery-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+#modal-password-recovery .pwd-recovery-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #e0f2fe 0%, #dcfce7 100%);
+  border: 1.5px solid #93c5fd;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+  flex-shrink: 0;
+}
+
+#modal-password-recovery .pwd-recovery-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+#modal-password-recovery .pwd-recovery-subtitle {
+  margin: 2px 0 0 0;
+  font-size: 0.78rem;
+  color: #64748b;
+  line-height: 1.3;
+}
+
+#modal-password-recovery .pwd-recovery-close {
+  position: static;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: -2px -4px 0 0;
+  font-size: 1.45rem;
+  line-height: 1;
+}
+
+#modal-password-recovery .pwd-recovery-steps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 0.9rem;
+}
+
+#modal-password-recovery .pwd-step-pill {
+  text-align: center;
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
+}
+
+#modal-password-recovery .pwd-step-pill.active {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #6ee7b7;
+}
+
+#modal-password-recovery .pwd-recovery-alert {
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.38;
+  margin-bottom: 0.85rem;
+}
+
+#modal-password-recovery .pwd-recovery-alert.pwd-alert-warning {
+  background: #fffbeb;
+  border: 1.5px solid #fcd34d;
+  color: #92400e;
+}
+
+#modal-password-recovery .pwd-recovery-alert.pwd-alert-error {
+  background: #fef2f2;
+  border: 1.5px solid #fca5a5;
+  color: #b91c1c;
+}
+
+#modal-password-recovery .pwd-recovery-alert.pwd-alert-locked,
+#modal-password-recovery .pwd-recovery-alert.pwd-alert-mora {
+  background: linear-gradient(135deg, #fef2f2 0%, #fffbeb 100%);
+  border: 1.5px solid #ef4444;
+  color: #991b1b;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.12);
+}
+
+#modal-password-recovery .pwd-recovery-contact-wrap {
+  margin-bottom: 0.95rem;
+}
+
+#modal-password-recovery .pwd-btn-contact-admin {
+  width: 100%;
+  height: 42px;
+  padding: 0 1rem;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.32);
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+#modal-password-recovery .pwd-btn-contact-admin:hover {
+  filter: brightness(1.06);
+}
+
+#modal-password-recovery .pwd-verified-banner {
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+  border-radius: 10px;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-bottom: 0.85rem;
+  line-height: 1.35;
+}
+
+#modal-password-recovery .pwd-verified-username {
+  color: #047857;
+  font-weight: 800;
+}
+
+#modal-password-recovery .pwd-recovery-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+  margin-bottom: 1rem;
+}
+
+#modal-password-recovery .pwd-recovery-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#modal-password-recovery .pwd-recovery-field label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+#modal-password-recovery .pwd-recovery-field input {
+  width: 100%;
+  height: 40px;
+  padding: 0 0.75rem;
+  font-size: 0.88rem;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+#modal-password-recovery .pwd-recovery-field input:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+#modal-password-recovery .pwd-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+#modal-password-recovery .pwd-input-wrap input {
+  padding-right: 2.6rem;
+}
+
+#modal-password-recovery .pwd-eye-btn {
+  position: absolute;
+  right: 6px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  transition: background-color 0.15s ease;
+}
+
+#modal-password-recovery .pwd-eye-btn:hover {
+  background: #f1f5f9;
+}
+
+#modal-password-recovery .pwd-recovery-footer {
+  display: grid;
+  grid-template-columns: 1fr 1.45fr;
+  gap: 8px;
+  width: 100%;
+  padding-top: 0.8rem;
+  border-top: 1px solid #e2e8f0;
+  box-sizing: border-box;
+}
+
+#modal-password-recovery .pwd-btn-cancel {
+  height: 42px;
+  padding: 0 0.85rem;
+  border-radius: 10px;
+  background: #f1f5f9;
+  border: 1.5px solid #cbd5e1;
+  color: #334155;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#modal-password-recovery .pwd-btn-cancel:hover {
+  background: #e2e8f0;
+}
+
+#modal-password-recovery .pwd-btn-primary {
+  height: 42px;
+  padding: 0 0.9rem;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  border: none;
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.32);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+#modal-password-recovery .pwd-btn-primary:disabled {
+  background: #94a3b8;
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.75;
+}
+
+@media (max-width: 768px) {
+  #modal-password-recovery .pwd-recovery-modal-card {
+    padding: 1.05rem 0.95rem 1rem !important;
+  }
+
+  #modal-password-recovery .pwd-btn-primary {
+    font-size: 0.8rem;
+    padding: 0 0.65rem;
   }
 }
