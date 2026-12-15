@@ -4957,3 +4957,279 @@ header span[id*="vigencia"] {
     padding: 0.4rem 0.25rem !important;
   }
 }
+
+/* ==========================================================================
+   MODAL REGISTRO DE CLIENTES EN LISTA NEGRA Y MORA: MÓVIL (<= 768px)
+   (Supervisor #modal-kpi-blacklist + Agente Independiente #private-panel-blacklist-modal)
+   ========================================================================== */
+#modal-kpi-blacklist .blacklist-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#modal-kpi-blacklist .blacklist-modal-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 0 0.3rem 0;
+}
+
+#modal-kpi-blacklist .blacklist-title-icon {
+  flex-shrink: 0;
+  line-height: 1.2;
+  -webkit-text-fill-color: initial;
+  background: none;
+}
+
+#modal-kpi-blacklist .blacklist-modal-close {
+  position: static;
+  flex-shrink: 0;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+@media (max-width: 768px) {
+  /* 1. Bloquear desbordamiento horizontal en ambos modales de Lista Negra */
+  #modal-kpi-blacklist,
+  #private-panel-blacklist-modal {
+    padding: 0.75rem !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-kpi-blacklist .supervisor-modal-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 88vh !important;
+    max-height: 88dvh !important;
+    padding: 1.1rem 1rem !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+
+  /* 2. Encabezado superior limpio con título compacto e ícono alineado + X a la derecha */
+  #modal-kpi-blacklist .blacklist-modal-header {
+    display: flex !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    width: 100% !important;
+    margin-bottom: 0.4rem !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-modal-title {
+    margin: 0 !important;
+    font-size: 1.125rem !important;
+    line-height: 1.28 !important;
+    display: flex !important;
+    align-items: flex-start !important;
+    gap: 8px !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    word-break: break-word !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-title-icon {
+    font-size: 1.15rem !important;
+    line-height: 1.25 !important;
+    flex-shrink: 0 !important;
+    -webkit-text-fill-color: initial !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-modal-close {
+    position: static !important;
+    flex-shrink: 0 !important;
+    width: 32px !important;
+    height: 32px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: -2px -4px 0 0 !important;
+    padding: 0 !important;
+    font-size: 1.45rem !important;
+    line-height: 1 !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-modal-subtitle {
+    font-size: 0.82rem !important;
+    line-height: 1.4 !important;
+    margin: 0 0 0.85rem 0 !important;
+    word-break: break-word !important;
+  }
+
+  /* 3. Apilar filtro "Filtrar por Ruta" al 100% del ancho */
+  #modal-kpi-blacklist .blacklist-filter-box {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 6px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0.7rem 0.75rem !important;
+    margin-bottom: 0.9rem !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-filter-box label {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    font-size: 0.8rem !important;
+    white-space: normal !important;
+  }
+
+  #modal-kpi-blacklist #modal-blacklist-route-select {
+    flex: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: 38px !important;
+    padding: 0.45rem 0.65rem !important;
+    font-size: 0.84rem !important;
+    box-sizing: border-box !important;
+    text-overflow: ellipsis !important;
+  }
+
+  /* 4. Contenedor y tarjetas de clientes en mora adaptadas al 100% del ancho */
+  #modal-kpi-blacklist #modal-blacklist-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-client-card {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.65rem !important;
+    padding: 0.85rem !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-client-info {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-client-actions {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 0.65rem !important;
+    width: 100% !important;
+    padding-top: 0.55rem !important;
+    border-top: 1px solid rgba(239, 68, 68, 0.18) !important;
+    flex-wrap: wrap !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-kpi-blacklist .blacklist-client-debt {
+    text-align: left !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  #modal-kpi-blacklist .btn-indultar-action {
+    flex-shrink: 0 !important;
+    padding: 0.5rem 0.9rem !important;
+    font-size: 0.8rem !important;
+    white-space: nowrap !important;
+  }
+
+  /* Agente Independiente: Modal Lista Negra (#private-panel-blacklist-modal) */
+  #private-panel-blacklist-modal .private-blacklist-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 88vh !important;
+    max-height: 88dvh !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-header {
+    padding: 1rem !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-header h3 {
+    font-size: 1.05rem !important;
+    line-height: 1.25 !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-body {
+    padding: 0.85rem !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #private-panel-blacklist-modal #private-blacklist-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-item {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.65rem !important;
+    padding: 0.85rem !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-item-info {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-item-actions {
+    width: 100% !important;
+    align-items: stretch !important;
+    gap: 0.5rem !important;
+    box-sizing: border-box !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-debt-pill {
+    display: block !important;
+    width: 100% !important;
+    text-align: center !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    box-sizing: border-box !important;
+  }
+
+  #private-panel-blacklist-modal .btn-rehabilitate-card {
+    width: 100% !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0.55rem 0.75rem !important;
+    box-sizing: border-box !important;
+  }
+
+  #private-panel-blacklist-modal .private-blacklist-footer {
+    padding: 0.85rem 1rem !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+}

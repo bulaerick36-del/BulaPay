@@ -1657,14 +1657,14 @@ const agentModule = {
             const cartonId = c.id || c.carton_id || '';
 
             return `
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; border-bottom: 1px solid var(--border-color); gap: 0.75rem;">
-              <div>
-                <h4 style="margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary);">${titleText}</h4>
-                <p style="margin: 0.2rem 0 0 0; font-size: 0.8rem; color: var(--text-secondary);">CC: ${cedulaStr} | ${c.city || ''} ${c.zone ? '(' + c.zone + ')' : ''}</p>
+            <div class="private-blacklist-item" style="display: flex; justify-content: space-between; align-items: center; padding: 1rem; border-bottom: 1px solid var(--border-color); gap: 0.75rem;">
+              <div class="private-blacklist-item-info" style="min-width: 0;">
+                <h4 style="margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--text-primary); word-break: break-word;">${titleText}</h4>
+                <p style="margin: 0.2rem 0 0 0; font-size: 0.8rem; color: var(--text-secondary); word-break: break-word;">CC: ${cedulaStr} | ${c.city || ''} ${c.zone ? '(' + c.zone + ')' : ''}</p>
                 <span style="font-size: 0.72rem; color: #ef4444; font-weight: 600;">Estado: Liquidado por Mora (Lista Negra)</span>
               </div>
-              <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
-                <span style="background-color: rgba(239, 68, 68, 0.1); color: var(--color-rojo); padding: 0.25rem 0.6rem; border-radius: 9999px; font-size: 0.78rem; font-weight: 700;">
+              <div class="private-blacklist-item-actions" style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
+                <span class="private-blacklist-debt-pill" style="background-color: rgba(239, 68, 68, 0.1); color: var(--color-rojo); padding: 0.25rem 0.6rem; border-radius: 9999px; font-size: 0.78rem; font-weight: 700;">
                   Deuda Total (Capital + Intereses): $${moraDebt.toLocaleString('es-CO')}
                 </span>
                 <button type="button" class="btn-rehabilitate-card" data-cedula="${cedulaStr}" data-debt="${moraDebt}" data-carton-id="${cartonId}" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; border: none; border-radius: 8px; box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3); cursor: pointer; transition: transform 0.1s;">

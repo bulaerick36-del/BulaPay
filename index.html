@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9020">
+  <link rel="stylesheet" href="css/style.css?v=9021">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -2187,16 +2187,16 @@
 
   <!-- Modal: Lista Negra -->
   <div id="private-panel-blacklist-modal" style="display: none; position: fixed; inset: 0; background-color: rgba(15, 23, 42, 0.85); z-index: 100000; justify-content: center; align-items: center; padding: 1rem; backdrop-filter: blur(4px);">
-    <div style="background-color: var(--bg-primary); border-radius: 16px; width: 100%; max-width: 500px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3); overflow: hidden; border: 1px solid var(--border-color); display: flex; flex-direction: column; max-height: 85vh;">
-      <div style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; background-color: var(--color-rojo-bg);">
+    <div class="private-blacklist-card" style="background-color: var(--bg-primary); border-radius: 16px; width: 100%; max-width: 500px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3); overflow: hidden; border: 1px solid var(--border-color); display: flex; flex-direction: column; max-height: 85vh;">
+      <div class="private-blacklist-header" style="padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; background-color: var(--color-rojo-bg);">
         <h3 style="margin: 0; font-size: 1.1rem; color: var(--color-rojo); display: flex; align-items: center; gap: 0.5rem;">🚨 Lista Negra (Morosos)</h3>
       </div>
-      <div style="padding: 1.5rem; overflow-y: auto; flex: 1;">
+      <div class="private-blacklist-body" style="padding: 1.5rem; overflow-y: auto; flex: 1;">
         <div id="private-blacklist-container" style="display: flex; flex-direction: column; gap: 0.75rem;">
           <p style="text-align: center; color: var(--text-secondary);">Calculando morosos...</p>
         </div>
       </div>
-      <div style="padding: 1rem 1.5rem; border-top: 1px solid var(--border-color); background-color: var(--bg-secondary);">
+      <div class="private-blacklist-footer" style="padding: 1rem 1.5rem; border-top: 1px solid var(--border-color); background-color: var(--bg-secondary);">
         <button id="btn-close-private-blacklist" class="btn" style="width: 100%; padding: 0.8rem; border-radius: 8px;">Cerrar Lista Negra</button>
       </div>
     </div>
@@ -2341,8 +2341,8 @@
   <script src="js/db.js?v=11076"></script>
   <script src="js/ads.js?v=11056"></script>
   <script src="js/auth.js?v=11073"></script>
-  <script src="js/supervisor.js?v=11074"></script>
-  <script src="js/agent_v6.js?v=11068"></script>
+  <script src="js/supervisor.js?v=11075"></script>
+  <script src="js/agent_v6.js?v=11069"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
   <script src="js/superadmin.js?v=11075"></script>
@@ -2779,14 +2779,19 @@
   <!-- MODAL KPIs: LISTA NEGRA (MOROSOS) -->
   <div class="supervisor-modal-overlay" id="modal-kpi-blacklist">
     <div class="supervisor-modal-card" style="max-width: 750px; width: 100%;">
-      <button class="supervisor-modal-close" onclick="supervisorModule.closeKpiModal('blacklist')">&times;</button>
-      <h3 class="title-gradient" style="margin-bottom: 0.3rem; font-size: 1.4rem; color: #f87171;">🚨 Registro de Clientes en Lista Negra y Mora</h3>
-      <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 0.85rem;">Clientes bloqueados o liquidados por mora de las rutas asignadas al supervisor.</p>
+      <div class="blacklist-modal-header">
+        <h3 class="title-gradient blacklist-modal-title" style="margin-bottom: 0.3rem; font-size: 1.4rem; color: #f87171;">
+          <span class="blacklist-title-icon" aria-hidden="true">🚨</span>
+          <span>Registro de Clientes en Lista Negra y Mora</span>
+        </h3>
+        <button class="supervisor-modal-close blacklist-modal-close" onclick="supervisorModule.closeKpiModal('blacklist')">&times;</button>
+      </div>
+      <p class="blacklist-modal-subtitle" style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 0.85rem;">Clientes bloqueados o liquidados por mora de las rutas asignadas al supervisor.</p>
 
       <!-- Selector Dinámico de Ruta para Lista Negra -->
-      <div style="margin-bottom: 1rem; display: flex; align-items: center; gap: 0.6rem; background: rgba(255,255,255,0.03); padding: 0.5rem 0.85rem; border-radius: 8px; border: 1px solid var(--border-color);">
+      <div class="blacklist-filter-box" style="margin-bottom: 1rem; display: flex; align-items: center; gap: 0.6rem; background: rgba(255,255,255,0.03); padding: 0.5rem 0.85rem; border-radius: 8px; border: 1px solid var(--border-color);">
         <label for="modal-blacklist-route-select" style="font-size: 0.82rem; color: var(--text-secondary); font-weight: 600; white-space: nowrap;">📍 Filtrar por Ruta:</label>
-        <select id="modal-blacklist-route-select" style="flex: 1; padding: 0.4rem 0.6rem; font-size: 0.82rem; background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer;">
+        <select id="modal-blacklist-route-select" style="flex: 1; min-width: 0; padding: 0.4rem 0.6rem; font-size: 0.82rem; background: var(--bg-secondary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 6px; cursor: pointer;">
           <option value="ALL">Todas las rutas asignadas</option>
         </select>
       </div>

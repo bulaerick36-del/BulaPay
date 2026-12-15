@@ -3466,6 +3466,7 @@ const supervisorModule = {
       const cRouteId = String(client.routeId || client.route_id || '').toLowerCase();
       const route = routes.find(r => String(r.id).toLowerCase() === cRouteId) || { name: 'Ruta Asignada' };
       const item = document.createElement('div');
+      item.className = 'blacklist-client-card';
       item.style.padding = '0.85rem 1rem';
       item.style.background = 'rgba(239, 68, 68, 0.06)';
       item.style.border = '1px solid rgba(239, 68, 68, 0.3)';
@@ -3477,12 +3478,12 @@ const supervisorModule = {
 
       const displaySaldoDeuda = Math.round(Number(client.outstanding || client.monto || client.saldo_pendiente || 0));
       item.innerHTML = `
-        <div style="flex: 1; min-width: 0;">
+        <div class="blacklist-client-info" style="flex: 1; min-width: 0;">
           <strong style="color: #b91c1c; font-size: 0.98rem; font-weight: 800; display: block; word-break: break-word;">${client.name || 'Cliente'}</strong>
-          <div style="font-size: 0.75rem; color: #374151; font-weight: 600;">C.C. ${client.cedula || 'N/A'} | Ruta: <strong style="color: #0369a1;">${route.name}</strong></div>
+          <div style="font-size: 0.75rem; color: #374151; font-weight: 600; word-break: break-word;">C.C. ${client.cedula || 'N/A'} | Ruta: <strong style="color: #0369a1;">${route.name}</strong></div>
         </div>
-        <div style="display: flex; align-items: center; gap: 0.85rem; flex-shrink: 0;">
-          <div style="text-align: right;">
+        <div class="blacklist-client-actions" style="display: flex; align-items: center; gap: 0.85rem; flex-shrink: 0;">
+          <div class="blacklist-client-debt" style="text-align: right;">
             <span style="font-size: 0.72rem; color: #b91c1c; font-weight: 800; display: block; text-transform: uppercase;">Saldo Deuda</span>
             <strong style="color: #111827; font-size: 1.05rem; font-weight: 900; letter-spacing: -0.3px;">$${displaySaldoDeuda.toLocaleString('es-CO')}</strong>
           </div>
