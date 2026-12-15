@@ -4582,3 +4582,281 @@ header span[id*="vigencia"] {
   color: #1d4ed8;
   border: 1px solid rgba(59, 130, 246, 0.32);
 }
+
+/* ==========================================================================
+   MODAL ALERTAS Y LIQUIDACIONES DEL AGENTE: MAQUETACIÓN MÓVIL (<= 768px)
+   ========================================================================== */
+#modal-liquidated-cards .liq-filters-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  width: 100%;
+}
+
+@media (max-width: 768px) {
+  #modal-liquidated-cards {
+    padding: 0.45rem !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-liquidated-cards .supervisor-modal-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 95vh !important;
+    max-height: 95vh !important;
+    padding: 0.75rem !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-liquidated-cards .liq-modal-header-row {
+    padding-right: 2.25rem !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .liq-modal-header-row h3 {
+    font-size: 1.08rem !important;
+    line-height: 1.25 !important;
+  }
+
+  #modal-liquidated-cards #liquidated-archive-filters-bar {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0.65rem !important;
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+  }
+
+  #modal-liquidated-cards .liq-filters-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    align-items: end !important;
+  }
+
+  #modal-liquidated-cards .liq-filters-row {
+    display: contents !important;
+  }
+
+  #modal-liquidated-cards .liq-filter-field {
+    min-width: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .liq-filter-field label {
+    display: block !important;
+    font-size: 0.7rem !important;
+    line-height: 1.2 !important;
+    margin-bottom: 4px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  /* Fila 1: Búsqueda por cédula + botón Buscar completamente visible */
+  #modal-liquidated-cards .liq-filter-cedula {
+    order: 1;
+    grid-column: 1 / -1 !important;
+  }
+
+  #modal-liquidated-cards .liq-cedula-input-row {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards #liq-filter-cedula {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    height: 36px !important;
+    padding: 0 10px !important;
+    font-size: 0.82rem !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .liq-btn-buscar-cedula {
+    flex-shrink: 0 !important;
+    height: 36px !important;
+    padding: 0 12px !important;
+    font-size: 0.78rem !important;
+    white-space: nowrap !important;
+  }
+
+  /* Ocultar campo extra Nº de Cartón en móvil para mantener cuadrícula limpia de 3 filas */
+  #modal-liquidated-cards .liq-filter-carton {
+    display: none !important;
+  }
+
+  /* Fila 2: Fecha de Liquidación (izq) + Tipo de Liquidación (der) */
+  #modal-liquidated-cards .liq-filter-date {
+    order: 2;
+    grid-column: 1 !important;
+  }
+
+  #modal-liquidated-cards .liq-filter-type {
+    order: 3;
+    grid-column: 2 !important;
+  }
+
+  #modal-liquidated-cards #liq-filter-date {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    line-height: 36px !important;
+    padding: 0 8px !important;
+    font-size: 0.76rem !important;
+    box-sizing: border-box !important;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  #modal-liquidated-cards #liq-filter-type,
+  #modal-liquidated-cards #liq-filter-sort {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    padding: 0 8px !important;
+    font-size: 0.76rem !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Fila 3: Ordenar por (izq) + Limpiar Filtros (der) a la misma altura */
+  #modal-liquidated-cards .liq-filter-sort {
+    order: 4;
+    grid-column: 1 !important;
+  }
+
+  #modal-liquidated-cards .liq-filter-clear {
+    order: 5;
+    grid-column: 2 !important;
+    align-self: end !important;
+  }
+
+  #modal-liquidated-cards #btn-liq-clear-filters {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: 36px !important;
+    padding: 0 8px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    font-size: 0.74rem !important;
+    white-space: nowrap !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Contadores de estado en una sola fila de 3 columnas iguales */
+  #modal-liquidated-cards #liquidated-cards-summary-pills {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    align-items: stretch !important;
+  }
+
+  #modal-liquidated-cards .liq-pill-archive-total {
+    display: none !important;
+  }
+
+  #modal-liquidated-cards .liq-pill-status {
+    order: 1;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 6px 4px !important;
+    font-size: 0.67rem !important;
+    line-height: 1.15 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .liq-pill-active-meta {
+    order: 2;
+    grid-column: 1 / 2 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    padding: 5px 6px !important;
+    font-size: 0.68rem !important;
+    color: #334155 !important;
+    background: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+    white-space: nowrap !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards .liq-pill-alert-state {
+    order: 3;
+    grid-column: 2 / -1 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    padding: 5px 8px !important;
+    font-size: 0.68rem !important;
+    white-space: nowrap !important;
+    box-sizing: border-box !important;
+  }
+
+  #modal-liquidated-cards #liquidated-cards-container {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0.25rem 0.15rem 0.5rem 0.15rem !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
+}
+
+@media (max-width: 380px) {
+  #modal-liquidated-cards #liquidated-archive-filters-bar {
+    padding: 0.55rem !important;
+  }
+
+  #modal-liquidated-cards .liq-filters-grid {
+    gap: 6px !important;
+  }
+
+  #modal-liquidated-cards #liq-filter-date,
+  #modal-liquidated-cards #liq-filter-type,
+  #modal-liquidated-cards #liq-filter-sort {
+    font-size: 0.72rem !important;
+    padding: 0 6px !important;
+  }
+
+  #modal-liquidated-cards #btn-liq-clear-filters {
+    font-size: 0.7rem !important;
+    padding: 0 6px !important;
+  }
+
+  #modal-liquidated-cards .liq-pill-status {
+    font-size: 0.62rem !important;
+    padding: 5px 2px !important;
+  }
+}

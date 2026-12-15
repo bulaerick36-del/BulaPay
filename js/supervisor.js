@@ -3711,23 +3711,23 @@ const supervisorModule = {
 
       if (summaryPills) {
         summaryPills.innerHTML = `
-          <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(255,255,255,0.06); font-size: 0.75rem; font-weight: 700; color: #f8fafc; border: 1px solid rgba(255,255,255,0.1);">
+          <div class="liq-pill-total liq-pill-active-meta" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(255,255,255,0.06); font-size: 0.75rem; font-weight: 700; color: #f8fafc; border: 1px solid rgba(255,255,255,0.1);">
             Total: ${totalCount}
           </div>
-          <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(59, 130, 246, 0.15); font-size: 0.75rem; font-weight: 700; color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3);">
+          <div class="liq-pill-status liq-pill-renovaciones" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(59, 130, 246, 0.15); font-size: 0.75rem; font-weight: 700; color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3);">
             🔵 Renovaciones: ${blueCount}
           </div>
-          <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); font-size: 0.75rem; font-weight: 700; color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);">
+          <div class="liq-pill-status liq-pill-exitosos" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); font-size: 0.75rem; font-weight: 700; color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);">
             🟢 Exitosos: ${greenCount}
           </div>
-          <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(239, 68, 68, 0.15); font-size: 0.75rem; font-weight: 700; color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3);">
+          <div class="liq-pill-status liq-pill-mora" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(239, 68, 68, 0.15); font-size: 0.75rem; font-weight: 700; color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3);">
             🔴 En Mora: ${redCount}
           </div>
           ${unreadCount > 0 
-            ? `<div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(239, 68, 68, 0.25); font-size: 0.75rem; font-weight: 800; color: #fca5a5; border: 1px solid #ef4444; animation: pulse 2s infinite;">
+            ? `<div class="liq-pill-alert-state" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(239, 68, 68, 0.25); font-size: 0.75rem; font-weight: 800; color: #fca5a5; border: 1px solid #ef4444; animation: pulse 2s infinite;">
                  ⚠️ Pendientes: ${unreadCount}
                </div>` 
-            : `<div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.2); font-size: 0.75rem; font-weight: 700; color: #34d399; border: 1px solid #10b981;">
+            : `<div class="liq-pill-alert-state" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.2); font-size: 0.75rem; font-weight: 700; color: #34d399; border: 1px solid #10b981;">
                  ✅ Todas Atendidas
                </div>`}
         `;
@@ -3926,16 +3926,16 @@ const supervisorModule = {
       const redCount = filtered.filter(c => c.category === 'red').length;
 
       summaryPills.innerHTML = `
-        <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(255,255,255,0.06); font-size: 0.75rem; font-weight: 700; color: #f8fafc; border: 1px solid rgba(255,255,255,0.1);">
+        <div class="liq-pill-total liq-pill-archive-total" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(255,255,255,0.06); font-size: 0.75rem; font-weight: 700; color: #f8fafc; border: 1px solid rgba(255,255,255,0.1);">
           Archivo: ${totalCount} registros
         </div>
-        <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(59, 130, 246, 0.15); font-size: 0.75rem; font-weight: 700; color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3);">
+        <div class="liq-pill-status liq-pill-renovaciones" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(59, 130, 246, 0.15); font-size: 0.75rem; font-weight: 700; color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3);">
           🔵 Renovaciones: ${blueCount}
         </div>
-        <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); font-size: 0.75rem; font-weight: 700; color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);">
+        <div class="liq-pill-status liq-pill-exitosos" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); font-size: 0.75rem; font-weight: 700; color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);">
           🟢 Exitosos: ${greenCount}
         </div>
-        <div style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(239, 68, 68, 0.15); font-size: 0.75rem; font-weight: 700; color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3);">
+        <div class="liq-pill-status liq-pill-mora" style="padding: 0.35rem 0.75rem; border-radius: 9999px; background: rgba(239, 68, 68, 0.15); font-size: 0.75rem; font-weight: 700; color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3);">
           🔴 En Mora: ${redCount}
         </div>
       `;

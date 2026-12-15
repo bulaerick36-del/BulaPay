@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9018">
+  <link rel="stylesheet" href="css/style.css?v=9019">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -2341,7 +2341,7 @@
   <script src="js/db.js?v=11076"></script>
   <script src="js/ads.js?v=11056"></script>
   <script src="js/auth.js?v=11073"></script>
-  <script src="js/supervisor.js?v=11073"></script>
+  <script src="js/supervisor.js?v=11074"></script>
   <script src="js/agent_v6.js?v=11068"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
@@ -2823,7 +2823,7 @@
         }
       </style>
       <button class="supervisor-modal-close" onclick="supervisorModule.closeLiquidatedCardsModal()">&times;</button>
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.15rem; flex-shrink: 0;">
+      <div class="liq-modal-header-row" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.15rem; flex-shrink: 0;">
         <h3 class="title-gradient" style="margin: 0; font-size: 1.3rem; display: flex; align-items: center; gap: 0.45rem;">
           <span>🔔</span> Alertas y Liquidaciones del Agente
         </h3>
@@ -2859,56 +2859,58 @@
       </div>
 
       <!-- Barra de Filtros Avanzados para el Archivo Histórico (inicialmente oculta) -->
-      <div id="liquidated-archive-filters-bar" style="display: none; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 0.5rem 0.75rem; margin-bottom: 0.45rem; flex-direction: column; gap: 0.45rem; flex-shrink: 0;">
-        <div style="display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 0.45rem;">
-          <div>
-            <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">📅 Fecha de Liquidación:</label>
-            <input type="date" id="liq-filter-date" onchange="supervisorModule.applyLiquidatedArchiveFilters()" style="width: 100%; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.78rem; outline: none; height: 32px;">
-          </div>
-          <div>
-            <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">🆔 Cédula del Cliente:</label>
-            <div style="display: flex; gap: 0.3rem; align-items: center;">
-              <input type="text" id="liq-filter-cedula" oninput="supervisorModule.applyLiquidatedArchiveFilters()" onkeyup="if(event.key==='Enter') supervisorModule.applyLiquidatedArchiveFilters()" placeholder="Buscar por cédula..." style="flex: 1; min-width: 0; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.8rem; outline: none; height: 32px;">
-              <button type="button" onclick="supervisorModule.applyLiquidatedArchiveFilters()" style="background: linear-gradient(135deg, #3b82f6, #1d4ed8); border: none; color: #ffffff; border-radius: 6px; padding: 0 0.75rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem; height: 32px; box-shadow: 0 2px 6px rgba(37,99,235,0.35); transition: all 0.2s; white-space: nowrap;" title="Buscar por cédula en todo el historial">
-                🔍 Buscar
-              </button>
+      <div id="liquidated-archive-filters-bar" class="liq-archive-filters-bar" style="display: none; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 0.5rem 0.75rem; margin-bottom: 0.45rem; flex-direction: column; gap: 0.45rem; flex-shrink: 0;">
+        <div class="liq-filters-grid">
+          <div class="liq-filters-row liq-filters-row-1" style="display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 0.45rem;">
+            <div class="liq-filter-field liq-filter-date">
+              <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">📅 Fecha de Liquidación:</label>
+              <input type="date" id="liq-filter-date" onchange="supervisorModule.applyLiquidatedArchiveFilters()" style="width: 100%; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.78rem; outline: none; height: 32px;">
+            </div>
+            <div class="liq-filter-field liq-filter-cedula">
+              <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">🆔 Cédula del Cliente:</label>
+              <div class="liq-cedula-input-row" style="display: flex; gap: 0.3rem; align-items: center;">
+                <input type="text" id="liq-filter-cedula" oninput="supervisorModule.applyLiquidatedArchiveFilters()" onkeyup="if(event.key==='Enter') supervisorModule.applyLiquidatedArchiveFilters()" placeholder="Buscar por cédula..." style="flex: 1; min-width: 0; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.8rem; outline: none; height: 32px;">
+                <button type="button" class="liq-btn-buscar-cedula" onclick="supervisorModule.applyLiquidatedArchiveFilters()" style="background: linear-gradient(135deg, #3b82f6, #1d4ed8); border: none; color: #ffffff; border-radius: 6px; padding: 0 0.75rem; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem; height: 32px; box-shadow: 0 2px 6px rgba(37,99,235,0.35); transition: all 0.2s; white-space: nowrap;" title="Buscar por cédula en todo el historial">
+                  🔍 Buscar
+                </button>
+              </div>
+            </div>
+            <div class="liq-filter-field liq-filter-carton">
+              <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">📋 Nº de Cartón:</label>
+              <div style="display: flex; gap: 0.3rem; align-items: center;">
+                <input type="text" id="liq-filter-carton" oninput="supervisorModule.applyLiquidatedArchiveFilters()" onkeyup="if(event.key==='Enter') supervisorModule.applyLiquidatedArchiveFilters()" placeholder="Buscar Nº cartón..." style="flex: 1; min-width: 0; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.8rem; outline: none; height: 32px;">
+                <button type="button" onclick="supervisorModule.applyLiquidatedArchiveFilters()" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); color: #cbd5e1; border-radius: 6px; padding: 0 0.55rem; font-size: 0.78rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 32px;" title="Buscar por número de cartón">
+                  🔍
+                </button>
+              </div>
             </div>
           </div>
-          <div>
-            <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">📋 Nº de Cartón:</label>
-            <div style="display: flex; gap: 0.3rem; align-items: center;">
-              <input type="text" id="liq-filter-carton" oninput="supervisorModule.applyLiquidatedArchiveFilters()" onkeyup="if(event.key==='Enter') supervisorModule.applyLiquidatedArchiveFilters()" placeholder="Buscar Nº cartón..." style="flex: 1; min-width: 0; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.8rem; outline: none; height: 32px;">
-              <button type="button" onclick="supervisorModule.applyLiquidatedArchiveFilters()" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); color: #cbd5e1; border-radius: 6px; padding: 0 0.55rem; font-size: 0.78rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; height: 32px;" title="Buscar por número de cartón">
-                🔍
+          <div class="liq-filters-row liq-filters-row-2" style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.45rem; align-items: flex-end;">
+            <div class="liq-filter-field liq-filter-type">
+              <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">Tipo de Liquidación:</label>
+              <select id="liq-filter-type" onchange="supervisorModule.applyLiquidatedArchiveFilters()" style="width: 100%; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.78rem; outline: none; height: 32px;">
+                <option value="all">Todos los tipos de liquidación</option>
+                <option value="blue">🔵 Liquidado por Renovación (Retanqueo)</option>
+                <option value="red">🔴 Liquidado por Mora / Lista Negra</option>
+                <option value="green">🟢 Liquidado Exitoso (Pagado 100%)</option>
+              </select>
+            </div>
+            <div class="liq-filter-field liq-filter-sort">
+              <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">Ordenar por:</label>
+              <select id="liq-filter-sort" onchange="supervisorModule.applyLiquidatedArchiveFilters()" style="width: 100%; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.78rem; outline: none; height: 32px;">
+                <option value="date-desc">Fecha: Más recientes primero</option>
+                <option value="date-asc">Fecha: Más antiguos primero</option>
+                <option value="cedula-asc">Cédula: Ascendente (A-Z)</option>
+                <option value="cedula-desc">Cédula: Descendente (Z-A)</option>
+                <option value="carton-asc">Cartón: Ascendente</option>
+                <option value="carton-desc">Cartón: Descendente</option>
+              </select>
+            </div>
+            <div class="liq-filter-field liq-filter-clear">
+              <button id="btn-liq-clear-filters" type="button" onclick="supervisorModule.clearLiquidatedArchiveFilters()" style="padding: 0.35rem 0.75rem; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer; white-space: nowrap; height: 32px; display: inline-flex; align-items: center; gap: 0.25rem;">
+                🔄 Limpiar Filtros
               </button>
             </div>
-          </div>
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.45rem; align-items: flex-end;">
-          <div>
-            <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">Tipo de Liquidación:</label>
-            <select id="liq-filter-type" onchange="supervisorModule.applyLiquidatedArchiveFilters()" style="width: 100%; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.78rem; outline: none; height: 32px;">
-              <option value="all">Todos los tipos de liquidación</option>
-              <option value="blue">🔵 Liquidado por Renovación (Retanqueo)</option>
-              <option value="red">🔴 Liquidado por Mora / Lista Negra</option>
-              <option value="green">🟢 Liquidado Exitoso (Pagado 100%)</option>
-            </select>
-          </div>
-          <div>
-            <label style="display: block; font-size: 0.7rem; color: #94a3b8; font-weight: 600; margin-bottom: 0.15rem;">Ordenar por:</label>
-            <select id="liq-filter-sort" onchange="supervisorModule.applyLiquidatedArchiveFilters()" style="width: 100%; box-sizing: border-box; padding: 0.35rem 0.6rem; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #fff; font-size: 0.78rem; outline: none; height: 32px;">
-              <option value="date-desc">Fecha: Más recientes primero</option>
-              <option value="date-asc">Fecha: Más antiguos primero</option>
-              <option value="cedula-asc">Cédula: Ascendente (A-Z)</option>
-              <option value="cedula-desc">Cédula: Descendente (Z-A)</option>
-              <option value="carton-asc">Cartón: Ascendente</option>
-              <option value="carton-desc">Cartón: Descendente</option>
-            </select>
-          </div>
-          <div>
-            <button id="btn-liq-clear-filters" type="button" onclick="supervisorModule.clearLiquidatedArchiveFilters()" style="padding: 0.35rem 0.75rem; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer; white-space: nowrap; height: 32px; display: inline-flex; align-items: center; gap: 0.25rem;">
-              🔄 Limpiar Filtros
-            </button>
           </div>
         </div>
       </div>
