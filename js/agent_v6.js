@@ -2279,56 +2279,63 @@ const agentModule = {
       this._isProcessingMassPayment = false;
       return;
     }
-    
-    // Deduplicar cuotas seleccionadas por número de cuota
+
+    // Deduplicar y ordenar cuotas seleccionadas por número de cuota
     const seenInstallments = new Set();
     const uniqueInstallments = [];
     for (const item of this.selectedInstallments) {
       const num = Number(item.number);
-      if (!seenInstallments.has(num)) {
+      if (!isNaN(num) && !seenInstallments.has(num)) {
         seenInstallments.add(num);
         uniqueInstallments.push(item);
       }
     }
+    uniqueInstallments.sort((a, b) => Number(a.number) - Number(b.number));
 
     if (uniqueInstallments.length < 2) {
       this._isProcessingMassPayment = false;
       alert('Operación denegada: El Pago Masivo requiere seleccionar 2 o más cuotas. Para pagos individuales, espere a mañana.');
       return;
     }
-    
+
     const currentUser = window.BulaPayDB.getCurrentUser() || { name: 'Juan Pérez' };
     const todayStr = this.getLocalDateString();
-    
+
     try {
+      // Deshabilitar botón inmediatamente para prevenir doble clic
       if (this.btnProcessMassPayment) {
         this.btnProcessMassPayment.disabled = true;
-        this.btnProcessMassPayment.innerText = 'Procesando...';
+        this.btnProcessMassPayment.innerText = '⏳ Procesando...';
       }
-      
-      const isValidUuid = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str).trim());
-      let cartonId = (this.currentClient.carton_id && isValidUuid(this.currentClient.carton_id)) ? this.currentClient.carton_id :
-                     ((this.currentClient.cartonId && isValidUuid(this.currentClient.cartonId)) ? this.currentClient.cartonId :
-                     (isValidUuid(this.currentClient.id) ? this.currentClient.id : null));
 
+      // Validar horario de ruta para Agente de Ruta (Agente Independiente retorna false sin red)
+      if (await this.isRouteClosed()) {
+        alert('Operación denegada: La ruta se encuentra cerrada.');
+        return;
+      }
+
+      const supabase = await (window.BulaPayDB?.initSupabase
+        ? window.BulaPayDB.initSupabase()
+        : (typeof initSupabase === 'function' ? initSupabase() : null));
+      if (!supabase) {
+        throw new Error('No se pudo inicializar la conexión con Supabase.');
+      }
+
+      const isValidUuid = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str).trim());
+      let cartonId = (this.currentClient?.carton_id && isValidUuid(this.currentClient.carton_id)) ? String(this.currentClient.carton_id).trim() :
+                     ((this.currentClient?.cartonId && isValidUuid(this.currentClient.cartonId)) ? String(this.currentClient.cartonId).trim() :
+                     (isValidUuid(this.currentClient?.id) ? String(this.currentClient.id).trim() : null));
+
+      // Lectura única del cartón activo en Supabase para garantizar saldo exacto (cero descuadres)
       let activeCartonDb = null;
       if (cartonId) {
-        if (window.BulaPayDB && typeof window.BulaPayDB.getCartonById === 'function') {
-          activeCartonDb = await window.BulaPayDB.getCartonById(cartonId);
-        } else {
-          try {
-            const supabase = await (window.BulaPayDB?.initSupabase ? window.BulaPayDB.initSupabase() : (typeof initSupabase === 'function' ? initSupabase() : null));
-            if (supabase) {
-              const { data } = await supabase.from('cartones').select('*').eq('id', cartonId).maybeSingle();
-              if (data) activeCartonDb = data;
-            }
-          } catch (_) {}
-        }
+        const { data: cartonData } = await supabase.from('cartones').select('*').eq('id', cartonId).maybeSingle();
+        if (cartonData) activeCartonDb = cartonData;
       }
       if (!activeCartonDb && this.currentClient?.cedula && window.BulaPayDB?.getActiveCartonByClient) {
         activeCartonDb = await window.BulaPayDB.getActiveCartonByClient(this.currentClient.cedula);
         if (activeCartonDb && activeCartonDb.id && isValidUuid(activeCartonDb.id)) {
-          cartonId = activeCartonDb.id;
+          cartonId = String(activeCartonDb.id).trim();
           this.currentClient.carton_id = cartonId;
           this.currentClient.cartonId = cartonId;
         }
@@ -2339,99 +2346,273 @@ const agentModule = {
         return;
       }
 
-      // Determinar la deuda real inicial del cartón activo antes de aplicar el abono masivo
-      let currentDebt = 0;
+      if (activeCartonDb) {
+        const estadoActualLower = String(activeCartonDb.estado || activeCartonDb.status || '').trim().toLowerCase();
+        if (estadoActualLower.includes('liquidado') || (activeCartonDb.outstanding !== null && activeCartonDb.outstanding !== undefined && Math.round(Number(activeCartonDb.outstanding)) <= 0)) {
+          alert('⚠️ Este cartón ya se encuentra liquidado o sin saldo pendiente.');
+          return;
+        }
+      }
+
+      // =========================================================================
+      // 1. CÁLCULO ATÓMICO EN MEMORIA ANTES DE ESCRIBIR EN SUPABASE
+      // =========================================================================
+      let saldoActualDelCredito = 0;
       if (activeCartonDb) {
         if (activeCartonDb.outstanding !== undefined && activeCartonDb.outstanding !== null && Number(activeCartonDb.outstanding) > 0) {
-          currentDebt = Math.round(Number(activeCartonDb.outstanding));
+          saldoActualDelCredito = Math.round(Number(activeCartonDb.outstanding));
         } else if (activeCartonDb.total_debt !== undefined && activeCartonDb.total_debt !== null && Number(activeCartonDb.total_debt) > 0) {
-          currentDebt = Math.round(Number(activeCartonDb.total_debt));
+          saldoActualDelCredito = Math.round(Number(activeCartonDb.total_debt));
         }
       }
-      if (currentDebt <= 0) {
+      if (saldoActualDelCredito <= 0) {
         if (this.currentClient.outstanding !== undefined && this.currentClient.outstanding !== null && Number(this.currentClient.outstanding) > 0) {
-          currentDebt = Math.round(Number(this.currentClient.outstanding));
+          saldoActualDelCredito = Math.round(Number(this.currentClient.outstanding));
         } else if (this.currentClient.totalDebt !== undefined && Number(this.currentClient.totalDebt) > 0) {
-          currentDebt = Math.round(Number(this.currentClient.totalDebt));
+          saldoActualDelCredito = Math.round(Number(this.currentClient.totalDebt));
         }
       }
 
-      // Calcular el monto total a pagar por las cuotas seleccionadas exactamente una sola vez
-      let totalAmount = 0;
-      for (const cuota of uniqueInstallments) {
-        totalAmount += Math.round(Number(cuota.amount || 0));
+      // Suma exacta entera de las N cuotas seleccionadas
+      const montoTotalMasivo = Math.round(
+        uniqueInstallments.reduce((sum, cuota) => sum + Math.round(Number(cuota.amount || 0)), 0)
+      );
+
+      // Nuevo saldo exacto entero sin decimales flotantes
+      const nuevoSaldo = Math.max(0, Math.round(saldoActualDelCredito - montoTotalMasivo));
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const nowMs = now.getTime();
+      const opDateStr = (window.BulaPayDB && typeof window.BulaPayDB.getColombiaOperationalDateStr === 'function')
+        ? window.BulaPayDB.getColombiaOperationalDateStr(now)
+        : todayStr;
+
+      // Construir arreglo completo de cuotas actualizadas del cartón en memoria
+      const totalInstallments = Math.max(
+        1,
+        Math.round(Number(activeCartonDb?.installments_count || this.currentClient?.installmentsCount || this.currentClient?.installments_count || 30))
+      );
+      const installmentAmt = Math.round(Number(
+        activeCartonDb?.installment_amount ||
+        this.currentClient?.installmentAmount ||
+        this.currentClient?.installment_amount ||
+        (totalInstallments > 0 ? Math.round(saldoActualDelCredito / totalInstallments) : 0)
+      ));
+
+      let cuotasActualizadas = [];
+      const rawCuotas = activeCartonDb?.cuotas || activeCartonDb?.cuotas_json;
+      if (rawCuotas) {
+        try {
+          const parsed = typeof rawCuotas === 'string' ? JSON.parse(rawCuotas) : rawCuotas;
+          if (Array.isArray(parsed)) {
+            cuotasActualizadas = parsed.map(c => ({ ...c }));
+          }
+        } catch (_) {}
       }
 
-      // El nuevo saldo después de aplicar el pago masivo real
-      const newBalance = Math.max(0, currentDebt - totalAmount);
-      // Solo liquidar si la deuda inicial era mayor a cero Y el pago real cancela la totalidad de la deuda
-      const isFinalPayment = (currentDebt > 0 && newBalance <= 0);
-
-      const resolvedMassRouteId = this.currentClient.routeId || this.currentClient.route_id || currentUser.routeId || currentUser.route_id || null;
-      const resolvedMassAgentId = currentUser.username || currentUser.id || null;
-      let lastPayment = null;
-      // Procesar en lote (una sola vez por cuota única seleccionada)
-      for (const cuota of uniqueInstallments) {
-        const cuotaAmt = Math.round(Number(cuota.amount || 0));
-        const newPayment = {
-          clientCedula: this.currentClient.cedula,
-          carton_id: cartonId,
-          credit_id: cartonId,
-          route_id: resolvedMassRouteId,
-          agent_id: resolvedMassAgentId,
-          installmentNumber: cuota.number,
-          amount: cuotaAmt,
-          date: todayStr,
-          agentName: currentUser.name,
-          status: 'Pagado Masivo',
-          is_mass_payment: true,
-          liquidado: isFinalPayment
-        };
-        lastPayment = await window.BulaPayDB.addPayment(newPayment);
+      if (!Array.isArray(cuotasActualizadas) || cuotasActualizadas.length === 0) {
+        cuotasActualizadas = [];
+        for (let i = 1; i <= totalInstallments; i++) {
+          cuotasActualizadas.push({
+            cuota: i,
+            numero: i,
+            monto: installmentAmt,
+            estado: 'pendiente',
+            status: 'pendiente',
+            fecha_pago: null
+          });
+        }
       }
 
-      // 2. Date Shifting (Corrimiento de Fechas) Estricto
-      await window.BulaPayDB.shiftPendingDates(this.currentClient.cedula);
+      for (const cuota of uniqueInstallments) {
+        const targetIdx = Number(cuota.number);
+        const cuotaAmt = Math.round(Number(cuota.amount || installmentAmt));
+        const targetCuota = cuotasActualizadas.find(
+          c => Number(c.numero || c.cuota || c.installmentNumber) === targetIdx
+        );
+        if (targetCuota) {
+          targetCuota.estado = 'pagado';
+          targetCuota.status = 'pagado';
+          targetCuota.fecha_pago = opDateStr;
+          targetCuota.monto_pagado = cuotaAmt;
+          targetCuota.is_mass_payment = true;
+        } else {
+          cuotasActualizadas.push({
+            cuota: targetIdx,
+            numero: targetIdx,
+            monto: cuotaAmt,
+            estado: 'pagado',
+            status: 'pagado',
+            fecha_pago: opDateStr,
+            monto_pagado: cuotaAmt,
+            is_mass_payment: true
+          });
+        }
+      }
 
-      // Si y SOLO SI el saldo real llega a 0, liquidar crédito
+      const allCuotasPaid = cuotasActualizadas.length >= totalInstallments && cuotasActualizadas.every(c => {
+        const st = String(c.estado || c.status || '').trim().toLowerCase();
+        return st === 'pagado' || st === 'pagado masivo' || st === 'completo';
+      });
+      const isFinalPayment = (saldoActualDelCredito > 0 && nuevoSaldo === 0) || allCuotasPaid;
+      const finalOutstanding = isFinalPayment ? 0 : nuevoSaldo;
+
       if (isFinalPayment) {
-        await window.BulaPayDB.liquidateCredit({
-          cedula: this.currentClient.cedula,
-          status: 'Liquidado_Pagado',
-          outstanding: 0,
-          cartonId: cartonId,
-          numeroCarton: this.currentClient.numero_carton || null
-        });
-      } else {
-        // El cartón permanece activo con su saldo pendiente real
-        await window.BulaPayDB.updateClient(this.currentClient.cedula, {
-          outstanding: newBalance
-        });
-        if (cartonId) {
-          const supabase = await window.BulaPayDB.initSupabase();
-          if (supabase) {
-            await supabase.from('cartones').update({
-              outstanding: newBalance,
-              estado: 'activo'
-            }).eq('id', cartonId);
+        for (const c of cuotasActualizadas) {
+          const st = String(c.estado || c.status || '').trim().toLowerCase();
+          if (st !== 'pagado' && st !== 'pagado masivo' && st !== 'completo') {
+            c.estado = 'pagado';
+            c.status = 'pagado';
+            c.fecha_pago = c.fecha_pago || opDateStr;
           }
         }
       }
 
-      // Reportar geolocalización una sola vez
-      this.captureAndSendLocation();
+      const currentActiveEstado = (activeCartonDb?.estado && !String(activeCartonDb.estado).toLowerCase().includes('liquidado'))
+        ? activeCartonDb.estado
+        : 'activo';
+      const nuevoEstado = isFinalPayment
+        ? (typeof window.BulaPayDB.determineCartonLiquidationStatus === 'function'
+            ? window.BulaPayDB.determineCartonLiquidationStatus(activeCartonDb || this.currentClient, now)
+            : 'liquidado_exitoso')
+        : currentActiveEstado;
 
-      // Preparar recibo virtual agrupado
-      if (lastPayment) {
-        const fakePaymentForReceipt = {
-          ...lastPayment,
-          amount: totalAmount, // Gran total exacto (ej. 72.000)
-          installmentNumber: `Masivo (${uniqueInstallments.length} cuotas)` 
+      // Resolver metadatos de agente, ruta y supervisor en memoria
+      const scope = typeof window.BulaPayDB.getSupervisorScope === 'function' ? window.BulaPayDB.getSupervisorScope() : {};
+      const resolvedSupId = activeCartonDb?.supervisor_id ||
+                            this.currentClient.supervisor_id ||
+                            scope.supId ||
+                            (typeof window.BulaPayDB.getSupervisorId === 'function' ? window.BulaPayDB.getSupervisorId() : null) ||
+                            currentUser.supervisor_id ||
+                            currentUser.username ||
+                            null;
+      const resolvedMassRouteId = this.currentClient.routeId ||
+                                  this.currentClient.route_id ||
+                                  activeCartonDb?.route_id ||
+                                  currentUser.routeId ||
+                                  currentUser.route_id ||
+                                  null;
+      const resolvedMassAgentId = currentUser.username || currentUser.id || null;
+      const resolvedAgentName = currentUser.name || currentUser.username || 'Sistema';
+      const batchSignature = `BulaPay-SIG-${this.currentClient.cedula}-${String(nowMs).slice(-4)}`;
+      const cedulaStr = String(this.currentClient.cedula).trim();
+
+      // Construir arreglo completo de los N registros de historial/abonos en memoria
+      const registrosDeAbonos = uniqueInstallments.map((cuota, idx) => {
+        const cuotaNum = Number(cuota.number);
+        const cuotaAmt = Math.round(Number(cuota.amount || 0));
+        return {
+          id: `pay_${cuotaNum}_${nowMs}_${idx}_${Math.floor(Math.random() * 10000)}`,
+          clientCedula: cedulaStr,
+          carton_id: cartonId,
+          credit_id: cartonId,
+          route_id: resolvedMassRouteId,
+          installmentNumber: cuotaNum,
+          amount: cuotaAmt,
+          date: opDateStr,
+          agentName: resolvedAgentName,
+          agent_id: resolvedMassAgentId,
+          status: 'Pagado Masivo',
+          is_mass_payment: true,
+          liquidado: false,
+          signature: batchSignature,
+          supervisor_id: resolvedSupId,
+          created_at: nowIso
         };
-        window.showBulaPayReceipt(fakePaymentForReceipt, this.currentClient);
+      });
+
+      // =========================================================================
+      // 2. ESCRITURA EN LOTE (MÁXIMO 2 PETICIONES A SUPABASE)
+      // =========================================================================
+
+      // PETICIÓN 1: Insertar todos los registros de abono en UNA sola llamada
+      const optionalPayCols = ['is_mass_payment', 'liquidado', 'route_id', 'credit_id'];
+      let batchPaymentsPayload = registrosDeAbonos.map(r => ({ ...r }));
+      let payInsertError = null;
+      for (let attempt = 0; attempt <= optionalPayCols.length; attempt++) {
+        const res = await supabase
+          .from('payments')
+          .insert(batchPaymentsPayload)
+          .select();
+        payInsertError = res.error;
+        if (!payInsertError) break;
+        const errMsg = String(payInsertError.message || '').toLowerCase();
+        const missingCol = optionalPayCols.find(
+          col => (col in batchPaymentsPayload[0]) && (payInsertError.code === 'PGRST204' || errMsg.includes(col.toLowerCase()))
+        );
+        if (!missingCol) break;
+        batchPaymentsPayload = batchPaymentsPayload.map(row => {
+          const clone = { ...row };
+          delete clone[missingCol];
+          return clone;
+        });
       }
 
-      // Reset UI y Estados
+      // Si la inserción de abonos falla, detener sin modificar el saldo del crédito (cero descuadres)
+      if (payInsertError) {
+        console.error('❌ Error al insertar abonos masivos en lote:', payInsertError);
+        throw new Error(`No se pudieron registrar los abonos en Supabase. El saldo del crédito no fue modificado. (${payInsertError.message})`);
+      }
+
+      // PETICIÓN 2: Actualizar el cartón (saldo, cuotas y estado) en UNA sola llamada
+      const cartonUpdateBase = {
+        outstanding: finalOutstanding,
+        cuotas: cuotasActualizadas,
+        estado: nuevoEstado,
+        updated_at: nowIso
+      };
+      if (isFinalPayment) {
+        cartonUpdateBase.status = nuevoEstado;
+        cartonUpdateBase.fecha_cierre = nowIso;
+        cartonUpdateBase.liquidation_reason = 'Pago Exitoso';
+        cartonUpdateBase.supervisor_atendido = false;
+      }
+
+      const optionalCartonCols = ['cuotas', 'status', 'fecha_cierre', 'liquidation_reason', 'supervisor_atendido', 'updated_at'];
+      let cartonPayload = { ...cartonUpdateBase };
+      let cartonUpdateError = null;
+      for (let attempt = 0; attempt <= optionalCartonCols.length; attempt++) {
+        const res = await supabase
+          .from('cartones')
+          .update(cartonPayload)
+          .eq('id', cartonId)
+          .select();
+        cartonUpdateError = res.error;
+        if (!cartonUpdateError) break;
+        const errMsg = String(cartonUpdateError.message || '').toLowerCase();
+        const missingCol = optionalCartonCols.find(
+          col => (col in cartonPayload) && (cartonUpdateError.code === 'PGRST204' || errMsg.includes(col.toLowerCase()))
+        );
+        if (!missingCol) break;
+        delete cartonPayload[missingCol];
+      }
+
+      if (cartonUpdateError) {
+        console.error('❌ Error al actualizar cartón tras pago masivo:', cartonUpdateError);
+        throw new Error(`Abonos registrados, pero falló la actualización del cartón: ${cartonUpdateError.message}`);
+      }
+
+      // =========================================================================
+      // 3. REFRESCO ÚNICO Y RECIBO DIGITAL
+      // =========================================================================
+      if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+        window.BulaPayDB.invalidateCache();
+      }
+
+      // Construir cliente actualizado en memoria inmediatamente (evita consultas redundantes)
+      const updatedClient = {
+        ...this.currentClient,
+        outstanding: finalOutstanding,
+        cuotas: cuotasActualizadas,
+        status: isFinalPayment ? 'Liquidado_Pagado' : 'Activo',
+        estado: nuevoEstado,
+        risk: isFinalPayment ? 'Verde' : (this.currentClient.risk || 'Verde'),
+        isFullyPaid: isFinalPayment
+      };
+      this.currentClient = updatedClient;
+
+      // Resetear modo Pago Masivo y selección en UI
       this.isMassPaymentMode = false;
       this.selectedInstallments = [];
       if (this.massPaymentSwitch) this.massPaymentSwitch.checked = false;
@@ -2439,62 +2620,143 @@ const agentModule = {
         this.btnProcessMassPayment.style.display = 'none';
       }
 
-      // Re-consultar los datos del cliente actualizados
-      let updatedClient = await window.BulaPayDB.getClientByCedula(this.currentClient.cedula);
-      if (isFinalPayment) {
-        updatedClient = {
-          ...(updatedClient || this.currentClient),
-          outstanding: 0,
-          status: 'Liquidado_Pagado',
-          estado: 'liquidado',
-          risk: 'Verde',
-          isFullyPaid: true
-        };
-      } else {
-        updatedClient = {
-          ...(updatedClient || this.currentClient),
-          outstanding: newBalance,
-          status: 'Activo',
-          estado: 'activo',
-          isFullyPaid: false
-        };
+      // Actualizar saldo mostrado en el modal del cartón de inmediato
+      if (this.paymentCardClientOutstanding) {
+        this.paymentCardClientOutstanding.textContent = `$${Number(finalOutstanding).toLocaleString('es-CO')}`;
       }
-      this.currentClient = updatedClient;
 
-      // Sincronizar de inmediato el Capital Disponible en Caja del agente (encabezado + Registrar Cliente)
-      // con el 100% del pago masivo recién cobrado
-      await this.updateCashViews();
-      
+      // Mostrar Recibo de Pago Digital con el total exacto y conteo de cuotas
+      const receiptPayment = {
+        id: registrosDeAbonos[registrosDeAbonos.length - 1].id,
+        clientCedula: cedulaStr,
+        carton_id: cartonId,
+        amount: montoTotalMasivo,
+        date: opDateStr,
+        agentName: resolvedAgentName,
+        status: 'Pagado Masivo',
+        signature: batchSignature,
+        installmentNumber: `Masivo (${uniqueInstallments.length} cuotas)`
+      };
+      if (typeof window.showBulaPayReceipt === 'function') {
+        window.showBulaPayReceipt(receiptPayment, updatedClient);
+      }
+
+      // Sincronización secundaria no bloqueante (tabla clients, recaudo de ruta, live feed y liquidación)
+      Promise.resolve().then(async () => {
+        try {
+          const clientSyncPayload = { outstanding: finalOutstanding };
+          if (isFinalPayment) {
+            clientSyncPayload.totalDebt = 0;
+            clientSyncPayload.risk = 'Verde';
+          }
+          await supabase.from('clients').update(clientSyncPayload).eq('cedula', cedulaStr);
+        } catch (_) {}
+
+        if (resolvedMassRouteId && window.BulaPayDB && typeof window.BulaPayDB.updateRouteCollected === 'function') {
+          try {
+            await window.BulaPayDB.updateRouteCollected(resolvedMassRouteId, montoTotalMasivo);
+          } catch (_) {}
+        }
+
+        try {
+          const bc = new BroadcastChannel('bulapay_sync');
+          bc.postMessage({
+            type: 'live-feed-event',
+            eventType: 'pago_masivo',
+            supervisorId: resolvedSupId || null,
+            routeId: resolvedMassRouteId || null,
+            agentId: resolvedMassAgentId || null,
+            agentName: resolvedAgentName || null,
+            clientCedula: cedulaStr,
+            amount: montoTotalMasivo,
+            installmentsCount: uniqueInstallments.length,
+            timestamp: nowIso
+          });
+          bc.close();
+        } catch (_) {}
+
+        if (isFinalPayment) {
+          try {
+            const rawLocal = localStorage.getItem('bulapay_cartones');
+            if (rawLocal) {
+              const localCartones = JSON.parse(rawLocal);
+              if (Array.isArray(localCartones)) {
+                let changed = false;
+                localCartones.forEach(lc => {
+                  if (lc && String(lc.id) === String(cartonId)) {
+                    lc.outstanding = 0;
+                    lc.estado = nuevoEstado;
+                    lc.status = nuevoEstado;
+                    lc.fecha_cierre = nowIso;
+                    changed = true;
+                  }
+                });
+                if (changed) localStorage.setItem('bulapay_cartones', JSON.stringify(localCartones));
+              }
+            }
+          } catch (_) {}
+
+          try {
+            window.dispatchEvent(new CustomEvent('bulapay:carton_liquidated', {
+              detail: {
+                cedula: cedulaStr,
+                cartonId: cartonId,
+                numeroCarton: updatedClient.numero_carton || null,
+                status: nuevoEstado,
+                isMora: false,
+                isRenovacion: false
+              }
+            }));
+          } catch (_) {}
+
+          if (window.BulaPayDB && typeof window.BulaPayDB.notificarLiquidacionSupervisor === 'function') {
+            try {
+              await window.BulaPayDB.notificarLiquidacionSupervisor({
+                agentId: resolvedMassAgentId,
+                agentName: resolvedAgentName,
+                routeId: resolvedMassRouteId,
+                clientName: updatedClient.name || cedulaStr,
+                clientId: cedulaStr,
+                amountLiquidated: updatedClient.totalDebt || saldoActualDelCredito || montoTotalMasivo,
+                newCartonNumber: updatedClient.numero_carton || null,
+                cartonId: cartonId,
+                type: 'Liquidacion_Exitosa'
+              });
+            } catch (_) {}
+          }
+        }
+      });
+
+      // Reportar geolocalización una sola vez (no bloqueante)
+      this.captureAndSendLocation();
+
+      // Refresco ÚNICO y paralelo de interfaz y totales de caja (sin invocaciones duplicadas)
+      const refreshTasks = [
+        document.getElementById('private-panel-capital')
+          ? this.renderFinancialDashboard()
+          : this.updateCashViews(),
+        this.updateRouteTracking()
+      ];
+
+      if (!isFinalPayment) {
+        refreshTasks.push(this.renderClientInfo(updatedClient));
+        if (this.paymentCardModal && this.paymentCardModal.style.display !== 'none') {
+          refreshTasks.push(this.renderPaymentCardGrid());
+        }
+      }
+
+      await Promise.allSettled(refreshTasks);
+
       if (isFinalPayment) {
         this.showSuccessLiquidationModal(updatedClient);
       } else {
-        // Actualizar la interfaz principal del cobrador, Cartón y estado de liquidación
-        await this.renderClientInfo(updatedClient);
         this.updateCobroViewState(updatedClient);
-        
-        // Actualizar saldo mostrado en el modal
-        if (this.paymentCardClientOutstanding) {
-          this.paymentCardClientOutstanding.textContent = `$${Number(updatedClient.outstanding).toLocaleString('es-CO')}`;
-        }
-
-        // Si el modal de cartón está visible, refrescar sus celdas
-        if (this.paymentCardModal && this.paymentCardModal.style.display !== 'none') {
-          await this.openPaymentCard();
-        }
-        
-        // Actualizar botón de seguimiento
-        await this.updateRouteTracking();
-
-        // Actualizar métricas financieras en tiempo real
-        await this.renderFinancialDashboard();
-        
-        // Mostrar modal obligatorio SMS para notificar el pago masivo
         this.showMandatorySmsPrompt(updatedClient, 'payment');
       }
-      
+
     } catch (err) {
       console.error("Error al procesar pago masivo:", err);
-      alert('❌ Error al procesar el pago masivo. ' + err.message);
+      alert('❌ Error al procesar el pago masivo. ' + (err?.message || err));
     } finally {
       this._isProcessingMassPayment = false;
       if (this.btnProcessMassPayment) {
