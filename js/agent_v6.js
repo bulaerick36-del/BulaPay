@@ -3281,8 +3281,7 @@ const agentModule = {
     const cedula = String(client.cedula || client.cliente_id || client.client_id || 'N/A').trim();
     const direccion = client.address || client.direccion || client.zone || 'No registrada';
     const barrio = client.neighborhood || client.barrio || client.zone || client.city || 'No registrado';
-    const saldoVal = Math.round(Number(client.outstanding ?? client.saldo_restante ?? client.totalDebt ?? client.total_debt ?? 0));
-    const saldoFmt = `$${saldoVal.toLocaleString('es-CO')}`;
+    let saldoVal = Math.round(Number(client.outstanding ?? client.saldo_pendiente ?? client.saldo_restante ?? client.totalDebt ?? client.total_debt ?? 0));
 
     // Calcular días de vencimiento y antigüedad exacta con regla 30 cuotas + 5 días de gabela
     const vInfo = this.calculateCartonVencimiento(client, dailyStatusList);
@@ -3301,10 +3300,23 @@ const agentModule = {
       try {
         const rawPayments = await window.BulaPayDB.getPaymentsByClient(cedula, client.carton_id || client.id || null);
         quotas = window.BulaPayDB.getDailyPaymentStatus(client, rawPayments || []);
+        const totalDebtModal = Math.round(Number(client.totalDebt ?? client.total_debt ?? client.monto_total ?? 0));
+        if (totalDebtModal > 0 && Array.isArray(rawPayments) && rawPayments.length > 0) {
+          const pagadoRealModal = rawPayments.reduce((acc, p) => {
+            if (!p || p.liquidado === true || p.liquidado === 'true') return acc;
+            const st = String(p.status || '').trim().toLowerCase();
+            if (st.includes('cancel') || st.includes('rechaz') || st === 'no pago' || st === 'pendiente' || st.includes('liquidado')) return acc;
+            return acc + (Number(p.amount) > 0 ? Math.round(Number(p.amount)) : 0);
+          }, 0);
+          if (pagadoRealModal > 0) {
+            saldoVal = Math.max(0, totalDebtModal - pagadoRealModal);
+          }
+        }
       } catch (e) {
         quotas = null;
       }
     }
+    const saldoFmt = `$${saldoVal.toLocaleString('es-CO')}`;
 
     if (!quotas || quotas.length === 0) {
       quotas = [];
@@ -3471,11 +3483,11 @@ const agentModule = {
         .eq('cedula', cedulaStr)
         .maybeSingle();
 
-      // Obtener abonos previos pagados para descontarlos de la deuda total inicial del cartón activo
+      // Obtener abonos previos pagados (incluyendo Pagado, Pagado Masivo y Abonado) del cartón activo
       const activeCartonId = activeCarton?.id || clientData?.carton_id || cartonId;
       let paymentsQuery = supabase
         .from('payments')
-        .select('amount, status, carton_id, liquidado')
+        .select('*')
         .eq('clientCedula', cedulaStr);
 
       if (activeCartonId && isValidUuid(activeCartonId)) {
@@ -3484,13 +3496,31 @@ const agentModule = {
 
       const { data: paymentsData } = await paymentsQuery;
 
-      const totalAbonosPrevios = (paymentsData || [])
-        .filter(p => {
-          if (p.liquidado === true || p.liquidado === 'true') return false;
-          const st = String(p.status || '').toUpperCase();
-          return st === 'PAGADO' || st === 'ABONADO';
-        })
-        .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+      const validCartonPayments = (paymentsData || []).filter(p => {
+        if (!p || p.liquidado === true || p.liquidado === 'true') return false;
+        const pId = String(p.id || '').trim();
+        const st = String(p.status || '').trim().toLowerCase();
+        const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
+        const isCanceled = st.includes('cancel') || st.includes('rechaz') || st === 'no pago' || st === 'pendiente';
+        const isLiquidation =
+          pId.startsWith('pay_liq_') ||
+          pId.startsWith('pay_renov_') ||
+          Number(p.installmentNumber) === 999 ||
+          pType === 'renovacion' ||
+          st.includes('liquidado');
+        if (isCanceled || isLiquidation) return false;
+        const isPaidLike =
+          st.includes('pagado') ||
+          st.includes('abonado') ||
+          st.includes('completo') ||
+          p.is_mass_payment === true ||
+          p.is_mass_payment === 'true' ||
+          Number(p.amount) > 0;
+        return isPaidLike && Number(p.amount) > 0;
+      });
+
+      const totalAbonosPrevios = validCartonPayments
+        .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
 
       const totalDebt = Math.round(Number(
         activeCarton?.total_debt ||
@@ -3503,14 +3533,72 @@ const agentModule = {
         (client?.amount ? client.amount * 1.2 : 0)
       ));
 
-      // Calcular el saldo pendiente real actual
+      // Recalcular deuda desde cuotas pendientes/atrasadas (pagado === false) si existen en el cartón
+      let saldoDesdeCuotas = null;
+      const rawCuotas = activeCarton?.cuotas || activeCarton?.cuotas_json || client?.cuotas || null;
+      if (rawCuotas) {
+        try {
+          const parsedCuotas = typeof rawCuotas === 'string' ? JSON.parse(rawCuotas) : rawCuotas;
+          if (Array.isArray(parsedCuotas) && parsedCuotas.length > 0) {
+            const defaultCuotaAmt = Math.round(Number(
+              activeCarton?.installment_amount ||
+              activeCarton?.installmentAmount ||
+              client?.installmentAmount ||
+              client?.installment_amount ||
+              (totalDebt > 0 ? totalDebt / parsedCuotas.length : 0)
+            ));
+            let sumPendiente = 0;
+            parsedCuotas.forEach(c => {
+              if (!c || typeof c !== 'object') return;
+              const cEst = String(c.estado || c.status || '').trim().toLowerCase();
+              const isPaid =
+                c.pagado === true ||
+                c.hasPaid === true ||
+                cEst.includes('pagado') ||
+                cEst === 'completo';
+              if (!isPaid) {
+                const cuotaVal = Math.round(Number(c.monto ?? c.amount ?? c.valor ?? defaultCuotaAmt));
+                const abonadoParcial = Math.round(Number(c.monto_pagado ?? c.abono ?? 0));
+                sumPendiente += Math.max(0, cuotaVal - (cEst.includes('abonad') ? abonadoParcial : 0));
+              }
+            });
+            saldoDesdeCuotas = Math.max(0, Math.round(sumPendiente));
+          }
+        } catch (_) {}
+      }
+
+      // Saldo pendiente directo del cartón (actualizado tras abonos individuales y pagos masivos)
+      const cartonOutstandingCandidates = [
+        activeCarton?.outstanding,
+        activeCarton?.saldo_pendiente,
+        activeCarton?.saldo_restante
+      ]
+        .filter(v => v !== undefined && v !== null && !isNaN(Number(v)) && Number(v) > 0)
+        .map(v => Math.round(Number(v)));
+      const saldoDesdeCarton = cartonOutstandingCandidates.length > 0
+        ? Math.min(...cartonOutstandingCandidates)
+        : null;
+
+      // Calcular el saldo pendiente real actual desde el estado real del cartón
       let saldoPendienteReal = 0;
-      if (totalDebt > 0 && totalAbonosPrevios > 0) {
-        saldoPendienteReal = Math.max(0, totalDebt - totalAbonosPrevios);
+      const saldoDesdePagos = totalDebt > 0 ? Math.max(0, totalDebt - totalAbonosPrevios) : null;
+
+      if (saldoDesdePagos !== null && totalAbonosPrevios > 0) {
+        if (saldoDesdePagos === 0) {
+          saldoPendienteReal = 0;
+        } else if (saldoDesdeCarton !== null && saldoDesdeCarton > 0 && saldoDesdeCarton < saldoDesdePagos) {
+          saldoPendienteReal = saldoDesdeCarton;
+        } else {
+          saldoPendienteReal = saldoDesdePagos;
+        }
+      } else if (saldoDesdeCarton !== null && saldoDesdeCarton > 0) {
+        saldoPendienteReal = (saldoDesdeCuotas !== null && saldoDesdeCuotas > 0 && saldoDesdeCuotas < saldoDesdeCarton)
+          ? saldoDesdeCuotas
+          : saldoDesdeCarton;
+      } else if (saldoDesdeCuotas !== null && saldoDesdeCuotas > 0) {
+        saldoPendienteReal = saldoDesdeCuotas;
       } else if (client?.outstanding !== undefined && client?.outstanding !== null && Number(client.outstanding) > 0) {
         saldoPendienteReal = Math.round(Number(client.outstanding));
-      } else if (activeCarton && activeCarton.outstanding !== undefined && activeCarton.outstanding !== null && Number(activeCarton.outstanding) > 0) {
-        saldoPendienteReal = Math.round(Number(activeCarton.outstanding));
       } else if (clientData && clientData.outstanding !== undefined && clientData.outstanding !== null && Number(clientData.outstanding) > 0) {
         saldoPendienteReal = Math.round(Number(clientData.outstanding));
       } else {
