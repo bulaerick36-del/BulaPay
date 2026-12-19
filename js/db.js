@@ -8949,13 +8949,14 @@ return {
       badge.style.border = '1px solid';
       badge.style.textAlign = 'center';
       
+      badge.dataset.dayNumber = String(status.dayNumber);
       badge.style.transition = 'transform 0.1s ease';
 
       if (onClickCallback && !status.hasPaid) {
         badge.style.cursor = 'pointer';
         badge.title = status.isFuture ? 'Día futuro' : 'Clic para marcar como pagado';
         badge.addEventListener('click', () => {
-          onClickCallback(status);
+          onClickCallback(status, badge);
         });
         badge.addEventListener('mouseenter', () => badge.style.transform = 'scale(1.08)');
         badge.addEventListener('mouseleave', () => badge.style.transform = 'scale(1)');
@@ -8967,7 +8968,7 @@ return {
         badge.style.backgroundColor = 'var(--color-verde-bg)';
         badge.style.color = 'var(--color-verde)';
         badge.style.borderColor = 'rgba(16, 185, 129, 0.3)';
-        badge.innerHTML = `<span>Día ${status.dayNumber}</span><span style="font-size: 0.6rem; opacity: 0.85; font-weight: 500;">${dateLabel}</span><span style="font-size: 0.55rem; font-weight: 700; margin-top: 0.15rem;">✔ Pagado</span>`;
+        badge.innerHTML = `<span>Día ${status.dayNumber}</span><span style="font-size: 0.6rem; opacity: 0.85; font-weight: 500;">${dateLabel}</span><span style="font-size: 0.55rem; font-weight: 700; margin-top: 0.15rem;">✅ Pagado</span>`;
       } else if (selectedIds && selectedIds.includes(status.dayNumber)) {
         badge.style.backgroundColor = 'rgba(16, 185, 129, 0.15)';
         badge.style.color = 'var(--primary)';
