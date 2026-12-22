@@ -1869,24 +1869,6 @@ const agentModule = {
       const cantRetraso = Number(modusResult?.cantRetraso || 0);
       const cantMora = Number(modusResult?.cantMora ?? modusResult?.puntosPerdida ?? 0);
       const totalCartonesEvaluados = Number(modusResult?.totalCartonesEvaluados ?? (modusResult?.userCartons ? modusResult.userCartons.length : 0));
-      const hasActiveCarton = Boolean(modusResult?.hasActiveCarton);
-      const activeCuotasPuntuales = Number(modusResult?.activeCuotasPuntuales || 0);
-      const activeAtrasosActuales = Number(modusResult?.activeAtrasosActuales || 0);
-      const activeTotalInstallments = Number(modusResult?.activeTotalInstallments || 0);
-
-      const activeCartonBreakdownHtml = hasActiveCarton ? `
-        <div style="margin-top: 0.6rem; padding-top: 0.55rem; border-top: 1px dashed rgba(15, 23, 42, 0.16);">
-          <div style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin-bottom: 0.35rem;">
-            📋 Cartón Activo en Curso${activeTotalInstallments > 0 ? ` (${activeTotalInstallments} cuotas)` : ''}
-          </div>
-          <div style="display: grid; grid-template-columns: 1fr auto; row-gap: 0.25rem; column-gap: 0.75rem; align-items: center;">
-            <span>🟢 Cuotas puntuales pagadas:</span>
-            <strong style="color: #059669;">${activeCuotasPuntuales}</strong>
-            <span>⚠️ Atrasos actuales:</span>
-            <strong style="color: ${activeAtrasosActuales > 0 ? '#dc2626' : '#059669'};">${activeAtrasosActuales}</strong>
-          </div>
-        </div>
-      ` : '';
 
       const breakdownBoxHtml = `
         <div style="background: rgba(255, 255, 255, 0.78); border: 1px solid rgba(15, 23, 42, 0.09); padding: 0.75rem 0.9rem; border-radius: 10px; margin-top: 0.65rem; color: #1e293b; font-size: 0.83rem; text-align: left;">
@@ -1903,7 +1885,6 @@ const agentModule = {
             <span>⛔ Liquidado por mora / Lista Negra:</span>
             <strong style="color: #dc2626;">${cantMora}</strong>
           </div>
-          ${activeCartonBreakdownHtml}
         </div>
       `;
 
