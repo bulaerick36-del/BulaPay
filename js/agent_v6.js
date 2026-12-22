@@ -1830,7 +1830,14 @@ const agentModule = {
         return;
       }
 
-      const clientDisplayName = (client && (client.name || client.nombre)) ? (client.name || client.nombre) : `Cliente ${cedulaBuscada}`;
+      const rawClientDisplayName = (client && (client.name || client.nombre)) ? (client.name || client.nombre) : `Cliente ${cedulaBuscada}`;
+      const clientDisplayName = String(rawClientDisplayName)
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(' ');
       if (this.historyResults) this.historyResults.style.display = 'block';
       if (this.historyError) this.historyError.style.display = 'none';
       if (this.historyClientName) this.historyClientName.textContent = clientDisplayName;
@@ -1884,7 +1891,7 @@ const agentModule = {
       const breakdownBoxHtml = `
         <div style="background: rgba(255, 255, 255, 0.78); border: 1px solid rgba(15, 23, 42, 0.09); padding: 0.75rem 0.9rem; border-radius: 10px; margin-top: 0.65rem; color: #1e293b; font-size: 0.83rem; text-align: left;">
           <div style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #475569; margin-bottom: 0.45rem;">
-            📊 Desglose de Historial Crediticio (${totalCartonesEvaluados} cartón${totalCartonesEvaluados === 1 ? '' : 'es'})
+            📊 Desglose de Historial Crediticio (${totalCartonesEvaluados} ${totalCartonesEvaluados === 1 ? 'cartón' : 'cartones'})
           </div>
           <div style="display: grid; grid-template-columns: 1fr auto; row-gap: 0.32rem; column-gap: 0.75rem; align-items: center;">
             <span>✅ Liquidado exitoso (puntual):</span>
@@ -1947,7 +1954,7 @@ const agentModule = {
       } else if (trafficLight === 'verde') {
         if (client) client.risk = 'Verde';
         if (this.historyTrafficLight) this.historyTrafficLight.className = 'traffic-light-header verde';
-        if (this.historyRiskStatus) this.historyRiskStatus.textContent = modusResult?.riskLabel || '🟢 VERDE (Buen Cliente)';
+        if (this.historyRiskStatus) this.historyRiskStatus.textContent = modusResult?.riskLabel || '🟢 VERDE (Riesgo Bajo — Buen Pagador)';
 
         if (this.historyActiveCreditsAlert) {
           this.historyActiveCreditsAlert.style.display = 'block';

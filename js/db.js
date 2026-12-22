@@ -4865,11 +4865,13 @@ const db = {
       } catch (_) {}
     }
 
-    const puntosPositivos = cantExitoso;
-    const puntosAdvertencia = cantRetraso + cantRenovacion;
+    const cantPuntuales = cantExitoso + cantRenovacion;
+    const puntosPositivos = cantPuntuales;
+    const puntosAdvertencia = cantRetraso;
     const totalCartonesEvaluados = userCartons.length;
+    const totalCartonesPrevios = cantPuntuales + cantRetraso + cantMora;
 
-    // 4. REGLAS DEL SEMÁFORO DE RIESGO (EVALUACIÓN EN ORDEN ESTRICTO)
+    // 4. REGLAS DEL SEMÁFORO DE RIESGO (POR MAYORÍA EN HISTORIAL PREVIO)
     let risk = 'Verde'; // Valor compatible con columna clients.risk ('Rojo' | 'Amarillo' | 'Verde')
     let trafficLight = 'neutro'; // 'rojo' | 'amarillo' | 'verde' | 'neutro'
     let riskLabel = 'ℹ️ CLIENTE NUEVO';
@@ -4878,7 +4880,7 @@ const db = {
     let secondaryMessage = '';
     let isBlacklisted = false;
 
-    // PRIORIDAD 1 — ROJO (RIESGO ALTO): Al menos 1 cartón en Lista Negra o liquidado por mora
+    // PRIORIDAD 1 — ROJO (RIESGO ALTO): Al menos 1 cartón liquidado por mora o en Lista Negra
     if (cantMora >= 1) {
       risk = 'Rojo';
       trafficLight = 'rojo';
@@ -4887,43 +4889,34 @@ const db = {
       riskCase = 'ROJO_MORA';
       message = '🔴 RIESGO ALTO (Liquidado por mora) — Tiene reporte negativo en historial. Si presta un crédito es bajo su responsabilidad.';
     }
-    // PRIORIDAD 2 — AMARILLO (RIESGO MEDIO)
-    else if ((cantRenovacion > 0 && cantExitoso <= cantRenovacion) || cantRetraso > 0) {
+    // PRIORIDAD 2 — VERDE (RIESGO BAJO — BUEN PAGADOR): Sin mora y mayoría de pagos puntuales (exitosos + renovados > retrasos)
+    else if (cantPuntuales > cantRetraso) {
+      risk = 'Verde';
+      trafficLight = 'verde';
+      riskLabel = '🟢 VERDE (Riesgo Bajo — Buen Pagador)';
+      riskCase = 'VERDE_HISTORIAL_POSITIVO';
+      message = cantRetraso > 0
+        ? '🟢 RIESGO BAJO — Buen Pagador. Mayoría de historial cumplido puntualmente.'
+        : '🟢 RIESGO BAJO — Buen Pagador. Historial positivo y cumplimiento puntual.';
+    }
+    // PRIORIDAD 3 — AMARILLO (RIESGO MEDIO): Sin mora, con historial previo y empate o mayoría de pagos con retraso
+    else if (totalCartonesPrevios > 0 && cantRetraso >= cantPuntuales) {
       risk = 'Amarillo';
       trafficLight = 'amarillo';
       riskLabel = '🟡 AMARILLO (Riesgo Medio)';
-      const isCasoARenovaciones = cantRenovacion > 0 && cantExitoso <= cantRenovacion;
-      const isCasoBRetraso = cantRetraso > 0;
-
-      if (isCasoARenovaciones && isCasoBRetraso) {
-        riskCase = 'AMARILLO_RENOVACION_Y_RETRASO';
-        message = '🟡 RIESGO MEDIO — Cliente recurrente por renovación. Se le puede prestar con seguimiento.';
-        secondaryMessage = '🟡 RIESGO MEDIO — Modus operandi: paga, pero con retraso.';
-      } else if (isCasoARenovaciones) {
-        riskCase = 'AMARILLO_RENOVACION';
-        message = '🟡 RIESGO MEDIO — Cliente recurrente por renovación. Se le puede prestar con seguimiento.';
-      } else {
-        riskCase = 'AMARILLO_RETRASO';
-        message = '🟡 RIESGO MEDIO — Modus operandi: paga, pero con retraso.';
-      }
+      riskCase = 'AMARILLO_RETRASO';
+      message = '🟡 RIESGO MEDIO — Modus operandi: paga, pero con retraso.';
     }
-    // PRIORIDAD 3 — VERDE (BUEN CLIENTE) / NEUTRO (NUEVO < 10 CUOTAS)
-    else if (cantExitoso > cantRenovacion) {
-      // Caso A: Historial cerrado positivo (sin mora, sin retraso y liquidados_exitosos > renovados)
-      risk = 'Verde';
-      trafficLight = 'verde';
-      riskLabel = '🟢 VERDE (Buen Cliente)';
-      riskCase = 'VERDE_HISTORIAL_POSITIVO';
-      message = '🟢 VERDE (Buen Cliente) — Historial positivo y cumplimiento puntual.';
-    } else if (hasActiveCarton && activeCuotasPuntuales >= 10 && activeAtrasosActuales === 0) {
-      // Caso B: Primer cartón activo sin historial cerrado negativo y 10+ cuotas puntuales sin atrasos
+    // SIN CARTONES PREVIOS — Mantener estado de cliente nuevo / sin historial
+    else if (hasActiveCarton && activeCuotasPuntuales >= 10 && activeAtrasosActuales === 0) {
+      // Primer cartón activo sin historial cerrado negativo y 10+ cuotas puntuales sin atrasos
       risk = 'Verde';
       trafficLight = 'verde';
       riskLabel = '🟢 BUEN CLIENTE';
       riskCase = 'VERDE_CARTON_EN_CURSO';
       message = '🟢 BUEN CLIENTE — Al día por el momento (10+ cuotas puntuales).';
     } else {
-      // Caso C: Cliente nuevo con menos de 10 cuotas en curso (o sin historial cerrado aún)
+      // Cliente nuevo con menos de 10 cuotas en curso o sin historial cerrado previo
       risk = 'Verde';
       trafficLight = 'neutro';
       riskLabel = 'ℹ️ CLIENTE NUEVO (En Evaluación)';
@@ -4948,6 +4941,7 @@ const db = {
       puntosPositivos,
       puntosAdvertencia,
       puntosPerdida: cantMora,
+      cantPuntuales,
       cantExitoso,
       cantRetraso,
       cantRenovacion,
