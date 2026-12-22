@@ -4448,8 +4448,27 @@ const db = {
         }
       }
 
-      const { data: cartonesData } = await qCartones;
+      let qLn = supabase
+        .from('lista_negra')
+        .select('id, cliente_id, cedula, route_id, routeId, supervisor_id, supervisorId, agent_id')
+        .or(`cliente_id.eq.${cedStr},cedula.eq.${cedStr}`);
 
+      if (!isMasterUser) {
+        if (effectiveRouteId && effectiveSupervisorId) {
+          qLn = qLn.or(`route_id.eq.${effectiveRouteId},routeId.eq.${effectiveRouteId},supervisor_id.eq.${effectiveSupervisorId},supervisorId.eq.${effectiveSupervisorId}`);
+        } else if (effectiveRouteId) {
+          qLn = qLn.or(`route_id.eq.${effectiveRouteId},routeId.eq.${effectiveRouteId}`);
+        } else if (effectiveSupervisorId) {
+          qLn = qLn.or(`supervisor_id.eq.${effectiveSupervisorId},supervisorId.eq.${effectiveSupervisorId}`);
+        }
+      }
+
+      const [cartonesRes, lnRes] = await Promise.all([
+        Promise.resolve(qCartones).catch(() => ({ data: null })),
+        Promise.resolve(qLn).catch(() => ({ data: null }))
+      ]);
+
+      const cartonesData = cartonesRes?.data;
       if (cartonesData && cartonesData.length > 0) {
         const hasLoss = cartonesData.some(c => {
           const st = String(c.estado || c.status || '').trim().toLowerCase();
@@ -4473,43 +4492,25 @@ const db = {
         if (hasLoss) return true;
       }
 
-      // Consultar tabla 'lista_negra' con filtro estricto de ruta/supervisor
-      try {
-        let qLn = supabase
-          .from('lista_negra')
-          .select('id, cliente_id, cedula, route_id, routeId, supervisor_id, supervisorId, agent_id')
-          .or(`cliente_id.eq.${cedStr},cedula.eq.${cedStr}`);
+      const lnData = lnRes?.data;
+      if (lnData && lnData.length > 0) {
+        const hasLnMatch = lnData.some(item => {
+          if (isMasterUser) return true;
+          const itemRoute = String(item.route_id || item.routeId || '').trim().toLowerCase();
+          const itemSup = String(item.supervisor_id || item.supervisorId || '').trim().toLowerCase();
+          const itemAgent = String(item.agent_id || '').trim().toLowerCase();
 
-        if (!isMasterUser) {
-          if (effectiveRouteId && effectiveSupervisorId) {
-            qLn = qLn.or(`route_id.eq.${effectiveRouteId},routeId.eq.${effectiveRouteId},supervisor_id.eq.${effectiveSupervisorId},supervisorId.eq.${effectiveSupervisorId}`);
-          } else if (effectiveRouteId) {
-            qLn = qLn.or(`route_id.eq.${effectiveRouteId},routeId.eq.${effectiveRouteId}`);
-          } else if (effectiveSupervisorId) {
-            qLn = qLn.or(`supervisor_id.eq.${effectiveSupervisorId},supervisorId.eq.${effectiveSupervisorId}`);
-          }
-        }
+          const targetRouteLower = effectiveRouteId ? String(effectiveRouteId).trim().toLowerCase() : '';
+          const targetSupLower = effectiveSupervisorId ? String(effectiveSupervisorId).trim().toLowerCase() : '';
+          const currentUsernameLower = currentUser?.username ? String(currentUser.username).trim().toLowerCase() : '';
 
-        const { data: lnData } = await qLn;
-        if (lnData && lnData.length > 0) {
-          const hasLnMatch = lnData.some(item => {
-            if (isMasterUser) return true;
-            const itemRoute = String(item.route_id || item.routeId || '').trim().toLowerCase();
-            const itemSup = String(item.supervisor_id || item.supervisorId || '').trim().toLowerCase();
-            const itemAgent = String(item.agent_id || '').trim().toLowerCase();
-
-            const targetRouteLower = effectiveRouteId ? String(effectiveRouteId).trim().toLowerCase() : '';
-            const targetSupLower = effectiveSupervisorId ? String(effectiveSupervisorId).trim().toLowerCase() : '';
-            const currentUsernameLower = currentUser?.username ? String(currentUser.username).trim().toLowerCase() : '';
-
-            if (targetRouteLower && itemRoute === targetRouteLower) return true;
-            if (targetSupLower && itemSup === targetSupLower) return true;
-            if (currentUsernameLower && (itemAgent === currentUsernameLower || itemSup === currentUsernameLower)) return true;
-            return false;
-          });
-          if (hasLnMatch) return true;
-        }
-      } catch (eLn) {}
+          if (targetRouteLower && itemRoute === targetRouteLower) return true;
+          if (targetSupLower && itemSup === targetSupLower) return true;
+          if (currentUsernameLower && (itemAgent === currentUsernameLower || itemSup === currentUsernameLower)) return true;
+          return false;
+        });
+        if (hasLnMatch) return true;
+      }
 
       return false;
     } catch (e) {
@@ -6339,6 +6340,23 @@ return {
     }
   },
 
+  async getClientBasicByCedula(cedula) {
+    if (!cedula) return null;
+    const cedStr = String(cedula).trim();
+    try {
+      const supabase = await initSupabase();
+      const { data, error } = await supabase
+        .from('clients')
+        .select('cedula, name, supervisor_id')
+        .eq('cedula', cedStr)
+        .limit(1);
+      if (error || !data || data.length === 0) return null;
+      return data[0];
+    } catch (_) {
+      return null;
+    }
+  },
+
   async getGlobalClientByCedula(cedula) {
     if (!cedula) return null;
     const cedStr = String(cedula).trim();
@@ -6579,21 +6597,24 @@ return {
     return null;
   },
 
-  async saveClient(client) {
+  async saveClient(client, options = {}) {
     console.log('[DEBUG DB] saveClient - Preparando inserción de cliente y cartón en Supabase:', client);
     const currentUser = this.getCurrentUser();
+    const isIndependentUser = !!(options.isIndependentAgent || this.isIndependentRole(currentUser));
     
     // Extraer limpia y de forma segura agent_id, route_id y supervisor_id desde la sesión activa o datos ingresados
     const agentId = client.agent_id || client.agentId || (currentUser ? (currentUser.id || currentUser.username) : null);
     
     let routeId = client.routeId || client.route_id || (currentUser ? (currentUser.routeId || currentUser.route_id) : null);
-    if (!routeId && currentUser) {
+    if (!routeId && currentUser && !isIndependentUser) {
       routeId = await this.getActiveRouteIdForUser(currentUser);
     }
 
     let supervisorId = client.supervisor_id || client.supervisorId || (currentUser ? (currentUser.supervisor || currentUser.supervisor_id) : null);
     if (!supervisorId && currentUser) {
-      supervisorId = await this.getSupervisorIdForUser(currentUser);
+      supervisorId = isIndependentUser
+        ? (currentUser.username || null)
+        : await this.getSupervisorIdForUser(currentUser);
     }
 
     client.agent_id = agentId;
@@ -6604,23 +6625,26 @@ return {
     const supabase = await initSupabase();
     const nowIso = new Date().toISOString();
     let newCartonUuid = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('carton_' + Date.now() + '_' + Math.floor(Math.random() * 10000));
+    const hasValidCartonUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(newCartonUuid || ''));
     const newNumeroCarton = Math.floor(Date.now() % 100000000);
     const newCreditId = 'cred_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
     const cedulaStr = String(client.cedula).trim();
 
     // REGLA DE BLOQUEO AISLADO POR SUPERVISOR / RUTA (LISTA NEGRA)
-    const effectiveRouteForCheck = client.routeId || client.route_id || null;
-    const effectiveSupForCheck = client.supervisor_id || supervisorId || null;
-    if (await this.isClientBlacklisted(cedulaStr, effectiveRouteForCheck, effectiveSupForCheck)) {
-      const blockMsg = `❌ OPERACIÓN DENEGADA: El cliente con Cédula N° ${cedulaStr} se encuentra en LISTA NEGRA por morosidad (estado liquidado_perdida). El sistema prohíbe la creación de nuevos créditos. Debe comunicarse con el agente que generó el reporte para limpiar su historial.`;
-      if (typeof Swal !== 'undefined') {
-        Swal.fire({
-          title: 'Cliente en Lista Negra',
-          text: blockMsg,
-          icon: 'error'
-        });
+    if (!options.skipBlacklistCheck) {
+      const effectiveRouteForCheck = client.routeId || client.route_id || null;
+      const effectiveSupForCheck = client.supervisor_id || supervisorId || null;
+      if (await this.isClientBlacklisted(cedulaStr, effectiveRouteForCheck, effectiveSupForCheck)) {
+        const blockMsg = `❌ OPERACIÓN DENEGADA: El cliente con Cédula N° ${cedulaStr} se encuentra en LISTA NEGRA por morosidad (estado liquidado_perdida). El sistema prohíbe la creación de nuevos créditos. Debe comunicarse con el agente que generó el reporte para limpiar su historial.`;
+        if (typeof Swal !== 'undefined') {
+          Swal.fire({
+            title: 'Cliente en Lista Negra',
+            text: blockMsg,
+            icon: 'error'
+          });
+        }
+        throw new Error(blockMsg);
       }
-      throw new Error(blockMsg);
     }
 
     // 1. REGLA UNIFICADA CLIENTE: Buscar por cédula en tabla 'clients'. Si no existe, crear registro en 'clients' (se crea una sola vez). Si existe, actualizar ficha.
@@ -6645,11 +6669,17 @@ return {
     });
 
     let clientDbRecord = null;
-    const { data: existingClients } = await supabase
-      .from('clients')
-      .select('*')
-      .eq('cedula', cedulaStr)
-      .limit(1);
+    let existingClients = null;
+    if (options.existingClientChecked) {
+      existingClients = options.existingClient ? [options.existingClient] : [];
+    } else {
+      const resExist = await supabase
+        .from('clients')
+        .select('*')
+        .eq('cedula', cedulaStr)
+        .limit(1);
+      existingClients = resExist.data;
+    }
 
     if (existingClients && existingClients.length > 0) {
       const existingOwner = String(existingClients[0].supervisor_id || '').trim().toLowerCase();
@@ -6706,7 +6736,7 @@ return {
       console.log('✅ Paso 1 Exitoso: Cliente guardado en clients:', clientDbRecord);
     }
 
-    // 2. REGLA UNIFICADA CARTÓN: SIEMPRE crear el nuevo crédito en la tabla 'cartones' asociado a esa cédula.
+    // 2. REGLA UNIFICADA CARTÓN + 3. CUOTAS EN LOTE (EN PARALELO CON Promise.all)
     const montoPrestado = Math.round(Number(client.amount || client.monto_prestado || 0));
     const rolloverVal = Math.round(Number(client.rollover_amount || client.saldo_anterior || 0));
     const discountVal = Math.round(Number(client.discount_amount || client.descuento || 0));
@@ -6721,6 +6751,7 @@ return {
       : Math.max(0, montoPrestado - discountVal - rolloverVal);
 
     const cartonPayload = {
+      ...(hasValidCartonUuid ? { id: newCartonUuid } : {}),
       cliente_id: cedulaStr,
       numero_carton: newNumeroCarton,
       fecha_apertura: nowIso,
@@ -6740,42 +6771,114 @@ return {
       created_at: nowIso
     };
 
+    const insertCartonTask = async () => {
+      try {
+        const { data: cData, error: cErr } = await supabase.from('cartones').insert([cartonPayload]).select();
+        if (cErr) {
+          console.warn("⚠️ Advertencia al insertar cartón completo en 'cartones'. Reintentando con payload esencial...", cErr);
+          const essentialCartonPayload = {
+            ...(hasValidCartonUuid ? { id: newCartonUuid } : {}),
+            cliente_id: cedulaStr,
+            numero_carton: newNumeroCarton,
+            fecha_apertura: nowIso,
+            monto_prestado: montoPrestado,
+            estado: cartonState,
+            total_debt: newTotalDebt,
+            outstanding: newOutstanding,
+            installments_count: installmentsCount,
+            installment_amount: installmentAmount,
+            discount_amount: discountVal,
+            net_cash: netCashVal,
+            route_id: routeId,
+            agent_id: agentId,
+            supervisor_id: supervisorId
+          };
+          const retryRes = await supabase.from('cartones').insert([essentialCartonPayload]).select();
+          if (retryRes.error) {
+            console.error("❌ Error definitivo al insertar cartón en 'cartones':", retryRes.error);
+            return { insertedCarton: null, cartonError: retryRes.error };
+          }
+          return { insertedCarton: (retryRes.data && retryRes.data[0]) || null, cartonError: null };
+        }
+        return { insertedCarton: (cData && cData[0]) || null, cartonError: null };
+      } catch (eCarton) {
+        console.error("Excepción al registrar cartón en 'cartones':", eCarton);
+        return { insertedCarton: null, cartonError: eCarton };
+      }
+    };
+
+    const insertPendingPaymentsBatch = async (targetCartonId) => {
+      try {
+        const todayStr = nowIso.split('T')[0];
+        const initialPendingPayments = [];
+        const baseTs = Date.now();
+
+        for (let i = 1; i <= installmentsCount; i++) {
+          initialPendingPayments.push({
+            id: 'pay_init_' + i + '_' + baseTs + '_' + Math.floor(Math.random() * 1000),
+            clientCedula: cedulaStr,
+            carton_id: targetCartonId,
+            credit_id: newCreditId,
+            numero_carton: newNumeroCarton,
+            installmentNumber: i,
+            amount: installmentAmount,
+            date: todayStr,
+            agentName: agentId || 'Sistema',
+            agent_id: agentId,
+            route_id: routeId,
+            status: 'Pendiente',
+            liquidado: false,
+            supervisor_id: supervisorId,
+            created_at: nowIso
+          });
+        }
+
+        const { error: payErr } = await supabase.from('payments').insert(initialPendingPayments);
+        if (payErr) {
+          if (payErr.code === 'PGRST204' || (payErr.message && payErr.message.includes('liquidado'))) {
+            initialPendingPayments.forEach(p => delete p.liquidado);
+            await supabase.from('payments').insert(initialPendingPayments);
+          } else {
+            console.warn("⚠️ Advertencia al insertar cuotas iniciales en 'payments':", payErr);
+          }
+        } else {
+          console.log(`✅ Paso 3 Exitoso: ${installmentsCount} cuotas registradas en 'payments' para el cartón:`, targetCartonId);
+        }
+      } catch (ePay) {
+        console.warn("Excepción al registrar cuotas pendientes iniciales:", ePay?.message);
+      }
+    };
+
     let insertedCarton = null;
     let cartonError = null;
 
-    try {
-      const { data: cData, error: cErr } = await supabase.from('cartones').insert([cartonPayload]).select();
-      if (cErr) {
-        console.warn("⚠️ Advertencia al insertar cartón completo en 'cartones'. Reintentando con payload esencial...", cErr);
-        const essentialCartonPayload = {
-          cliente_id: cedulaStr,
-          numero_carton: newNumeroCarton,
-          fecha_apertura: nowIso,
-          monto_prestado: montoPrestado,
-          estado: cartonState,
-          total_debt: newTotalDebt,
-          outstanding: newOutstanding,
-          installments_count: installmentsCount,
-          installment_amount: installmentAmount,
-          discount_amount: discountVal,
-          net_cash: netCashVal,
-          route_id: routeId,
-          agent_id: agentId,
-          supervisor_id: supervisorId
-        };
-        const retryRes = await supabase.from('cartones').insert([essentialCartonPayload]).select();
-        if (retryRes.error) {
-          console.error("❌ Error definitivo al insertar cartón en 'cartones':", retryRes.error);
-          cartonError = retryRes.error;
-        } else if (retryRes.data && retryRes.data[0]) {
-          insertedCarton = retryRes.data[0];
-        }
-      } else if (cData && cData[0]) {
-        insertedCarton = cData[0];
+    if (hasValidCartonUuid) {
+      const [cartonRes] = await Promise.all([
+        insertCartonTask(),
+        insertPendingPaymentsBatch(newCartonUuid)
+      ]);
+      insertedCarton = cartonRes.insertedCarton;
+      cartonError = cartonRes.cartonError;
+
+      if (cartonError || !insertedCarton) {
+        try {
+          supabase.from('payments').delete().eq('carton_id', newCartonUuid).eq('status', 'Pendiente').then(() => {});
+        } catch (_) {}
+      } else if (insertedCarton.id && String(insertedCarton.id) !== String(newCartonUuid)) {
+        const oldTempUuid = newCartonUuid;
+        newCartonUuid = insertedCarton.id;
+        try {
+          await supabase.from('payments').update({ carton_id: newCartonUuid }).eq('carton_id', oldTempUuid);
+        } catch (_) {}
       }
-    } catch (eCarton) {
-      console.error("Excepción al registrar cartón en 'cartones':", eCarton);
-      cartonError = eCarton;
+    } else {
+      const cartonRes = await insertCartonTask();
+      insertedCarton = cartonRes.insertedCarton;
+      cartonError = cartonRes.cartonError;
+      if (!cartonError && insertedCarton) {
+        if (insertedCarton.id) newCartonUuid = insertedCarton.id;
+        await insertPendingPaymentsBatch(newCartonUuid);
+      }
     }
 
     if (cartonError || !insertedCarton) {
@@ -6789,46 +6892,6 @@ return {
       newCartonUuid = insertedCarton.id;
     }
     console.log("✅ Paso 2 Exitoso: Cartón registrado en 'cartones' para cédula:", cedulaStr, insertedCarton);
-
-    // 3. Generar y guardar las cuotas correspondientes (1..N en estado Pendiente) en la tabla 'payments'
-    try {
-      const todayStr = nowIso.split('T')[0];
-      const initialPendingPayments = [];
-
-      for (let i = 1; i <= installmentsCount; i++) {
-        initialPendingPayments.push({
-          id: 'pay_init_' + i + '_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
-          clientCedula: cedulaStr,
-          carton_id: newCartonUuid,
-          credit_id: newCreditId,
-          numero_carton: newNumeroCarton,
-          installmentNumber: i,
-          amount: installmentAmount,
-          date: todayStr,
-          agentName: agentId || 'Sistema',
-          agent_id: agentId,
-          route_id: routeId,
-          status: 'Pendiente',
-          liquidado: false,
-          supervisor_id: supervisorId,
-          created_at: nowIso
-        });
-      }
-
-      const { error: payErr } = await supabase.from('payments').insert(initialPendingPayments);
-      if (payErr) {
-        if (payErr.code === 'PGRST204' || (payErr.message && payErr.message.includes('liquidado'))) {
-          initialPendingPayments.forEach(p => delete p.liquidado);
-          await supabase.from('payments').insert(initialPendingPayments);
-        } else {
-          console.warn("⚠️ Advertencia al insertar cuotas iniciales en 'payments':", payErr);
-        }
-      } else {
-        console.log(`✅ Paso 3 Exitoso: ${installmentsCount} cuotas registradas en 'payments' para el cartón:`, newCartonUuid);
-      }
-    } catch (ePay) {
-      console.warn("Excepción al registrar cuotas pendientes iniciales:", ePay?.message);
-    }
 
     this.invalidateCache();
 
@@ -6903,19 +6966,22 @@ return {
     }
   },
 
-  async registerCreditToExistingClient(payload) {
+  async registerCreditToExistingClient(payload, options = {}) {
     const supabase = await initSupabase();
     const currentUser = this.getCurrentUser();
+    const isIndependentUser = !!(options.isIndependentAgent || this.isIndependentRole(currentUser));
     
     // Extraer limpia y de forma segura agent_id, route_id y supervisor_id
     const agentId = payload.agent_id || payload.agentId || (currentUser ? (currentUser.id || currentUser.username) : null);
     let routeId = payload.routeId || payload.route_id || (currentUser ? (currentUser.routeId || currentUser.route_id) : null);
-    if (!routeId && currentUser) {
+    if (!routeId && currentUser && !isIndependentUser) {
       routeId = await this.getActiveRouteIdForUser(currentUser);
     }
     let supervisorId = payload.supervisor_id || payload.supervisorId || (currentUser ? (currentUser.supervisor || currentUser.supervisor_id) : null);
     if (!supervisorId && currentUser) {
-      supervisorId = await this.getSupervisorIdForUser(currentUser);
+      supervisorId = isIndependentUser
+        ? (currentUser.username || null)
+        : await this.getSupervisorIdForUser(currentUser);
     }
 
     payload.agent_id = agentId;
@@ -6923,15 +6989,21 @@ return {
     payload.route_id = routeId;
     payload.supervisor_id = supervisorId;
     
-    // 1. Recuperar únicamente por Cédula
-    const { data: existing, error: searchErr } = await supabase
-      .from('clients')
-      .select('*')
-      .eq('cedula', String(payload.cedula))
-      .limit(1);
+    // 1. Recuperar únicamente por Cédula (evitar consulta redundante si ya fue verificado)
+    let existing = null;
+    if (options.existingClientChecked) {
+      existing = options.existingClient ? [options.existingClient] : [];
+    } else {
+      const { data: existingRows, error: searchErr } = await supabase
+        .from('clients')
+        .select('cedula')
+        .eq('cedula', String(payload.cedula))
+        .limit(1);
 
-    if (searchErr) {
-      console.error("Error buscando por cédula en registerCreditToExistingClient:", searchErr);
+      if (searchErr) {
+        console.error("Error buscando por cédula en registerCreditToExistingClient:", searchErr);
+      }
+      existing = existingRows;
     }
 
     const clientId = (existing && existing.length > 0) ? String(existing[0].cedula) : String(payload.cedula);
@@ -7367,79 +7439,85 @@ return {
       newCartonUuid = insertedCartonRecord.id;
     }
 
-    // 5. ARCHIVADO DE CUOTAS PENDIENTES DEL CARTÓN ANTERIOR
-    try {
-      const archivePayload = { status: 'Liquidado_Por_Renovacion', liquidado: true };
-      const { error: archErr } = await supabase.from('payments').update(archivePayload).eq('clientCedula', String(clientId)).eq('status', 'Pendiente');
-      if (archErr) {
-        delete archivePayload.liquidado;
-        await supabase.from('payments').update(archivePayload).eq('clientCedula', String(clientId)).eq('status', 'Pendiente');
+    // 5 y 6 EN PARALELO: Archivar cuotas pendientes del cartón anterior + actualizar ficha del cliente en 'clients'
+    const archiveOldPaymentsTask = async () => {
+      try {
+        const archivePayload = { status: 'Liquidado_Por_Renovacion', liquidado: true };
+        const { error: archErr } = await supabase.from('payments').update(archivePayload).eq('clientCedula', String(clientId)).eq('status', 'Pendiente');
+        if (archErr) {
+          delete archivePayload.liquidado;
+          await supabase.from('payments').update(archivePayload).eq('clientCedula', String(clientId)).eq('status', 'Pendiente');
+        }
+      } catch (e) {
+        console.warn("Aviso al archivar cuotas pendientes del cartón anterior:", e.message);
       }
-    } catch (e) {
-      console.warn("Aviso al archivar cuotas pendientes del cartón anterior:", e.message);
-    }
-
-    // 6. Actualizar la ficha del cliente en la tabla 'clients' con su saldo y deuda activa intacta
-    // REGLA ESTRICTA: La tabla 'clients' NO contiene columna 'status' ni 'estado'. NUNCA incluirlos aquí.
-    const clientUpdatePayload = {
-      name: payload.name || '',
-      phone: payload.phone || '',
-      email: payload.email || null,
-      city: payload.city || '',
-      zone: payload.zone || '',
-      risk: payload.risk || 'Verde',
-      totalDebt: newTotalDebt,
-      outstanding: newTotalDebt,
-      installmentsCount: Number(payload.installmentsCount || 30),
-      installmentAmount: Math.round(Number(payload.installmentAmount || (newTotalDebt / (payload.installmentsCount || 30)))),
-      routeId: routeId,
-      agent_id: agentId,
-      supervisor_id: supervisorId
     };
 
-    delete clientUpdatePayload.status;
-    delete clientUpdatePayload.estado;
+    const updateClientTask = async () => {
+      // REGLA ESTRICTA: La tabla 'clients' NO contiene columna 'status' ni 'estado'. NUNCA incluirlos aquí.
+      const clientUpdatePayload = {
+        name: payload.name || '',
+        phone: payload.phone || '',
+        email: payload.email || null,
+        city: payload.city || '',
+        zone: payload.zone || '',
+        risk: payload.risk || 'Verde',
+        totalDebt: newTotalDebt,
+        outstanding: newTotalDebt,
+        installmentsCount: Number(payload.installmentsCount || 30),
+        installmentAmount: Math.round(Number(payload.installmentAmount || (newTotalDebt / (payload.installmentsCount || 30)))),
+        routeId: routeId,
+        agent_id: agentId,
+        supervisor_id: supervisorId
+      };
 
-    Object.keys(clientUpdatePayload).forEach(key => {
-      if (clientUpdatePayload[key] === undefined) {
-        clientUpdatePayload[key] = null;
-      }
-    });
+      delete clientUpdatePayload.status;
+      delete clientUpdatePayload.estado;
 
-    const { error: clientUpdateErr } = await supabase
-      .from('clients')
-      .update(clientUpdatePayload)
-      .eq('cedula', String(clientId).trim());
+      Object.keys(clientUpdatePayload).forEach(key => {
+        if (clientUpdatePayload[key] === undefined) {
+          clientUpdatePayload[key] = null;
+        }
+      });
 
-    if (clientUpdateErr) {
-      console.warn("Aviso al actualizar cliente con saldo en 'clients'. Reintentando solo perfil básico:", clientUpdateErr.message);
-      delete clientUpdatePayload.totalDebt;
-      delete clientUpdatePayload.outstanding;
-      delete clientUpdatePayload.installmentsCount;
-      delete clientUpdatePayload.installmentAmount;
-      const { error: retryClientErr } = await supabase
+      const { error: clientUpdateErr } = await supabase
         .from('clients')
         .update(clientUpdatePayload)
         .eq('cedula', String(clientId).trim());
-      if (retryClientErr) {
-        console.error("❌ Error de Supabase al actualizar cliente en 'clients':", retryClientErr);
-      } else {
-        console.log("✅ Ficha del cliente actualizada exitosamente en 'clients' para cédula:", clientId);
-      }
-    } else {
-      console.log("✅ Ficha del cliente actualizada exitosamente en 'clients' para cédula:", clientId, "con saldo intacto:", newTotalDebt);
-    }
 
-    // 7. Insertar cuotas iniciales del nuevo cartón
+      if (clientUpdateErr) {
+        console.warn("Aviso al actualizar cliente con saldo en 'clients'. Reintentando solo perfil básico:", clientUpdateErr.message);
+        delete clientUpdatePayload.totalDebt;
+        delete clientUpdatePayload.outstanding;
+        delete clientUpdatePayload.installmentsCount;
+        delete clientUpdatePayload.installmentAmount;
+        const { error: retryClientErr } = await supabase
+          .from('clients')
+          .update(clientUpdatePayload)
+          .eq('cedula', String(clientId).trim());
+        if (retryClientErr) {
+          console.error("❌ Error de Supabase al actualizar cliente en 'clients':", retryClientErr);
+        } else {
+          console.log("✅ Ficha del cliente actualizada exitosamente en 'clients' para cédula:", clientId);
+        }
+      } else {
+        console.log("✅ Ficha del cliente actualizada exitosamente en 'clients' para cédula:", clientId, "con saldo intacto:", newTotalDebt);
+      }
+    };
+
+    await Promise.all([archiveOldPaymentsTask(), updateClientTask()]);
+
+    // 7. Insertar cuotas iniciales del nuevo cartón en lote
     try {
       const installmentsCount = Number(payload.installmentsCount || 30);
       const installmentAmount = Math.round(Number(payload.installmentAmount || (newTotalDebt / installmentsCount)));
       const todayStr = nowIso.split('T')[0];
       const initialPendingPayments = [];
+      const baseTs = Date.now();
 
       for (let i = 1; i <= installmentsCount; i++) {
         initialPendingPayments.push({
-          id: 'pay_init_' + i + '_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+          id: 'pay_init_' + i + '_' + baseTs + '_' + Math.floor(Math.random() * 1000),
           clientCedula: String(clientId),
           carton_id: newCartonUuid,
           credit_id: newCreditId,
@@ -7495,11 +7573,11 @@ return {
       } catch (_) {}
     }
 
-    // Notificar al supervisor de renovación / retanqueo exitoso
+    // Notificar al supervisor de renovación / retanqueo exitoso en segundo plano (sin bloquear respuesta)
     if (isRenov) {
-      try {
-        const oldIdToNotify = payload.old_carton_id || (typeof targetOldIds !== 'undefined' && targetOldIds && targetOldIds.size > 0 ? Array.from(targetOldIds)[0] : null) || null;
-        await this.notificarLiquidacionSupervisor({
+      const oldIdToNotify = payload.old_carton_id || (typeof targetOldIds !== 'undefined' && targetOldIds && targetOldIds.size > 0 ? Array.from(targetOldIds)[0] : null) || null;
+      Promise.resolve(
+        this.notificarLiquidacionSupervisor({
           agentId: agentId,
           agentName: currentUser ? (currentUser.name || currentUser.username) : (agentId || 'Agente'),
           routeId: routeId,
@@ -7509,14 +7587,16 @@ return {
           newCartonNumber: newNumeroCarton,
           cartonId: oldIdToNotify,
           type: 'Renovacion'
-        });
-        if (typeof window !== 'undefined') {
+        })
+      ).catch((eNotifSup) => {
+        console.warn("Aviso al notificar renovación al supervisor:", eNotifSup);
+      });
+      if (typeof window !== 'undefined') {
+        try {
           window.dispatchEvent(new CustomEvent('bulapay:carton_liquidated', {
             detail: { clientId, cartonId: oldIdToNotify, type: 'Renovacion', amount: rolloverVal }
           }));
-        }
-      } catch (eNotifSup) {
-        console.warn("Aviso al notificar renovación al supervisor:", eNotifSup);
+        } catch (_) {}
       }
     }
     

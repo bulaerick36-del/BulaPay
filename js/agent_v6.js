@@ -5997,6 +5997,9 @@ const agentModule = {
 
     const btnGuardar = document.getElementById('btn-registrar-cliente-oficial');
     let payload = null;
+    let persistCapitalDeductionIfNeeded = async () => {};
+    let triggerPostSaveBackgroundRefresh = () => {};
+    let saveOpts = {};
 
     try {
       this.isRegisteringClient = true;
@@ -6064,6 +6067,13 @@ const agentModule = {
         return;
       }
       const agentId = currentUser.username;
+      const rawUserRole = String(currentUser.role || '').trim().toLowerCase();
+      const isIndependentAgent = Boolean(
+        (window.BulaPayDB && typeof window.BulaPayDB.isIndependentRole === 'function' && window.BulaPayDB.isIndependentRole(currentUser)) ||
+        rawUserRole === 'agente independiente' ||
+        rawUserRole === 'agente_independiente' ||
+        rawUserRole === 'independiente'
+      );
 
       const capitalRaw = capitalEl ? String(capitalEl.value || '').replace(/\D/g, '') : '0';
       const montoPrestamo = Math.round(parseFloat(capitalRaw) || 0);
@@ -6077,11 +6087,15 @@ const agentModule = {
 
       console.log('Paso 2: Datos recolectados del DOM:', { name, agentId, cedula, phone, department, cityVal, city, zone, debt, installments });
 
-      // REGLA DE BLOQUEO AISLADO POR RUTA / SUPERVISOR (LISTA NEGRA)
-      const agentUser = window.BulaPayDB.getCurrentUser();
-      const currentRoute = agentUser?.routeId || agentUser?.route_id || null;
+      // REGLA DE BLOQUEO AISLADO POR RUTA / SUPERVISOR (LISTA NEGRA) + VERIFICACIÓN LIGERA DE CÉDULA EN PARALELO
+      const currentRoute = isIndependentAgent ? null : (currentUser?.routeId || currentUser?.route_id || null);
       const currentSup = window.BulaPayDB.getSupervisorId();
-      const isBlacklisted = await window.BulaPayDB.isClientBlacklisted(cedula, currentRoute, currentSup);
+      const [isBlacklisted, existing] = await Promise.all([
+        window.BulaPayDB.isClientBlacklisted(cedula, currentRoute, currentSup),
+        typeof window.BulaPayDB.getClientBasicByCedula === 'function'
+          ? window.BulaPayDB.getClientBasicByCedula(cedula)
+          : window.BulaPayDB.getGlobalClientByCedula(cedula)
+      ]);
       if (isBlacklisted) {
         const blockMsg = `❌ OPERACIÓN DENEGADA: El cliente con Cédula N° ${cedula} se encuentra en LISTA NEGRA (estado liquidado_perdida) en el sistema.\n\nNo es posible crear nuevos créditos para esta cédula.\nDebe comunicarse con el agente que generó el reporte para limpiar su historial.`;
         if (typeof Swal !== 'undefined') {
@@ -6101,9 +6115,6 @@ const agentModule = {
         this.isRegisteringClient = false;
         return;
       }
-
-      // BLOQUEO ASÍNCRONO ESTRICTO: Resolver al 100% el SELECT de validación ANTES de iniciar el INSERT
-      const existing = await window.BulaPayDB.getGlobalClientByCedula(cedula);
 
       // Si el cliente NO existe, silenciar/limpiar cualquier estado de alerta previa de duplicado
       if (!existing) {
@@ -6146,58 +6157,69 @@ const agentModule = {
         }
       }
 
-      let routeId = currentUser && currentUser.routeId ? currentUser.routeId : null;
-      if (!routeId && typeof window.BulaPayDB.getActiveRouteIdForUser === 'function') {
-        routeId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
-      }
+      let routeId = currentUser && (currentUser.routeId || currentUser.route_id) ? (currentUser.routeId || currentUser.route_id) : null;
+      let preFetchedRoute = null;
+      let preFetchedFondosInfo = null;
 
-      // Validar Límite de Capital Asignado a la Ruta y fijar interés estricto
-      if (routeId) {
-        const route = await window.BulaPayDB.getRouteById(routeId);
-        if (route) {
-          // Forzar porcentaje de interés de la ruta
-          const routeInterest = Number(route.margin || route.interest_rate || 20);
-          debt = Math.round(montoPrestamo * (1 + routeInterest / 100));
+      if (!isIndependentAgent) {
+        if (!routeId && typeof window.BulaPayDB.getActiveRouteIdForUser === 'function') {
+          routeId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
+        }
 
-          if (Number(route.capital) > 0) {
-            const allClients = (await window.BulaPayDB.getClients()) || [];
-            const routeClients = allClients.filter(c => 
-              (c.routeId === route.id || c.agent_id === currentUser.username || c.agent_id === currentUser.id) &&
-              c.status !== 'Pagado' && c.status !== 'Finalizado'
-            );
-            const activeLoansTotal = routeClients.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
-            const maxCapitalRuta = Number(route.capital);
+        // Validar Límite de Capital Asignado a la Ruta y fijar interés estricto (solo Agente de Ruta)
+        if (routeId) {
+          const route = await window.BulaPayDB.getRouteById(routeId);
+          if (route) {
+            preFetchedRoute = route;
+            // Forzar porcentaje de interés de la ruta
+            const routeInterest = Number(route.margin || route.interest_rate || 20);
+            debt = Math.round(montoPrestamo * (1 + routeInterest / 100));
 
-            // Validación inteligente de límite: Si el capital asignado está en $0, usar el recaudo del día disponible
-            const fondosInfoPre = await window.BulaPayDB.getDobleFuenteFondos(route.id, currentUser, true);
-            const capAsigPre = Math.max(0, Math.round(Number(fondosInfoPre.capitalAsignadoRemanente || 0)));
-            const recaudoPre = Math.max(0, Math.round(Number(fondosInfoPre.recaudoDisponibleHoy || 0)));
-            const fondosMostradosPre = capAsigPre > 0 ? capAsigPre : recaudoPre;
-            const fondosTotalesDisponibles = capAsigPre > 0 ? capAsigPre : recaudoPre;
+            if (Number(route.capital) > 0) {
+              const [allClients, fondosInfoPre] = await Promise.all([
+                window.BulaPayDB.getClients().then(res => res || []),
+                window.BulaPayDB.getDobleFuenteFondos(route.id, currentUser, true)
+              ]);
+              preFetchedFondosInfo = fondosInfoPre;
+              const routeClients = allClients.filter(c => 
+                (c.routeId === route.id || c.agent_id === currentUser.username || c.agent_id === currentUser.id) &&
+                c.status !== 'Pagado' && c.status !== 'Finalizado'
+              );
+              const activeLoansTotal = routeClients.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+              const maxCapitalRuta = Number(route.capital);
 
-            if (activeLoansTotal + montoPrestamo > maxCapitalRuta && fondosTotalesDisponibles < montoPrestamo) {
-              const detallePre = capAsigPre > 0
-                ? `(Capital asignado restante: $${capAsigPre.toLocaleString('es-CO')})`
-                : `(Asignado: $0 + Recaudo hoy disponible: $${recaudoPre.toLocaleString('es-CO')})`;
-              if (typeof Swal !== 'undefined') {
-                Swal.fire({
-                  icon: 'warning',
-                  title: '⚠️ Fondos insuficientes',
-                  html: `Capital Disponible en Caja: <b style="color:#10b981;">$${fondosMostradosPre.toLocaleString('es-CO')}</b><br>` +
-                        `<span style="font-size:0.85rem;color:#94a3b8;">${detallePre}</span><br><br>` +
-                        `No es posible otorgar este préstamo de <b>$${montoPrestamo.toLocaleString('es-CO')}</b>.`
-                });
-              } else {
-                alert(`⚠️ Fondos insuficientes: Tu Capital Disponible en Caja es de $${fondosMostradosPre.toLocaleString('es-CO')} ${detallePre}.`);
+              // Validación inteligente de límite: Si el capital asignado está en $0, usar el recaudo del día disponible
+              const capAsigPre = Math.max(0, Math.round(Number(fondosInfoPre.capitalAsignadoRemanente || 0)));
+              const recaudoPre = Math.max(0, Math.round(Number(fondosInfoPre.recaudoDisponibleHoy || 0)));
+              const fondosMostradosPre = capAsigPre > 0 ? capAsigPre : recaudoPre;
+              const fondosTotalesDisponibles = capAsigPre > 0 ? capAsigPre : recaudoPre;
+
+              if (activeLoansTotal + montoPrestamo > maxCapitalRuta && fondosTotalesDisponibles < montoPrestamo) {
+                const detallePre = capAsigPre > 0
+                  ? `(Capital asignado restante: $${capAsigPre.toLocaleString('es-CO')})`
+                  : `(Asignado: $0 + Recaudo hoy disponible: $${recaudoPre.toLocaleString('es-CO')})`;
+                if (typeof Swal !== 'undefined') {
+                  Swal.fire({
+                    icon: 'warning',
+                    title: '⚠️ Fondos insuficientes',
+                    html: `Capital Disponible en Caja: <b style="color:#10b981;">$${fondosMostradosPre.toLocaleString('es-CO')}</b><br>` +
+                          `<span style="font-size:0.85rem;color:#94a3b8;">${detallePre}</span><br><br>` +
+                          `No es posible otorgar este préstamo de <b>$${montoPrestamo.toLocaleString('es-CO')}</b>.`
+                  });
+                } else {
+                  alert(`⚠️ Fondos insuficientes: Tu Capital Disponible en Caja es de $${fondosMostradosPre.toLocaleString('es-CO')} ${detallePre}.`);
+                }
+                return;
               }
-              return;
             }
           }
         }
       }
 
-      let supervisorId = currentUser && currentUser.supervisor ? currentUser.supervisor : null;
-      if (!supervisorId && typeof window.BulaPayDB.getSupervisorIdForUser === 'function') {
+      let supervisorId = currentUser && (currentUser.supervisor || currentUser.supervisor_id)
+        ? (currentUser.supervisor || currentUser.supervisor_id)
+        : (isIndependentAgent ? (currentUser.username || null) : null);
+      if (!supervisorId && !isIndependentAgent && typeof window.BulaPayDB.getSupervisorIdForUser === 'function') {
         supervisorId = await window.BulaPayDB.getSupervisorIdForUser(currentUser);
       }
 
@@ -6257,34 +6279,7 @@ const agentModule = {
       // Descuento final consolidado por transacción ($8.000 por defecto si ambos checkboxes están marcados: 4.000 + 4.000)
       const finalDiscount = discountAmount > 0 ? discountAmount : Math.round(segVal + papVal);
 
-      // =========================================================================
-      // SISTEMA DIRECTO Y REAL DE VALIDACIÓN DE FONDOS CON "MI NEGOCIO"
-      // =========================================================================
-      let activeRouteId = routeId || (currentUser ? (currentUser.routeId || currentUser.route_id) : null);
-      if (!activeRouteId && typeof window.BulaPayDB.getActiveRouteIdForUser === 'function') {
-        activeRouteId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
-      }
-
-      const routes = await window.BulaPayDB.getRoutes(true);
-      const curUserLow = String(currentUser.username || '').trim().toLowerCase();
-      const curIdLow = String(currentUser.id || '').trim().toLowerCase();
-      const myRoute = (routes || []).find(r => {
-        if (!r) return false;
-        if (activeRouteId && String(r.id) === String(activeRouteId)) return true;
-        if (r.agent_id) {
-          const rAgId = String(r.agent_id).trim().toLowerCase();
-          if ((curUserLow && rAgId === curUserLow) || (curIdLow && rAgId === curIdLow)) return true;
-        }
-        if (r.agentUsername) {
-          const uList = String(r.agentUsername).toLowerCase().split(/[,;|\s]+/).filter(Boolean);
-          if ((curUserLow && uList.includes(curUserLow)) || (curIdLow && uList.includes(curIdLow))) return true;
-        }
-        return false;
-      });
-      let effectiveRouteId = myRoute ? myRoute.id : activeRouteId;
-
       // Valores numéricos limpios y deterministas para el flujo de crédito / renovación
-      const isIndependentAgent = !!(currentUser && currentUser.role === 'Agente Independiente');
       const montoRenovacion = Math.max(0, Math.round(Number(montoPrestamo) || 0));
       const saldoAnteriorRenov = isRenov ? Math.max(0, Math.round(Number(otrVal) || 0)) : 0;
       const retencionesRenov = Math.max(0, Math.round(Number(finalDiscount) || 0));
@@ -6294,82 +6289,101 @@ const agentModule = {
         ? Math.max(0, montoRenovacion - saldoAnteriorRenov - retencionesRenov)
         : Math.max(0, montoRenovacion - retencionesRenov);
 
-      // REGLA DEFINITIVA DE RENOVACIÓN Y CRÉDITO NUEVO:
-      // - Agente Independiente: el impacto neto en "Capital en Caja" es ÚNICAMENTE el efectivo neto desembolsado
-      //   (Monto_Nuevo_Prestamo - Saldo_Pendiente_Descontado - retenciones), evitando doble contabilización.
-      // - Agente de Ruta: mantiene la validación por monto nominal sobre doble fuente (capital asignado / recaudo).
-      const montoValidar = isIndependentAgent ? montoFisicoDesembolsar : montoRenovacion;
-
-      // Consulta directa, numérica y en tiempo real del saldo de caja (fresca desde Supabase)
-      const fondosDetallados = await this.getSaldoCajaRealAgente(effectiveRouteId, currentUser, { forceRefresh: true });
-      if (!effectiveRouteId) {
-        effectiveRouteId = (fondosDetallados.route && fondosDetallados.route.id)
-          || (fondosDetallados.fondosInfo && fondosDetallados.fondosInfo.routeId)
-          || null;
-      }
-      const capitalAsignadoRemanente = Math.max(0, Math.round(Number(fondosDetallados.capitalAsignadoRemanente) || 0));
-      const recaudoDisponibleHoy = Math.max(0, Math.round(Number(fondosDetallados.recaudoDisponibleHoy) || 0));
-      // Regla BulaPay: Mientras exista capital asignado (>0), NO sumar el recaudo del día al Capital Disponible.
-      // Solo cuando el capital asignado llega a $0 pasa a utilizar/mostrar el recaudo del día.
-      const capitalDisponibleTotal = capitalAsignadoRemanente > 0 ? capitalAsignadoRemanente : recaudoDisponibleHoy;
-
-      let fondosInfo = (fondosDetallados && fondosDetallados.fondosInfo && Object.keys(fondosDetallados.fondosInfo).length > 0)
-        ? fondosDetallados.fondosInfo
-        : {};
-      if (!fondosInfo.shiftDateStr) {
-        try {
-          if (window.BulaPayDB && typeof window.BulaPayDB.getDobleFuenteFondos === 'function') {
-            fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveRouteId, currentUser, true) || {};
-          }
-        } catch (_) {}
-      }
-
+      // =========================================================================
+      // SISTEMA DIRECTO Y REAL DE VALIDACIÓN DE FONDOS CON "MI NEGOCIO"
+      // Agente Independiente: OMITE por completo la consulta previa de Capital en Caja y el modal de Desembolso.
+      // Agente de Ruta: Mantiene intacto el modal "💡 Desembolso de Crédito desde Caja".
+      // =========================================================================
+      let effectiveRouteId = routeId;
+      let fondosInfo = {};
       let usoCapitalAutorizado = false;
       let capitalDescontadoEnTransaccion = false;
       let capitalAsignadoAUsar = 0;
       let recaudoAUsar = 0;
-      let nuevoRemanente = capitalAsignadoRemanente;
+      let nuevoRemanente = 0;
+      let recaudoDisponibleHoy = 0;
+      const montoValidar = montoRenovacion;
 
-      // Si el monto de la operación es $0
-      if (montoValidar <= 0) {
-        console.log(`[BulaPay] Préstamo / Renovación sin requerimiento de desembolso en caja: $0`);
-      }
-      // VALIDACIÓN UNIFICADA: Permitir siempre que capital_disponible >= montoValidar
-      // Agente Independiente: descuenta únicamente el efectivo neto desembolsado de su Capital en Caja.
-      // Agente de Ruta: prioridad 1) capital_asignado_restante, 2) recaudo_del_dia_en_mano.
-      else if (capitalDisponibleTotal >= montoValidar) {
-        let nuevoDisponibleTotal = 0;
-        let detalleFuente = '';
-        let modalText = '';
+      if (!isIndependentAgent) {
+        let activeRouteId = routeId || (currentUser ? (currentUser.routeId || currentUser.route_id) : null);
+        if (!activeRouteId && typeof window.BulaPayDB.getActiveRouteIdForUser === 'function') {
+          activeRouteId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
+        }
 
-        const montoTotalFmt = montoRenovacion.toLocaleString('es-CO');
-        const desembolsoFisicoFmt = montoFisicoDesembolsar.toLocaleString('es-CO');
-        const capDisponibleFmt = capitalDisponibleTotal.toLocaleString('es-CO');
+        let myRoute = preFetchedRoute;
+        if (!myRoute) {
+          const routes = await window.BulaPayDB.getRoutes(true);
+          const curUserLow = String(currentUser.username || '').trim().toLowerCase();
+          const curIdLow = String(currentUser.id || '').trim().toLowerCase();
+          myRoute = (routes || []).find(r => {
+            if (!r) return false;
+            if (activeRouteId && String(r.id) === String(activeRouteId)) return true;
+            if (r.agent_id) {
+              const rAgId = String(r.agent_id).trim().toLowerCase();
+              if ((curUserLow && rAgId === curUserLow) || (curIdLow && rAgId === curIdLow)) return true;
+            }
+            if (r.agentUsername) {
+              const uList = String(r.agentUsername).toLowerCase().split(/[,;|\s]+/).filter(Boolean);
+              if ((curUserLow && uList.includes(curUserLow)) || (curIdLow && uList.includes(curIdLow))) return true;
+            }
+            return false;
+          });
+        }
+        effectiveRouteId = myRoute ? myRoute.id : activeRouteId;
 
-        if (isIndependentAgent) {
-          capitalAsignadoAUsar = 0;
-          recaudoAUsar = 0;
-          usoCapitalAutorizado = false;
-          nuevoRemanente = Math.max(0, capitalDisponibleTotal - montoFisicoDesembolsar);
-          nuevoDisponibleTotal = nuevoRemanente;
-          const nuevoDisponibleFmt = nuevoDisponibleTotal.toLocaleString('es-CO');
-          const saldoAntFmt = saldoAnteriorRenov.toLocaleString('es-CO');
-          const retencionesTxt = retencionesRenov > 0 ? ` | retenciones: $ ${retencionesRenov.toLocaleString('es-CO')}` : '';
-
-          modalText = isRenov
-            ? `Estás otorgando una renovación por $ ${montoTotalFmt} (saldo anterior descontado: $ ${saldoAntFmt}${retencionesTxt} | efectivo neto a entregar: $ ${desembolsoFisicoFmt}). Capital en caja actual: $ ${capDisponibleFmt}. Se descontarán únicamente $ ${desembolsoFisicoFmt} netos de tu caja. Te quedará un Capital en Caja de $ ${nuevoDisponibleFmt}.`
-            : `Estás otorgando un nuevo crédito por $ ${montoTotalFmt} (efectivo neto a entregar: $ ${desembolsoFisicoFmt}). Capital en caja actual: $ ${capDisponibleFmt}. Te quedará un Capital en Caja de $ ${nuevoDisponibleFmt}.`;
+        // Consulta directa, numérica y en tiempo real del saldo de caja (reutiliza fondosInfoPre si acaba de ser consultado)
+        let capitalAsignadoRemanente = 0;
+        if (preFetchedFondosInfo && effectiveRouteId && String(preFetchedFondosInfo.routeId || effectiveRouteId) === String(effectiveRouteId)) {
+          fondosInfo = preFetchedFondosInfo;
+          capitalAsignadoRemanente = Math.max(0, Math.round(Number(preFetchedFondosInfo.capitalAsignadoRemanente) || 0));
+          recaudoDisponibleHoy = Math.max(0, Math.round(Number(preFetchedFondosInfo.recaudoDisponibleHoy) || 0));
         } else {
+          const fondosDetallados = await this.getSaldoCajaRealAgente(effectiveRouteId, currentUser, { forceRefresh: true });
+          if (!effectiveRouteId) {
+            effectiveRouteId = (fondosDetallados.route && fondosDetallados.route.id)
+              || (fondosDetallados.fondosInfo && fondosDetallados.fondosInfo.routeId)
+              || null;
+          }
+          capitalAsignadoRemanente = Math.max(0, Math.round(Number(fondosDetallados.capitalAsignadoRemanente) || 0));
+          recaudoDisponibleHoy = Math.max(0, Math.round(Number(fondosDetallados.recaudoDisponibleHoy) || 0));
+          fondosInfo = (fondosDetallados && fondosDetallados.fondosInfo && Object.keys(fondosDetallados.fondosInfo).length > 0)
+            ? fondosDetallados.fondosInfo
+            : {};
+          if (!fondosInfo.shiftDateStr) {
+            try {
+              if (window.BulaPayDB && typeof window.BulaPayDB.getDobleFuenteFondos === 'function') {
+                fondosInfo = await window.BulaPayDB.getDobleFuenteFondos(effectiveRouteId, currentUser, true) || {};
+              }
+            } catch (_) {}
+          }
+        }
+
+        // Regla BulaPay: Mientras exista capital asignado (>0), NO sumar el recaudo del día al Capital Disponible.
+        // Solo cuando el capital asignado llega a $0 pasa a utilizar/mostrar el recaudo del día.
+        const capitalDisponibleTotal = capitalAsignadoRemanente > 0 ? capitalAsignadoRemanente : recaudoDisponibleHoy;
+        nuevoRemanente = capitalAsignadoRemanente;
+
+        // Si el monto de la operación es $0
+        if (montoValidar <= 0) {
+          console.log(`[BulaPay] Préstamo / Renovación sin requerimiento de desembolso en caja: $0`);
+        }
+        // VALIDACIÓN UNIFICADA (Agente de Ruta): prioridad 1) capital_asignado_restante, 2) recaudo_del_dia_en_mano.
+        else if (capitalDisponibleTotal >= montoValidar) {
+          const montoTotalFmt = montoRenovacion.toLocaleString('es-CO');
+          const desembolsoFisicoFmt = montoFisicoDesembolsar.toLocaleString('es-CO');
+          const capDisponibleFmt = capitalDisponibleTotal.toLocaleString('es-CO');
+
           capitalAsignadoAUsar = Math.min(capitalAsignadoRemanente, montoValidar);
           recaudoAUsar = Math.max(0, montoValidar - capitalAsignadoAUsar);
           usoCapitalAutorizado = capitalAsignadoAUsar > 0;
           nuevoRemanente = Math.max(0, capitalAsignadoRemanente - capitalAsignadoAUsar);
           const nuevoRecaudoDisponible = Math.max(0, recaudoDisponibleHoy + saldoAnteriorRenov - recaudoAUsar);
-          nuevoDisponibleTotal = nuevoRemanente > 0 ? nuevoRemanente : nuevoRecaudoDisponible;
+          const nuevoDisponibleTotal = nuevoRemanente > 0 ? nuevoRemanente : nuevoRecaudoDisponible;
 
           const recaudoRetencionesFmt = (saldoAnteriorRenov + retencionesRenov).toLocaleString('es-CO');
           const nuevoDisponibleFmt = nuevoDisponibleTotal.toLocaleString('es-CO');
 
+          let detalleFuente = '';
           if (capitalAsignadoAUsar > 0 && recaudoAUsar > 0) {
             detalleFuente = `Se descontarán $ ${capitalAsignadoAUsar.toLocaleString('es-CO')} de tu capital asignado (quedará en $ 0) y $ ${recaudoAUsar.toLocaleString('es-CO')} de tu recaudo del día en mano.`;
           } else if (capitalAsignadoAUsar > 0) {
@@ -6378,32 +6392,62 @@ const agentModule = {
             detalleFuente = `Tu capital asignado está en $ 0; se descontarán $ ${recaudoAUsar.toLocaleString('es-CO')} de tu recaudo del día en mano ($ ${recaudoDisponibleHoy.toLocaleString('es-CO')} disponible).`;
           }
 
-          modalText = isRenov
+          const modalText = isRenov
             ? `Estás otorgando una renovación por $ ${montoTotalFmt} (efectivo físico al cliente: $ ${desembolsoFisicoFmt} | recaudo y retenciones al supervisor: $ ${recaudoRetencionesFmt}). Capital disponible en caja: $ ${capDisponibleFmt}. ${detalleFuente} Te quedará un disponible en caja de $ ${nuevoDisponibleFmt}.`
             : `Estás otorgando un nuevo crédito por $ ${montoTotalFmt} con capital disponible en caja de $ ${capDisponibleFmt}. ${detalleFuente} Te quedará un disponible en caja de $ ${nuevoDisponibleFmt}.`;
-        }
 
-        let isAccepted = false;
-        if (typeof Swal !== 'undefined') {
-          const resSwal = await Swal.fire({
-            title: '💡 Desembolso de Crédito desde Caja',
-            text: modalText,
-            icon: 'info',
-            showCancelButton: true,
-            confirmButtonText: 'Aceptar y Desembolsar',
-            cancelButtonText: 'Cancelar',
-            confirmButtonColor: '#10b981',
-            cancelButtonColor: '#ef4444',
-            background: '#0f172a',
-            color: '#fff',
-            reverseButtons: true
-          });
-          isAccepted = resSwal.isConfirmed;
-        } else {
-          isAccepted = window.confirm(`💡 Desembolso de Crédito: ${modalText}`);
-        }
+          let isAccepted = false;
+          if (typeof Swal !== 'undefined') {
+            const resSwal = await Swal.fire({
+              title: '💡 Desembolso de Crédito desde Caja',
+              text: modalText,
+              icon: 'info',
+              showCancelButton: true,
+              confirmButtonText: 'Aceptar y Desembolsar',
+              cancelButtonText: 'Cancelar',
+              confirmButtonColor: '#10b981',
+              cancelButtonColor: '#ef4444',
+              background: '#0f172a',
+              color: '#fff',
+              reverseButtons: true
+            });
+            isAccepted = resSwal.isConfirmed;
+          } else {
+            isAccepted = window.confirm(`💡 Desembolso de Crédito: ${modalText}`);
+          }
 
-        if (!isAccepted) {
+          if (!isAccepted) {
+            if (btnGuardar) {
+              btnGuardar.disabled = false;
+              btnGuardar.innerText = btnGuardar.dataset.originalText || 'Guardar Cliente';
+            }
+            this.isRegisteringClient = false;
+            return;
+          }
+
+          console.log(`[BulaPay] Desembolso autorizado: monto=$${montoValidar.toLocaleString('es-CO')} (asignado=$${capitalAsignadoAUsar.toLocaleString('es-CO')}, recaudo=$${recaudoAUsar.toLocaleString('es-CO')}) -> nuevo disponible=$${nuevoDisponibleTotal.toLocaleString('es-CO')}`);
+        }
+        // Fondos insuficientes reales: capital_asignado_restante + recaudo_del_dia_en_mano < montoValidar
+        else {
+          const faltante = Math.max(0, montoValidar - capitalDisponibleTotal);
+          const msgBloqueo = capitalAsignadoRemanente > 0
+            ? `Tu Capital Asignado disponible es de $${capitalAsignadoRemanente.toLocaleString('es-CO')}, insuficiente para desembolsar $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}). Solicita capital al supervisor.`
+            : `Tu Capital Disponible (Recaudo del día) es de $${recaudoDisponibleHoy.toLocaleString('es-CO')} (Capital asignado: $0), insuficiente para desembolsar $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}). Recauda más cuotas o solicita capital al supervisor.`;
+
+          if (typeof Swal !== 'undefined') {
+            await Swal.fire({
+              icon: 'warning',
+              title: '⚠️ Fondos insuficientes',
+              text: msgBloqueo,
+              confirmButtonColor: '#ef4444',
+              confirmButtonText: 'Entendido',
+              background: '#0f172a',
+              color: '#fff'
+            });
+          } else {
+            alert(`⚠️ Fondos insuficientes: ${msgBloqueo}`);
+          }
+
           if (btnGuardar) {
             btnGuardar.disabled = false;
             btnGuardar.innerText = btnGuardar.dataset.originalText || 'Guardar Cliente';
@@ -6411,38 +6455,6 @@ const agentModule = {
           this.isRegisteringClient = false;
           return;
         }
-
-        console.log(`[BulaPay] Desembolso autorizado: monto=$${montoValidar.toLocaleString('es-CO')} (asignado=$${capitalAsignadoAUsar.toLocaleString('es-CO')}, recaudo=$${recaudoAUsar.toLocaleString('es-CO')}) -> nuevo disponible=$${nuevoDisponibleTotal.toLocaleString('es-CO')}`);
-      }
-      // Fondos insuficientes reales: capital_asignado_restante + recaudo_del_dia_en_mano < montoValidar
-      else {
-        const faltante = Math.max(0, montoValidar - capitalDisponibleTotal);
-        const msgBloqueo = isIndependentAgent
-          ? `Tu Capital en Caja actual es de $${capitalDisponibleTotal.toLocaleString('es-CO')}, insuficiente para el desembolso neto de $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}).`
-          : (capitalAsignadoRemanente > 0
-            ? `Tu Capital Asignado disponible es de $${capitalAsignadoRemanente.toLocaleString('es-CO')}, insuficiente para desembolsar $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}). Solicita capital al supervisor.`
-            : `Tu Capital Disponible (Recaudo del día) es de $${recaudoDisponibleHoy.toLocaleString('es-CO')} (Capital asignado: $0), insuficiente para desembolsar $${montoValidar.toLocaleString('es-CO')} (faltan $${faltante.toLocaleString('es-CO')}). Recauda más cuotas o solicita capital al supervisor.`);
-
-        if (typeof Swal !== 'undefined') {
-          await Swal.fire({
-            icon: 'warning',
-            title: '⚠️ Fondos insuficientes',
-            text: msgBloqueo,
-            confirmButtonColor: '#ef4444',
-            confirmButtonText: 'Entendido',
-            background: '#0f172a',
-            color: '#fff'
-          });
-        } else {
-          alert(`⚠️ Fondos insuficientes: ${msgBloqueo}`);
-        }
-
-        if (btnGuardar) {
-          btnGuardar.disabled = false;
-          btnGuardar.innerText = btnGuardar.dataset.originalText || 'Guardar Cliente';
-        }
-        this.isRegisteringClient = false;
-        return;
       }
 
       const emailEl = document.getElementById('new-client-email');
@@ -6482,7 +6494,14 @@ const agentModule = {
         status: this.isRenewalMode ? 'ACTIVO POR RENOVACION' : 'Activo'
       };
 
-      const persistCapitalDeductionIfNeeded = async () => {
+      saveOpts = {
+        skipBlacklistCheck: true,
+        existingClientChecked: true,
+        existingClient: existing || null,
+        isIndependentAgent
+      };
+
+      persistCapitalDeductionIfNeeded = async () => {
         if (!capitalDescontadoEnTransaccion) {
           capitalDescontadoEnTransaccion = true;
           if (!isIndependentAgent && usoCapitalAutorizado && capitalAsignadoAUsar > 0) {
@@ -6503,28 +6522,52 @@ const agentModule = {
           } else if ((isIndependentAgent || recaudoAUsar > 0) && window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
             window.BulaPayDB.invalidateCache();
           }
-          await this.updateAgentHeaderCapital(true);
-          if (typeof this.updateRegisterPanelCashIndicator === 'function') {
-            await this.updateRegisterPanelCashIndicator(true);
-          }
         }
+      };
+
+      // Refresco de clientes, totales de ruta y métricas de caja en SEGUNDO PLANO (sin bloquear el modal "Registro Exitoso")
+      triggerPostSaveBackgroundRefresh = (savedPayload) => {
+        Promise.resolve()
+          .then(async () => {
+            await persistCapitalDeductionIfNeeded();
+            const bgTasks = [];
+            if (typeof this.updateRouteTracking === 'function') {
+              bgTasks.push(Promise.resolve(this.updateRouteTracking()).catch(() => {}));
+            }
+            const hasPrivateDashboard = !!document.getElementById('private-panel-capital');
+            if (hasPrivateDashboard && typeof this.renderFinancialDashboard === 'function') {
+              // renderFinancialDashboard actualiza panel privado y llama internamente a updateCashViews (header + indicador)
+              bgTasks.push(Promise.resolve(this.renderFinancialDashboard()).catch(() => {}));
+            } else if (typeof this.updateCashViews === 'function') {
+              bgTasks.push(Promise.resolve(this.updateCashViews()).catch(() => {}));
+            } else {
+              if (typeof this.updateAgentHeaderCapital === 'function') {
+                bgTasks.push(Promise.resolve(this.updateAgentHeaderCapital(true)).catch(() => {}));
+              }
+              if (typeof this.updateRegisterPanelCashIndicator === 'function') {
+                bgTasks.push(Promise.resolve(this.updateRegisterPanelCashIndicator(true)).catch(() => {}));
+              }
+            }
+            if (typeof this.sendWelcomeEmail === 'function') {
+              bgTasks.push(Promise.resolve(this.sendWelcomeEmail(savedPayload)).catch(() => {}));
+            }
+            await Promise.allSettled(bgTasks);
+          })
+          .catch((bgErr) => {
+            console.warn('[BulaPay] Aviso en refresco en segundo plano tras registro:', bgErr);
+          });
       };
 
       console.log('Intentando enviar a Supabase la tabla clients...', payload);
 
       let savedResult;
       if (existing || this.isRenewalMode) {
-        savedResult = await window.BulaPayDB.registerCreditToExistingClient(payload);
+        savedResult = await window.BulaPayDB.registerCreditToExistingClient(payload, saveOpts);
       } else {
-        savedResult = await window.BulaPayDB.saveClient(payload);
+        savedResult = await window.BulaPayDB.saveClient(payload, saveOpts);
       }
       console.log('Guardado exitoso:', savedResult);
       this.currentClient = { ...payload, ...(savedResult || {}) };
-
-      // Registrar el uso de Capital Asignado Remanente UNA SOLA VEZ por transacción
-      await persistCapitalDeductionIfNeeded();
-
-      // v160: Sin alteraciones automáticas en caja_movimientos durante renovación
 
       // Garantizar que no quede ninguna alerta de duplicado previa visible en el DOM tras la inserción exitosa
       if (typeof Swal !== 'undefined' && Swal.isVisible()) {
@@ -6537,43 +6580,27 @@ const agentModule = {
       this.currentRenewalCartonId = null;
       this.currentRenewalNumeroCarton = null;
 
-      // Actualización de la Interfaz (Refetch) para el contador y métricas financieras
-      if (typeof this.updateRouteTracking === 'function') {
-        this.updateRouteTracking();
-      }
-      await this.updateCashViews();
-      await this.renderFinancialDashboard();
-      if (typeof this.updateRegisterPanelCashIndicator === 'function') {
-        await this.updateRegisterPanelCashIndicator(true);
-      }
-
-      // Envío de email de bienvenida (Resend placeholder)
-      this.sendWelcomeEmail(payload);
-
       // Resetear formulario
       if (this.formRegisterClient) this.formRegisterClient.reset();
 
-      // Mostrar modal obligatorio SMS
+      // Abrir de inmediato el modal "Registro Exitoso" apenas Supabase confirma el guardado
       this.showMandatorySmsPrompt(payload, 'register');
+
+      // Refrescar lista de clientes, totales de ruta y métricas de caja en segundo plano sin await bloqueante
+      triggerPostSaveBackgroundRefresh(payload);
     } catch (err) {
       console.error('Error durante la inserción del cliente:', err);
       const dupMsg = window.BulaPayDB.getClientDuplicationMessage(err);
       if (dupMsg === 'DUPLICATE_CEDULA' || dupMsg === 'DUPLICATE_DATA') {
         if (this.isRenewalMode) {
           try {
-            const updatedPayload = await window.BulaPayDB.registerCreditToExistingClient(payload);
+            const updatedPayload = await window.BulaPayDB.registerCreditToExistingClient(payload, saveOpts);
             this.currentClient = { ...payload, ...(updatedPayload || {}) };
-            await persistCapitalDeductionIfNeeded();
-            if (typeof this.updateRouteTracking === 'function') {
-              this.updateRouteTracking();
-            }
-            await this.updateCashViews();
-            await this.renderFinancialDashboard();
-            this.sendWelcomeEmail(updatedPayload);
             if (this.formRegisterClient) this.formRegisterClient.reset();
             this.setRenewalMode(false);
             this.currentRenewalOutstanding = 0;
             this.showMandatorySmsPrompt(updatedPayload, 'register');
+            triggerPostSaveBackgroundRefresh(updatedPayload);
             return;
           } catch (renewErr) {
             console.error('Error en renovación fallback:', renewErr);
@@ -6594,20 +6621,13 @@ const agentModule = {
             if (result.isConfirmed) {
               try {
                 // Paso 1 y 2: Registrar Crédito y Actualizar Cliente
-                const updatedPayload = await window.BulaPayDB.registerCreditToExistingClient(payload);
+                const updatedPayload = await window.BulaPayDB.registerCreditToExistingClient(payload, saveOpts);
                 this.currentClient = updatedPayload;
-                await persistCapitalDeductionIfNeeded();
-                await this.updateCashViews();
-                await this.renderFinancialDashboard();
-                
-                if (typeof this.updateRouteTracking === 'function') {
-                  this.updateRouteTracking();
-                }
-                this.sendWelcomeEmail(updatedPayload);
                 if (this.formRegisterClient) this.formRegisterClient.reset();
                 
-                // Paso 3: Disparar SMS obligatorio
+                // Paso 3: Disparar modal "Registro Exitoso" inmediatamente y refrescar en segundo plano
                 this.showMandatorySmsPrompt(updatedPayload, 'register');
+                triggerPostSaveBackgroundRefresh(updatedPayload);
               } catch (error) {
                 // Paso 4: Manejo de Errores Transparente
                 const errorMsg = error.message || 'Error desconocido';
@@ -6630,17 +6650,11 @@ const agentModule = {
           });
         } else {
           if (await window.showCrediConfirm(warningMsg, "BulaPay")) {
-            window.BulaPayDB.registerCreditToExistingClient(payload).then(async (updatedPayload) => {
+            window.BulaPayDB.registerCreditToExistingClient(payload, saveOpts).then((updatedPayload) => {
               this.currentClient = updatedPayload;
-              await persistCapitalDeductionIfNeeded();
-              await this.updateCashViews();
-              await this.renderFinancialDashboard();
-              if (typeof this.updateRouteTracking === 'function') {
-                this.updateRouteTracking();
-              }
-              this.sendWelcomeEmail(updatedPayload);
               if (this.formRegisterClient) this.formRegisterClient.reset();
               this.showMandatorySmsPrompt(updatedPayload, 'register');
+              triggerPostSaveBackgroundRefresh(updatedPayload);
             }).catch(error => {
               const errorMsg = error.message || 'Error desconocido';
               const errorDetails = error.details || '';
