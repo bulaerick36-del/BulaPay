@@ -8776,6 +8776,26 @@ return {
       }
     }
 
+    // 1.5 Si el cartón tiene cuotas con fechas reprogramadas (ej. tras Pago Masivo), respetar la nueva fecha fin
+    if (!fechaFinPlazo) {
+      const rawCuotas = client.cuotas || client.cuotas_json || null;
+      if (rawCuotas) {
+        try {
+          const parsedCuotas = typeof rawCuotas === 'string' ? JSON.parse(rawCuotas) : rawCuotas;
+          if (Array.isArray(parsedCuotas) && parsedCuotas.length > 0) {
+            const lastCuota = parsedCuotas.find(c => Number(c?.numero || c?.cuota || c?.installmentNumber) === totalInstallmentsCount) || parsedCuotas[parsedCuotas.length - 1];
+            const rawLastDue = lastCuota?.fecha_vencimiento || lastCuota?.fecha_programada || lastCuota?.due_date || lastCuota?.dueDate || null;
+            if (rawLastDue) {
+              const cleanLastDue = String(rawLastDue).trim().split('T')[0];
+              if (/^\d{4}-\d{2}-\d{2}$/.test(cleanLastDue)) {
+                fechaFinPlazo = this.parseLocalCartonDate(cleanLastDue);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
     // 2. Si no hay dailyStatusList pero sí tenemos startDate (fecha_apertura), calculamos exactamente el plazo de las 30 cuotas (saltando domingos)
     if (!fechaFinPlazo && startDate) {
       fechaFinPlazo = this.calculateCartonDueDate(startDate, totalInstallmentsCount);
@@ -8859,6 +8879,28 @@ return {
     let maxPaymentDateStr = null;
 
     const pendingRecordsMap = new Map();
+
+    // Leer fechas de vencimiento reprogramadas desde el arreglo cuotas del cartón (ej. tras Pago Masivo)
+    const scheduledCuotasDatesMap = new Map();
+    const rawCartonCuotas = client.cuotas || client.cuotas_json || null;
+    if (rawCartonCuotas) {
+      try {
+        const parsedCuotas = typeof rawCartonCuotas === 'string' ? JSON.parse(rawCartonCuotas) : rawCartonCuotas;
+        if (Array.isArray(parsedCuotas)) {
+          parsedCuotas.forEach(c => {
+            if (!c) return;
+            const cNum = Number(c.numero || c.cuota || c.installmentNumber);
+            const rawDue = c.fecha_vencimiento || c.fecha_programada || c.due_date || c.dueDate || null;
+            if (!isNaN(cNum) && cNum > 0 && rawDue) {
+              const cleanDue = String(rawDue).trim().split('T')[0];
+              if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
+                scheduledCuotasDatesMap.set(cNum, cleanDue);
+              }
+            }
+          });
+        }
+      } catch (_) {}
+    }
 
     if (payments) {
       const clientCedStr = String(client.cedula || client.clientCedula || '').trim();
@@ -8962,8 +9004,19 @@ return {
       let finalDateStr = mathDateStr;
       let finalDateObj = currentDayDate;
 
-      // Usar la fecha explícita si existe en la base de datos ('Pendiente'), siempre que sea >= fecha_creacion + 1 día
-      if (pendingRecordsMap.has(dayNum)) {
+      // Prioridad 1: Fecha explícita/reprogramada guardada en el arreglo cuotas del cartón (ej. tras Pago Masivo)
+      if (scheduledCuotasDatesMap.has(dayNum)) {
+        const savedDateStr = scheduledCuotasDatesMap.get(dayNum);
+        const parts = savedDateStr.split('-');
+        if (parts.length === 3) {
+          const savedObj = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+          if (!isNaN(savedObj.getTime())) {
+            finalDateStr = savedDateStr;
+            finalDateObj = savedObj;
+          }
+        }
+      } else if (pendingRecordsMap.has(dayNum)) {
+        // Usar la fecha explícita si existe en la base de datos ('Pendiente'), siempre que sea >= fecha_creacion + 1 día
         const candidateDateStr = pendingRecordsMap.get(dayNum);
         const parts = String(candidateDateStr || '').split('-');
         if (parts.length === 3) {

@@ -2093,6 +2093,28 @@ const agentModule = {
     const today = new Date();
     const todayZero = new Date(today.getFullYear(), today.getMonth(), today.getDate());
 
+    // Mapa de fechas reprogramadas guardadas en el arreglo cuotas del cartón (ej. tras Pago Masivo)
+    const scheduledDatesMap = new Map();
+    const rawCardCuotas = client.cuotas || client.cuotas_json || null;
+    if (rawCardCuotas) {
+      try {
+        const parsedCardCuotas = typeof rawCardCuotas === 'string' ? JSON.parse(rawCardCuotas) : rawCardCuotas;
+        if (Array.isArray(parsedCardCuotas)) {
+          parsedCardCuotas.forEach(c => {
+            if (!c) return;
+            const cNum = Number(c.numero || c.cuota || c.installmentNumber);
+            const rawDue = c.fecha_vencimiento || c.fecha_programada || c.due_date || c.dueDate || null;
+            if (!isNaN(cNum) && cNum > 0 && rawDue) {
+              const cleanDue = String(rawDue).trim().split('T')[0];
+              if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
+                scheduledDatesMap.set(cNum, cleanDue);
+              }
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
     // Regla Gota a Gota: El conteo de días exigibles empieza a partir de fecha_creacion + 1 día (Día 0 tiene 0 cuotas esperadas)
     let dayCount = 1;
     let cuotaIdx = 1;
@@ -2108,8 +2130,20 @@ const agentModule = {
         continue;
       }
       
-      const dayStr = `${currentDayDate.getFullYear()}-${String(currentDayDate.getMonth() + 1).padStart(2, '0')}-${String(currentDayDate.getDate()).padStart(2, '0')}`;
-      const isPast = currentDayDate < todayZero;
+      let dayStr = `${currentDayDate.getFullYear()}-${String(currentDayDate.getMonth() + 1).padStart(2, '0')}-${String(currentDayDate.getDate()).padStart(2, '0')}`;
+      let effectiveDayDate = currentDayDate;
+      if (scheduledDatesMap.has(cuotaIdx)) {
+        const savedStr = scheduledDatesMap.get(cuotaIdx);
+        const p = savedStr.split('-');
+        if (p.length === 3) {
+          const savedObj = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+          if (!isNaN(savedObj.getTime())) {
+            dayStr = savedStr;
+            effectiveDayDate = savedObj;
+          }
+        }
+      }
+      const isPast = effectiveDayDate < todayZero;
       // Regla estricta: No asumir pagos fantasma en cartón nuevo/renovado si no hay pagos reales registrados
       const hasPaid = paidInstallments.has(cuotaIdx) || (paidInstallments.size > 0 && cuotaIdx <= paidCuotasByBalance);
       
@@ -2273,6 +2307,111 @@ const agentModule = {
     return cuotasActualizadas;
   },
 
+  /**
+   * Retorna el siguiente día hábil (YYYY-MM-DD) después de baseDateStr,
+   * respetando la regla de negocio de BulaPay de saltar domingos (getDay() === 0).
+   */
+  _getNextBusinessDateStr(baseDateStr) {
+    const clean = String(baseDateStr || '').trim().split('T')[0];
+    const parts = clean.split('-');
+    const d = (parts.length === 3)
+      ? new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
+      : new Date();
+    d.setHours(0, 0, 0, 0);
+    do {
+      d.setDate(d.getDate() + 1);
+    } while (d.getDay() === 0);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  },
+
+  /**
+   * Reprograma secuencialmente las fechas de vencimiento de las cuotas pendientes (pagado === false)
+   * después de un Pago Masivo de cuotas adelantadas, arrancando desde el día siguiente hábil a todayStr.
+   */
+  _reschedulePendingCuotasAfterMassPayment(cuotasArray, baselineDailyStatus, paidInMassNumbers, todayStr) {
+    if (!Array.isArray(cuotasArray) || cuotasArray.length === 0) return cuotasArray;
+
+    const baseDateByNum = new Map();
+    const basePaidSet = new Set();
+    if (Array.isArray(baselineDailyStatus)) {
+      baselineDailyStatus.forEach(s => {
+        if (!s || isNaN(Number(s.dayNumber))) return;
+        const num = Number(s.dayNumber);
+        if (s.dateStr) baseDateByNum.set(num, String(s.dateStr).trim().split('T')[0]);
+        if (s.hasPaid === true) basePaidSet.add(num);
+      });
+    }
+
+    const paidInMassSet = new Set(
+      (Array.isArray(paidInMassNumbers) ? paidInMassNumbers : [])
+        .map(n => Number(n))
+        .filter(n => !isNaN(n) && n > 0)
+    );
+
+    // Ordenar cuotas por número ascendente y sincronizar estado pagado + fecha actual de cada cuota
+    cuotasArray.sort((a, b) => Number(a.numero || a.cuota || a.installmentNumber || 0) - Number(b.numero || b.cuota || b.installmentNumber || 0));
+
+    for (const c of cuotasArray) {
+      const num = Number(c.numero || c.cuota || c.installmentNumber);
+      const st = String(c.estado || c.status || '').trim().toLowerCase();
+      const isPaid = c.pagado === true || st === 'pagado' || st === 'pagado masivo' || st === 'completo' || basePaidSet.has(num) || paidInMassSet.has(num);
+      if (isPaid) {
+        c.pagado = true;
+        if (!st || st === 'pendiente') {
+          c.estado = 'pagado';
+          c.status = 'pagado';
+        }
+      } else {
+        c.pagado = false;
+      }
+
+      const rawExisting = c.fecha_vencimiento || c.fecha_programada || c.due_date || baseDateByNum.get(num) || null;
+      if (rawExisting) {
+        const cleanExisting = String(rawExisting).trim().split('T')[0];
+        if (/^\d{4}-\d{2}-\d{2}$/.test(cleanExisting)) {
+          c.fecha_vencimiento = cleanExisting;
+          c.fecha_programada = cleanExisting;
+        }
+      }
+    }
+
+    const firstNextBusinessDay = this._getNextBusinessDateStr(todayStr);
+
+    // Cuotas pendientes futuras (no atrasadas al día de hoy) candidatas a acortar su calendario
+    const pendingFutureCuotas = cuotasArray.filter(c => {
+      if (c.pagado === true) return false;
+      const curDate = String(c.fecha_vencimiento || c.fecha_programada || '').trim().split('T')[0];
+      return !curDate || curDate > todayStr;
+    });
+
+    if (pendingFutureCuotas.length === 0) return cuotasArray;
+
+    // Verificar si hubo cuotas adelantadas en este Pago Masivo o si existe un hueco calendario (> mañana hábil)
+    const paidAnyFutureQuota = Array.from(paidInMassSet).some(num => {
+      const d = baseDateByNum.get(num);
+      return Boolean(d && d > todayStr);
+    });
+    const firstPendingDate = String(pendingFutureCuotas[0].fecha_vencimiento || pendingFutureCuotas[0].fecha_programada || '').trim().split('T')[0];
+    const hasGapToPullForward = Boolean(firstPendingDate && firstPendingDate > firstNextBusinessDay);
+
+    if (!paidAnyFutureQuota && !hasGapToPullForward) {
+      return cuotasArray;
+    }
+
+    let cursorDateStr = todayStr;
+    for (const cuota of pendingFutureCuotas) {
+      cursorDateStr = this._getNextBusinessDateStr(cursorDateStr);
+      cuota.fecha_vencimiento = cursorDateStr;
+      cuota.fecha_programada = cursorDateStr;
+      cuota.reprogramada_pago_masivo = true;
+    }
+
+    return cuotasArray;
+  },
+
   async _insertPaymentsFast(supabase, rowsArray) {
     if (!this._unsupportedPaymentCols) this._unsupportedPaymentCols = new Set();
     const optionalPayCols = ['is_mass_payment', 'liquidado', 'route_id', 'credit_id'];
@@ -2306,7 +2445,7 @@ const agentModule = {
 
   async _updateCartonFast(supabase, cartonId, basePayload) {
     if (!this._unsupportedCartonCols) this._unsupportedCartonCols = new Set();
-    const optionalCartonCols = ['saldo_pendiente', 'cuotas', 'status', 'fecha_cierre', 'liquidation_reason', 'supervisor_atendido', 'updated_at', 'estado'];
+    const optionalCartonCols = ['saldo_pendiente', 'cuotas', 'cuotas_json', 'status', 'fecha_cierre', 'liquidation_reason', 'supervisor_atendido', 'updated_at', 'estado'];
     const payload = { ...basePayload };
     this._unsupportedCartonCols.forEach(col => {
       if (col !== 'outstanding' && col !== 'estado') delete payload[col];
@@ -2884,12 +3023,31 @@ const agentModule = {
         1,
         Math.round(Number(activeCartonDb?.installments_count || this.currentClient?.installmentsCount || this.currentClient?.installments_count || 30))
       );
+      const baselineClientForSchedule = {
+        ...this.currentClient,
+        ...(activeCartonDb || {}),
+        installmentsCount: totalInstallments
+      };
+      const baselineDailyStatus = (Array.isArray(this._lastCobroDailyStatus) && this._lastCobroDailyStatus.length > 0)
+        ? this._lastCobroDailyStatus
+        : (window.BulaPayDB && typeof window.BulaPayDB.getDailyPaymentStatus === 'function'
+            ? window.BulaPayDB.getDailyPaymentStatus(baselineClientForSchedule, Array.isArray(this._lastCobroPayments) ? this._lastCobroPayments : [])
+            : []);
+
       let cuotasActualizadas = this._buildUpdatedCuotasArray(
         activeCartonDb,
         this.currentClient,
         uniqueInstallments.map(c => ({ installmentNumber: Number(c.number), amount: Math.round(Number(c.amount || 0)), isPartial: false })),
         opDateStr,
         { isFinalPayment: false, isMass: true }
+      );
+
+      // Reprogramar fechas de cuotas pendientes tras Pago Masivo de cuotas adelantadas (arrancando desde el día siguiente hábil)
+      cuotasActualizadas = this._reschedulePendingCuotasAfterMassPayment(
+        cuotasActualizadas,
+        baselineDailyStatus,
+        uniqueInstallments.map(c => Number(c.number)),
+        todayStr
       );
 
       const allCuotasPaid = cuotasActualizadas.length >= totalInstallments && cuotasActualizadas.every(c => {
@@ -2974,6 +3132,9 @@ const agentModule = {
         estado: nuevoEstado,
         updated_at: nowIso
       };
+      if (activeCartonDb && Object.prototype.hasOwnProperty.call(activeCartonDb, 'cuotas_json')) {
+        cartonUpdateBase.cuotas_json = cuotasActualizadas;
+      }
       if (isFinalPayment) {
         cartonUpdateBase.status = nuevoEstado;
         cartonUpdateBase.fecha_cierre = nowIso;
@@ -3020,6 +3181,7 @@ const agentModule = {
         ...this.currentClient,
         outstanding: finalOutstanding,
         cuotas: cuotasActualizadas,
+        cuotas_json: cuotasActualizadas,
         totalPagado: Math.round(Number(this.currentClient.totalPagado || 0)) + montoTotalMasivo,
         totalPagadoReal: Math.round(Number(this.currentClient.totalPagadoReal || 0)) + montoTotalMasivo,
         status: isFinalPayment ? 'Liquidado_Pagado' : 'Activo',
