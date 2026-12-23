@@ -14655,17 +14655,31 @@ return {
     try {
       const supabase = await initSupabase();
       if (!supabase) return [];
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('referidos_descuentos')
         .select('*')
-        .eq('estado', 'pendiente')
+        .ilike('estado', 'pendiente')
         .order('fecha_registro', { ascending: false });
+
+      if (error) {
+        console.warn('Aviso consultando referidos_descuentos con order, reintentando sin order:', error.message || error);
+        const fallback = await supabase
+          .from('referidos_descuentos')
+          .select('*')
+          .ilike('estado', 'pendiente');
+        if (!fallback.error) {
+          data = fallback.data;
+          error = null;
+        }
+      }
 
       if (error) {
         console.warn('Aviso consultando referidos_descuentos pendientes:', error.message || error);
         return [];
       }
-      return Array.isArray(data) ? data : [];
+      const rows = Array.isArray(data) ? data : [];
+      console.log(`🔔 [Referidos Superadmin] Solicitudes pendientes obtenidas: ${rows.length}`);
+      return rows;
     } catch (err) {
       console.warn('Error en getPendingReferidosDescuentos:', err);
       return [];

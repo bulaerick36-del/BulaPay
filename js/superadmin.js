@@ -757,19 +757,15 @@ const superadminModule = {
         const rowBg = (idx % 2 === 0) ? '#0f172a' : '#1e293b';
         const ultimoAccesoInfo = this.formatUltimoAcceso(u);
 
-        // Campanita Roja de Referidos Pendientes: EXCLUSIVA para Supervisor y Agente Independiente (nunca Agentes de Ruta)
-        const unameLower = String(u.username || '').trim().toLowerCase();
-        const isReferralEligibleRow = Boolean(
-          window.BulaPayDB &&
-          typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function' &&
-          window.BulaPayDB.getReferralEligibleRoleKey(u)
-        );
-        const userPendingRefs = (isReferralEligibleRow && this._pendingReferralsByUser && unameLower)
-          ? (this._pendingReferralsByUser.get(unameLower) || [])
-          : [];
-        const safeUnameAttr = String(u.username || '').replace(/'/g, "\\'");
-        const redBellHtml = (isReferralEligibleRow && userPendingRefs.length > 0)
-          ? `<button type="button" class="sa-referral-bell-btn" onclick="superadminModule.openReferralApprovalModal('${safeUnameAttr}')" title="🔔 ${userPendingRefs.length} solicitud(es) de descuento por referido pendiente(s) — Clic para revisar y aprobar" style="display: inline-flex; align-items: center; gap: 0.22rem; background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1.5px solid #ef4444; border-radius: 9999px; padding: 0.14rem 0.45rem; font-size: 0.72rem; font-weight: 800; cursor: pointer; box-shadow: 0 0 10px rgba(239, 68, 68, 0.45); line-height: 1; flex-shrink: 0;"><span>🔔</span>${userPendingRefs.length > 1 ? `<span>${userPendingRefs.length}</span>` : ''}</button>`
+        // Campanita de Referidos: EXCLUSIVA para Usuario Supervisor y Agente Independiente (nunca Agentes de Ruta)
+        const isReferralEligibleRow = this._isReferralBellEligibleUser(u);
+        const userPendingRefs = isReferralEligibleRow ? this._getPendingReferralsForUser(u) : [];
+        const safeUnameAttr = String(u.username || u.id || '').replace(/'/g, "\\'");
+        const hasPendingRefs = userPendingRefs.length > 0;
+        const redBellHtml = isReferralEligibleRow
+          ? (hasPendingRefs
+              ? `<button type="button" class="sa-referral-bell-btn sa-referral-bell-btn--pending" onclick="superadminModule.openReferralApprovalModal('${safeUnameAttr}')" title="🔔 ${userPendingRefs.length} solicitud(es) de descuento por referido pendiente(s) — Clic para revisar y aprobar" style="display: inline-flex; align-items: center; gap: 0.24rem; background: rgba(239, 68, 68, 0.24); color: #fecaca; border: 1.5px solid #ef4444; border-radius: 9999px; padding: 0.16rem 0.48rem; font-size: 0.72rem; font-weight: 800; cursor: pointer; box-shadow: 0 0 10px rgba(239, 68, 68, 0.55); line-height: 1; flex-shrink: 0;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#ef4444" stroke="#fca5a5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg><span>${userPendingRefs.length}</span></button>`
+              : `<button type="button" class="sa-referral-bell-btn sa-referral-bell-btn--idle" onclick="superadminModule.openReferralApprovalModal('${safeUnameAttr}')" title="Sin referidos pendientes — Clic para consultar estado de referidos" style="display: inline-flex; align-items: center; justify-content: center; background: rgba(148, 163, 184, 0.1); color: #64748b; border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 9999px; padding: 0.18rem 0.34rem; cursor: pointer; opacity: 0.6; line-height: 1; flex-shrink: 0; transition: opacity 0.2s;" onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.6'"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg></button>`)
           : '';
         const refMetaSubHtml = isReferralEligibleRow && (u.codigo_referido || Number(u.descuento_acumulado_pct || 0) > 0)
           ? `<div style="display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.22rem;">
@@ -843,25 +839,92 @@ const superadminModule = {
   // =========================================================================
   // MÓDULO SUPERADMIN: CAMPANITA ROJA Y APROBACIÓN DE REFERIDOS / DESCUENTOS
   // =========================================================================
+  _isReferralBellEligibleUser(u) {
+    if (!u) return false;
+    if (window.BulaPayDB && typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function') {
+      if (window.BulaPayDB.getReferralEligibleRoleKey(u)) return true;
+    }
+    const rawRole = String(u.role || u.rol || '').trim().toLowerCase();
+    const uname = String(u.username || '').trim().toLowerCase();
+    if (!rawRole || uname === 'admin' || rawRole.includes('superadmin')) return false;
+    if (
+      rawRole === 'agente de ruta' ||
+      rawRole === 'agente_ruta' ||
+      rawRole === 'agent' ||
+      rawRole === 'agente' ||
+      rawRole === 'cobrador'
+    ) {
+      return false;
+    }
+    if (rawRole.includes('comercio') || rawRole.includes('vitrina')) return false;
+    return (
+      rawRole === 'usuario supervisor' ||
+      rawRole === 'supervisor' ||
+      rawRole === 'administrador' ||
+      rawRole === 'administrador de rutas' ||
+      rawRole === 'agente independiente' ||
+      rawRole === 'agente_independiente' ||
+      rawRole === 'independiente' ||
+      (rawRole.includes('supervisor') && !rawRole.includes('superadmin'))
+    );
+  },
+
   _indexPendingReferrals(list) {
     const cleanList = Array.isArray(list) ? list : [];
     this._pendingReferrals = cleanList;
     const byUser = new Map();
-    const pushFor = (rawId, item) => {
-      const k = String(rawId || '').trim().toLowerCase();
+    const byCode = new Map();
+    const pushToMap = (map, rawKey, item, toUpper = false) => {
+      const k = toUpper
+        ? String(rawKey || '').trim().toUpperCase()
+        : String(rawKey || '').trim().toLowerCase();
       if (!k) return;
-      if (!byUser.has(k)) byUser.set(k, []);
-      const arr = byUser.get(k);
+      if (!map.has(k)) map.set(k, []);
+      const arr = map.get(k);
       if (!arr.some(x => String(x.id) === String(item.id))) {
         arr.push(item);
       }
     };
     cleanList.forEach(item => {
-      if (!item || String(item.estado || '').toLowerCase() !== 'pendiente') return;
-      pushFor(item.referidor_id, item);
-      pushFor(item.nuevo_usuario_id, item);
+      if (!item || String(item.estado || '').trim().toLowerCase() !== 'pendiente') return;
+      pushToMap(byUser, item.referidor_id, item, false);
+      pushToMap(byUser, item.nuevo_usuario_id, item, false);
+      pushToMap(byCode, item.codigo_usado, item, true);
     });
     this._pendingReferralsByUser = byUser;
+    this._pendingReferralsByCode = byCode;
+  },
+
+  _getPendingReferralsForUser(u) {
+    if (!u) return [];
+    const matched = [];
+    const seenIds = new Set();
+    const addList = (arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(item => {
+        if (!item) return;
+        const idKey = String(item.id || `${item.referidor_id}_${item.nuevo_usuario_id}_${item.codigo_usado}`);
+        if (seenIds.has(idKey)) return;
+        seenIds.add(idKey);
+        matched.push(item);
+      });
+    };
+
+    if (this._pendingReferralsByUser) {
+      [u.username, u.id, u.user_id, u.documentNumber].forEach(candidate => {
+        const k = String(candidate || '').trim().toLowerCase();
+        if (k && this._pendingReferralsByUser.has(k)) {
+          addList(this._pendingReferralsByUser.get(k));
+        }
+      });
+    }
+    if (this._pendingReferralsByCode && u.codigo_referido) {
+      const codeKey = String(u.codigo_referido).trim().toUpperCase();
+      if (codeKey && this._pendingReferralsByCode.has(codeKey)) {
+        addList(this._pendingReferralsByCode.get(codeKey));
+      }
+    }
+    return matched;
   },
 
   async refreshPendingReferralsUI() {
@@ -906,27 +969,61 @@ const superadminModule = {
       }
     } catch (_) {}
 
-    const pendingList = (this._pendingReferralsByUser && this._pendingReferralsByUser.get(cleanKey)) || [];
+    const allUsers = Array.isArray(this._allLoadedUsers) ? this._allLoadedUsers : [];
+    const targetUserObj = allUsers.find(u =>
+      String(u?.username || '').trim().toLowerCase() === cleanKey ||
+      String(u?.id || '').trim().toLowerCase() === cleanKey
+    ) || { username };
+
+    const pendingList = this._getPendingReferralsForUser(targetUserObj);
     if (pendingList.length === 0) {
       await this.refreshPendingReferralsUI();
-      alert('ℹ️ Este usuario ya no tiene solicitudes de descuento por referido pendientes.');
+      const userCode = targetUserObj?.codigo_referido ? String(targetUserObj.codigo_referido).toUpperCase() : 'Sin código';
+      const accumPct = Math.max(0, Number(targetUserObj?.descuento_acumulado_pct || 0));
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({
+          icon: 'info',
+          title: '🔔 Sin referidos pendientes',
+          html: `
+            <div style="text-align: left; font-size: 0.86rem; color: #e2e8f0; line-height: 1.55;">
+              <p style="margin: 0 0 0.5rem 0;"><strong>Usuario:</strong> ${targetUserObj.name || targetUserObj.username}</p>
+              <p style="margin: 0 0 0.5rem 0;"><strong>Código personal:</strong> <span style="color:#34d399; font-weight:800;">${userCode}</span></p>
+              <p style="margin: 0 0 0.5rem 0;"><strong>Descuento acumulado:</strong> <span style="color:#fbbf24; font-weight:800;">${accumPct}%</span></p>
+              <p style="margin: 0; color:#94a3b8; font-size: 0.8rem;">No hay solicitudes en estado <strong>pendiente</strong> en <code>referidos_descuentos</code> para esta cuenta.</p>
+            </div>
+          `,
+          confirmButtonColor: '#10b981',
+          confirmButtonText: 'Entendido',
+          background: '#0b132b',
+          color: '#ffffff'
+        });
+      } else {
+        alert(`ℹ️ ${targetUserObj.name || username} no tiene referidos pendientes.`);
+      }
       return;
     }
 
-    const allUsers = Array.isArray(this._allLoadedUsers) ? this._allLoadedUsers : [];
-    const findUserObj = async (uname) => {
-      const k = String(uname || '').trim().toLowerCase();
-      let found = allUsers.find(u => String(u?.username || '').trim().toLowerCase() === k) || null;
-      if (!found && window.BulaPayDB && typeof window.BulaPayDB.getUserByUsername === 'function') {
-        try { found = await window.BulaPayDB.getUserByUsername(uname, true, true); } catch (_) {}
+    const findUserObj = async (idOrUsername, fallbackCode = '') => {
+      const k = String(idOrUsername || '').trim().toLowerCase();
+      const codeUpper = String(fallbackCode || '').trim().toUpperCase();
+      let found = allUsers.find(u =>
+        (k && (
+          String(u?.username || '').trim().toLowerCase() === k ||
+          String(u?.id || '').trim().toLowerCase() === k ||
+          String(u?.documentNumber || '').trim().toLowerCase() === k
+        )) ||
+        (codeUpper && String(u?.codigo_referido || '').trim().toUpperCase() === codeUpper)
+      ) || null;
+      if (!found && idOrUsername && window.BulaPayDB && typeof window.BulaPayDB.getUserByUsername === 'function') {
+        try { found = await window.BulaPayDB.getUserByUsername(idOrUsername, true, true); } catch (_) {}
       }
-      return found || { username: uname, name: uname, documentNumber: 'N/A', role: '' };
+      return found || { username: idOrUsername, name: idOrUsername, documentNumber: 'N/A', role: '' };
     };
 
     const cardsHtml = [];
     for (const ref of pendingList) {
       const [referrerUser, newUser] = await Promise.all([
-        findUserObj(ref.referidor_id),
+        findUserObj(ref.referidor_id, ref.codigo_usado),
         findUserObj(ref.nuevo_usuario_id)
       ]);
       const summary = window.BulaPayDB.calculateReferralDiscountSummary(
