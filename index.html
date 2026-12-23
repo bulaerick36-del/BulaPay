@@ -648,6 +648,13 @@
             <input type="password" id="register-password" placeholder="Elige tu contraseña" required autocomplete="new-password">
           </div>
 
+          <!-- 6B. Código de Descuento / Referido (Opcional - Solo Supervisor y Agente Independiente) -->
+          <div class="form-group" id="register-referral-group" style="margin-top: 0.75rem;">
+            <label for="register-referral-code">🎁 Código de descuento / referido (opcional)</label>
+            <input type="text" id="register-referral-code" placeholder="Ej. BULA-ABCD12 (Opcional)" autocomplete="off" style="text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700;">
+            <small id="register-referral-feedback" style="display: none; margin-top: 0.35rem; font-size: 0.76rem; line-height: 1.35; font-weight: 600;"></small>
+          </div>
+
           <!-- 7. Sección Términos y Condiciones -->
           <div class="form-group" style="display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 1rem; margin-bottom: 1rem;">
             <input type="checkbox" id="register-legal" required style="width: 16px; height: 16px; min-height: 16px; min-width: 16px; margin-top: 0.2rem; cursor: pointer; flex-shrink: 0;">
@@ -2341,14 +2348,14 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="js/checkout.js?v=11054"></script>
-  <script src="js/db.js?v=11082"></script>
+  <script src="js/db.js?v=11083"></script>
   <script src="js/ads.js?v=11056"></script>
-  <script src="js/auth.js?v=11080"></script>
-  <script src="js/supervisor.js?v=11082"></script>
+  <script src="js/auth.js?v=11083"></script>
+  <script src="js/supervisor.js?v=11083"></script>
   <script src="js/agent_v6.js?v=11081"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
-  <script src="js/superadmin.js?v=11077"></script>
+  <script src="js/superadmin.js?v=11083"></script>
   <!-- Controlador Principal -->
   <script src="js/app.js?v=11080"></script>
 
@@ -3472,6 +3479,19 @@
               <button type="button" id="btn-toggle-sup-profile-pass" class="sup-profile-eye-btn" onclick="supervisorModule.toggleSupervisorProfilePassword()" title="Mostrar u ocultar contraseña" aria-label="Mostrar u ocultar contraseña">👁️</button>
             </div>
           </div>
+
+          <!-- Código Personal de Referido y Descuento Acumulado (Supervisor) -->
+          <div id="sup-profile-referral-box" style="display: none; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 10px; padding: 0.85rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.45rem;">
+              <label for="sup-profile-referral-code" style="margin: 0; font-size: 0.78rem; font-weight: 800; color: #059669;">🎁 Mi Código de Referido</label>
+              <span id="sup-profile-referral-discount" style="font-size: 0.72rem; font-weight: 800; background: rgba(16, 185, 129, 0.18); color: #047857; padding: 0.18rem 0.5rem; border-radius: 9999px;">0% acumulado</span>
+            </div>
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <input type="text" id="sup-profile-referral-code" readonly style="flex: 1; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;" placeholder="Generando código...">
+              <button type="button" onclick="if(window.authModule) window.authModule.copyMyReferralCode('sup-profile-referral-code')" style="padding: 0.55rem 0.85rem; background: #10b981; color: #ffffff; border: none; border-radius: 8px; font-weight: 700; font-size: 0.78rem; cursor: pointer; white-space: nowrap;">📋 Copiar</button>
+            </div>
+            <small style="display: block; margin-top: 0.4rem; font-size: 0.72rem; color: var(--text-secondary); line-height: 1.35;">Comparte tu código con otros Supervisores o Agentes Independientes: tú ganas <strong>10%</strong> en tu próximo mes y ellos reciben <strong>20%</strong> en su primera cuota.</small>
+          </div>
         </div>
 
         <div class="sup-profile-modal-footer">
@@ -3509,6 +3529,18 @@
           <div class="form-group" style="margin-bottom: 0;">
             <label for="profile-input-role" style="font-size: 0.8rem; margin-bottom: 0.25rem;">Rol de Usuario</label>
             <input type="text" id="profile-input-role" disabled style="padding: 0.5rem 0.75rem; font-size: 0.85rem; background-color: rgba(255,255,255,0.05); border: 1px solid var(--border-color); color: var(--text-muted); border-radius: 8px; width: 100%;">
+          </div>
+          <!-- Código Personal de Referido (visible solo para Agente Independiente / Supervisor, nunca Agente de Ruta) -->
+          <div id="profile-referral-box" style="display: none; background: rgba(234, 179, 8, 0.1); border: 1px solid rgba(234, 179, 8, 0.4); border-radius: 10px; padding: 0.75rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem;">
+              <label for="profile-referral-code" style="margin: 0; font-size: 0.78rem; font-weight: 800; color: #eab308;">🎁 Mi Código de Referido</label>
+              <span id="profile-referral-discount" style="font-size: 0.72rem; font-weight: 800; background: rgba(16, 185, 129, 0.2); color: #34d399; padding: 0.15rem 0.5rem; border-radius: 9999px;">0% acumulado</span>
+            </div>
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <input type="text" id="profile-referral-code" readonly style="flex: 1; padding: 0.5rem 0.75rem; font-size: 0.85rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; background-color: var(--bg-secondary); border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 8px;" placeholder="Generando código...">
+              <button type="button" onclick="if(window.authModule) window.authModule.copyMyReferralCode('profile-referral-code')" style="padding: 0.5rem 0.8rem; background: #10b981; color: #ffffff; border: none; border-radius: 8px; font-weight: 700; font-size: 0.78rem; cursor: pointer; white-space: nowrap;">📋 Copiar</button>
+            </div>
+            <small style="display: block; margin-top: 0.35rem; font-size: 0.72rem; color: var(--text-secondary); line-height: 1.35;">Comparte tu código: ganas <strong>10%</strong> en tu próximo mes y tu referido recibe <strong>20%</strong> en su primera cuota.</small>
           </div>
         </div>
 

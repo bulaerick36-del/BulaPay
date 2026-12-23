@@ -255,6 +255,14 @@ const authModule = {
       }
 
       const docNum = document.getElementById('register-doc-num').value.trim();
+      const referralInputEl = document.getElementById('register-referral-code');
+      const referralFeedbackEl = document.getElementById('register-referral-feedback');
+      const rawReferralCode = referralInputEl ? String(referralInputEl.value || '').trim().toUpperCase() : '';
+      const isReferralEligibleNewUser = Boolean(
+        window.BulaPayDB &&
+        typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function' &&
+        window.BulaPayDB.getReferralEligibleRoleKey(selectedType)
+      );
 
       try {
         // Validar coincidencia exacta de username para evitar bloqueos cruzados
@@ -262,6 +270,32 @@ const authModule = {
         if (existingUser) {
           alert('❌ Este nombre de usuario ya está registrado en BulaPay.');
           return;
+        }
+
+        // Validación opcional del código de referido (solo Supervisor y Agente Independiente)
+        let validatedReferral = null;
+        if (isReferralEligibleNewUser && rawReferralCode) {
+          const refCheck = await window.BulaPayDB.validateReferralCode(rawReferralCode, username);
+          if (!refCheck || !refCheck.valid) {
+            const errReason = (refCheck && refCheck.reason) ? refCheck.reason : 'El código de referido ingresado no es válido.';
+            if (referralFeedbackEl) {
+              referralFeedbackEl.textContent = `⚠️ ${errReason} Puedes corregirlo o borrarlo para continuar sin código.`;
+              referralFeedbackEl.style.color = '#f59e0b';
+              referralFeedbackEl.style.display = 'block';
+            }
+            alert(`⚠️ Código de referido no válido: ${errReason}\n\nCorrige el código o bórralo del campo para continuar tu registro normalmente.`);
+            if (referralInputEl) referralInputEl.focus();
+            return;
+          }
+          validatedReferral = refCheck;
+          if (referralFeedbackEl) {
+            referralFeedbackEl.textContent = `✅ Código válido de ${refCheck.referrer?.name || refCheck.referrer?.username}. Quedará pendiente de aprobación por el administrador.`;
+            referralFeedbackEl.style.color = '#10b981';
+            referralFeedbackEl.style.display = 'block';
+          }
+        } else if (referralFeedbackEl) {
+          referralFeedbackEl.style.display = 'none';
+          referralFeedbackEl.textContent = '';
         }
 
         // Limpiar cualquier sesión o caché local residual antes de crear el nuevo espacio aislado
@@ -279,6 +313,9 @@ const authModule = {
         const acceptationTimestamp = new Date().toISOString();
         const docFormatted = `${docType}: ${docNum}`;
         const signatureHash = 'BULAPAY-SIG-' + Math.random().toString(36).substring(2, 10).toUpperCase() + '-' + Date.now();
+        const personalReferralCode = isReferralEligibleNewUser && window.BulaPayDB && typeof window.BulaPayDB.generatePersonalReferralCode === 'function'
+          ? window.BulaPayDB.generatePersonalReferralCode(username)
+          : null;
 
         const newUser = {
           username,
@@ -302,17 +339,54 @@ const authModule = {
           nombre_firmante: name,
           documento_firmante: docFormatted,
           tipo_documento_firmante: docType,
-          hash_firma_digital: signatureHash
+          hash_firma_digital: signatureHash,
+          ...(isReferralEligibleNewUser ? {
+            codigo_referido: personalReferralCode,
+            descuento_acumulado_pct: 0
+          } : {})
         };
 
         // Guardar usuario en base de datos en espacio 100% independiente sin rutas ni datos heredados
         const savedUser = await window.BulaPayDB.saveUser(newUser);
+        const finalRegisteredUser = savedUser || newUser;
+
+        // Post-registro exclusivo para Supervisor y Agente Independiente:
+        // 1) Registrar canje de código en estado 'pendiente' (si aplicó código válido)
+        // 2) Enviar notificación privada permanente de bienvenida al recién registrado
+        if (isReferralEligibleNewUser) {
+          if (validatedReferral && validatedReferral.referrer && typeof window.BulaPayDB.createReferralRedemption === 'function') {
+            try {
+              await window.BulaPayDB.createReferralRedemption({
+                referrerUser: validatedReferral.referrer,
+                newUser: finalRegisteredUser,
+                codigoUsado: validatedReferral.code
+              });
+            } catch (eRef) {
+              console.warn('Aviso registrando canje de referido:', eRef);
+            }
+          }
+          if (typeof window.BulaPayDB.sendWelcomeReferralNotification === 'function') {
+            try {
+              await window.BulaPayDB.sendWelcomeReferralNotification(finalRegisteredUser);
+            } catch (eWel) {
+              console.warn('Aviso enviando notificación de bienvenida referidos:', eWel);
+            }
+          }
+        }
+
         if (newUser.role === 'Otros (Comercios, Compraventas, Mercados)' || newUser.role === 'Comercio Independiente' || (newUser.role && (newUser.role.toLowerCase().includes('comercio') || newUser.role.toLowerCase().includes('vitrina')))) {
           alert('¡Tu Vitrina Digital ha sido creada y guardada en Neon PostgreSQL!');
+        } else if (validatedReferral) {
+          alert('🎉 Registro exitoso. ¡Bienvenido a BulaPay!\n\n🎁 Tu código de referido fue registrado y quedó pendiente de aprobación por el administrador.');
         } else {
           alert('🎉 Registro exitoso. ¡Bienvenido a BulaPay!');
         }
-        await this.loginUser(savedUser || newUser);
+        if (referralInputEl) referralInputEl.value = '';
+        if (referralFeedbackEl) {
+          referralFeedbackEl.style.display = 'none';
+          referralFeedbackEl.textContent = '';
+        }
+        await this.loginUser(finalRegisteredUser);
       } catch (err) {
         console.error(err);
         alert('❌ Error al registrar usuario.');
@@ -399,6 +473,7 @@ const authModule = {
         else if (currentBulaRole === 'supervisor') regSelect.value = 'Usuario Supervisor';
         else if (currentBulaRole === 'commerce') regSelect.value = 'Otros (Comercios, Compraventas, Mercados)';
       }
+      this.handleRegisterTypeChange();
     }
   },
 
@@ -408,6 +483,33 @@ const authModule = {
     const stdFields = document.getElementById('register-fields-standard');
     const otherFields = document.getElementById('register-fields-others');
     
+    // Mostrar campo opcional de código de referido únicamente para Supervisor y Agente Independiente
+    const refGroup = document.getElementById('register-referral-group');
+    const refInput = document.getElementById('register-referral-code');
+    const refFeedback = document.getElementById('register-referral-feedback');
+    const isRefEligible = window.BulaPayDB && typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function'
+      ? Boolean(window.BulaPayDB.getReferralEligibleRoleKey(type))
+      : (type === 'Usuario Supervisor' || type === 'Agente Independiente');
+    if (refGroup) {
+      refGroup.style.display = isRefEligible ? 'block' : 'none';
+      if (!isRefEligible) {
+        if (refInput) refInput.value = '';
+        if (refFeedback) {
+          refFeedback.style.display = 'none';
+          refFeedback.textContent = '';
+        }
+      }
+    }
+    if (refInput && !refInput.dataset.referralBound) {
+      refInput.dataset.referralBound = 'true';
+      refInput.addEventListener('input', () => {
+        if (!refInput.value.trim() && refFeedback) {
+          refFeedback.style.display = 'none';
+          refFeedback.textContent = '';
+        }
+      });
+    }
+
     if (!stdFields || !otherFields) return;
     
     const stdInputs = stdFields.querySelectorAll('input, select');
@@ -875,10 +977,12 @@ const authModule = {
 
     try {
       // Fetch rápido a la base de datos Supabase
-      const freshUser = await window.BulaPayDB.getUserByUsername(currentUser.username);
-      if (freshUser) {
-        this.populateProfileFields(freshUser);
+      const freshUser = await window.BulaPayDB.getUserByUsername(currentUser.username, false, true);
+      const userObj = freshUser || currentUser;
+      if (window.BulaPayDB && typeof window.BulaPayDB.ensureUserReferralCode === 'function' && window.BulaPayDB.getReferralEligibleRoleKey(userObj)) {
+        await window.BulaPayDB.ensureUserReferralCode(userObj);
       }
+      this.populateProfileFields(userObj);
     } catch (e) {
       console.warn("Fallo al traer datos en tiempo real de Supabase, usando sesión en memoria:", e);
     }
@@ -896,6 +1000,57 @@ const authModule = {
     for (const [id, value] of Object.entries(fields)) {
       const el = document.getElementById(id);
       if (el) el.value = value;
+    }
+
+    // Mostrar código personal de referido únicamente a Supervisor / Agente Independiente (nunca Agente de Ruta)
+    const refBox = document.getElementById('profile-referral-box');
+    const refCodeInput = document.getElementById('profile-referral-code');
+    const refDiscountEl = document.getElementById('profile-referral-discount');
+    const isRefEligible = Boolean(
+      window.BulaPayDB &&
+      typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function' &&
+      window.BulaPayDB.getReferralEligibleRoleKey(user)
+    );
+    if (refBox) {
+      refBox.style.display = isRefEligible ? 'block' : 'none';
+      if (isRefEligible) {
+        if (refCodeInput) refCodeInput.value = user.codigo_referido || 'Generando...';
+        if (refDiscountEl) {
+          const pct = Math.max(0, Number(user.descuento_acumulado_pct || 0));
+          refDiscountEl.textContent = `${pct}% acumulado`;
+        }
+      }
+    }
+  },
+
+  copyMyReferralCode(inputId) {
+    const el = document.getElementById(inputId);
+    const code = el ? String(el.value || '').trim() : '';
+    if (!code || code.toLowerCase().includes('generando')) return;
+    const notifyCopied = () => {
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({
+          toast: true,
+          position: 'top-end',
+          icon: 'success',
+          title: `Código ${code} copiado`,
+          showConfirmButton: false,
+          timer: 2200,
+          background: '#0f172a',
+          color: '#ffffff'
+        });
+      } else {
+        alert(`✅ Código de referido copiado: ${code}`);
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(code).then(notifyCopied).catch(() => {
+        if (el) { el.select(); document.execCommand('copy'); }
+        notifyCopied();
+      });
+    } else {
+      if (el) { el.select(); document.execCommand('copy'); }
+      notifyCopied();
     }
   },
 

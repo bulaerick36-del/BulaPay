@@ -1137,6 +1137,19 @@ const db = {
       }
     }
 
+    // Sistema de Códigos de Referidos: exclusivo para Supervisor y Agente Independiente (nunca Agentes de Ruta)
+    const eligibleReferralRole = this.getReferralEligibleRoleKey ? this.getReferralEligibleRoleKey(user) : null;
+    if (eligibleReferralRole) {
+      if (!user.codigo_referido || !String(user.codigo_referido).trim()) {
+        user.codigo_referido = this.generatePersonalReferralCode(user.username);
+      } else {
+        user.codigo_referido = String(user.codigo_referido).trim().toUpperCase();
+      }
+      if (user.descuento_acumulado_pct === undefined || user.descuento_acumulado_pct === null || isNaN(Number(user.descuento_acumulado_pct))) {
+        user.descuento_acumulado_pct = 0;
+      }
+    }
+
     // Limpiar campos undefined o nulos propensos a romper restricciones FK (como routeId o supervisor)
     const primaryPayload = { ...user };
     if (!primaryPayload.routeId) {
@@ -1178,6 +1191,8 @@ const db = {
       delete fallbackPayload1.subscription_start_date;
       delete fallbackPayload1.fecha_corte;
       delete fallbackPayload1.fecha_vencimiento;
+      delete fallbackPayload1.codigo_referido;
+      delete fallbackPayload1.descuento_acumulado_pct;
 
       const res2 = await supabase
         .from('users')
@@ -13038,14 +13053,15 @@ return {
       try {
         const supabase = await initSupabase();
         if (supabase) {
-          // Limpieza automática en segundo plano de comunicados con más de 48 horas en Supabase (preservando tickets de soporte)
+          // Limpieza automática en segundo plano de comunicados con más de 48 horas en Supabase
+          // (preservando tickets de soporte y notificaciones privadas permanentes de referidos)
           try {
             const cutoffIso = new Date(nowMs - FortyEightHoursMs).toISOString();
             const { error: delErr } = await supabase
               .from('bulapay_notificaciones')
               .delete()
               .lt('created_at', cutoffIso)
-              .or(`categoria.is.null,categoria.neq.${this.SUPPORT_NOTIF_CATEGORY}`);
+              .not('categoria', 'in', `(${this.SUPPORT_NOTIF_CATEGORY},REFERRAL_BIENVENIDA,REFERRAL_DESCUENTO)`);
             if (delErr) console.warn("Aviso al limpiar comunicados con más de 48h:", delErr.message);
           } catch(eClean) {}
 
@@ -13078,15 +13094,24 @@ return {
                 if (String(n.categoria || '').trim().toUpperCase() === this.SUPPORT_NOTIF_CATEGORY) return false;
                 if (String(n.mensaje || '').startsWith(this.SUPPORT_TICKET_PREFIX)) return false;
 
+                const catUpperCheck = String(n.categoria || '').trim().toUpperCase();
+                const isPermanentReferralNotif =
+                  catUpperCheck === 'REFERRAL_BIENVENIDA' ||
+                  catUpperCheck === 'REFERRAL_DESCUENTO';
+
                 // REQUISITO ESTRICTO: Filtrar comunicados con más de 48 horas de antigüedad
+                // (Excluyendo notificaciones privadas permanentes de referidos)
                 const createdAtMs = new Date(n.created_at || 0).getTime();
-                if (createdAtMs && (nowMs - createdAtMs > FortyEightHoursMs)) {
+                if (!isPermanentReferralNotif && createdAtMs && (nowMs - createdAtMs > FortyEightHoursMs)) {
                   return false;
                 }
 
-                // REQUISITO: Alertas de cobro y vencimiento de suscripción son EXCLUSIVAS del supervisor.
-                // Nunca mostrar alertas de días restantes de suscripción ni avisos de cobro preventivo en la vista del agente de ruta.
+                // REQUISITO: Alertas de cobro, suscripción y referidos son EXCLUSIVAS de Supervisor y Agente Independiente.
+                // Nunca mostrarlas en la vista del agente de ruta.
                 if (isAgentUser) {
+                  if (isPermanentReferralNotif) {
+                    return false;
+                  }
                   const catUpper = String(n.categoria || '').toUpperCase();
                   const titleUpper = String(n.titulo || '').toUpperCase();
                   const msgUpper = String(n.mensaje || '').toUpperCase();
@@ -13107,15 +13132,16 @@ return {
                 const targetUser = (n.target_username || n.username) ? String(n.target_username || n.username).toLowerCase().trim() : null;
                 const catLower = String(n.categoria || '').trim().toLowerCase();
                 const isPrivateOperational =
+                  isPermanentReferralNotif ||
                   catLower === 'liquidacion_campo' ||
                   catLower === 'cierre_jornada' ||
                   catLower === 'liquidacion_revisada' ||
                   catLower.includes('cobro') ||
                   catLower.includes('suscripci');
 
-                // Notificaciones operativas/privadas sin destinatario NO deben filtrarse a otros supervisores
+                // Notificaciones operativas/privadas sin destinatario NO deben filtrarse a otros usuarios
                 if (isPrivateOperational && (!targetUser || !currentUsername || targetUser !== currentUsername)) {
-                  if (!(currentUser && (currentUser.username === 'admin' || currentUser.role === 'Superadministrador' || currentUser.role === 'Superadmin'))) {
+                  if (isPermanentReferralNotif || !(currentUser && (currentUser.username === 'admin' || currentUser.role === 'Superadministrador' || currentUser.role === 'Superadmin'))) {
                     return false;
                   }
                 }
@@ -14302,6 +14328,478 @@ return {
     } catch (_) {}
 
     return { newCapital, injectionRecord };
+  },
+
+  // =========================================================================
+  // SISTEMA DE CÓDIGOS DE REFERIDOS Y DESCUENTOS (SUPERVISOR / INDEPENDIENTE)
+  // Exclusivo para Supervisor ($100.000/mes) y Agente Independiente ($50.000/mes)
+  // =========================================================================
+  REFERRAL_WELCOME_CATEGORY: 'REFERRAL_BIENVENIDA',
+  REFERRAL_DISCOUNT_CATEGORY: 'REFERRAL_DESCUENTO',
+
+  getReferralEligibleRoleKey(userOrRole) {
+    if (!userOrRole) return null;
+    const isObj = typeof userOrRole === 'object';
+    const rawRole = String(isObj ? (userOrRole.role || userOrRole.rol || '') : userOrRole).trim();
+    const roleLower = rawRole.toLowerCase();
+    const uname = isObj ? String(userOrRole.username || '').trim().toLowerCase() : '';
+
+    if (uname === 'admin' || roleLower === 'superadministrador' || roleLower === 'superadmin') {
+      return null;
+    }
+    if (
+      roleLower === 'agente de ruta' ||
+      roleLower === 'agente_ruta' ||
+      roleLower === 'agent' ||
+      roleLower === 'agente' ||
+      roleLower === 'cobrador'
+    ) {
+      return null;
+    }
+    if (
+      roleLower === 'otros (comercios, compraventas, mercados)' ||
+      roleLower === 'comercio independiente' ||
+      (roleLower.includes('comercio') && !roleLower.includes('independiente')) ||
+      roleLower.includes('vitrina')
+    ) {
+      return null;
+    }
+    if (
+      roleLower === 'agente independiente' ||
+      roleLower === 'agente_independiente' ||
+      roleLower === 'independiente'
+    ) {
+      return 'agente_independiente';
+    }
+    if (
+      roleLower === 'usuario supervisor' ||
+      roleLower === 'supervisor' ||
+      roleLower === 'administrador' ||
+      roleLower === 'administrador de rutas' ||
+      (roleLower.includes('supervisor') && !roleLower.includes('independiente'))
+    ) {
+      return 'supervisor';
+    }
+    return null;
+  },
+
+  getMonthlyBasePriceForRole(roleOrUser) {
+    const key = (roleOrUser === 'supervisor' || roleOrUser === 'agente_independiente')
+      ? roleOrUser
+      : this.getReferralEligibleRoleKey(roleOrUser);
+    if (key === 'supervisor') return 100000;
+    if (key === 'agente_independiente') return 50000;
+    return 0;
+  },
+
+  calculateReferralDiscountSummary(referrerUser, newUser) {
+    const newRoleKey = this.getReferralEligibleRoleKey(newUser) || (newUser?.rol_nuevo_usuario || 'supervisor');
+    const refRoleKey = this.getReferralEligibleRoleKey(referrerUser) || 'supervisor';
+
+    const newBasePrice = this.getMonthlyBasePriceForRole(newRoleKey);
+    const newDiscountPct = 20;
+    const newDiscountAmount = Math.round(newBasePrice * (newDiscountPct / 100));
+    const newFinalPrice = Math.max(0, newBasePrice - newDiscountAmount);
+
+    const refBasePrice = this.getMonthlyBasePriceForRole(refRoleKey);
+    const refAddedPct = 10;
+    const refCurrentAccumPct = Math.max(0, Number(referrerUser?.descuento_acumulado_pct || 0));
+    const refNewAccumPct = refCurrentAccumPct + refAddedPct;
+    const refAppliedNextCyclePct = Math.min(100, refNewAccumPct);
+    const refOverflowFuturePct = Math.max(0, refNewAccumPct - 100);
+    const refSingleReferralPrice = Math.round(refBasePrice * 0.90);
+    const refNextCycleDiscountAmount = Math.round(refBasePrice * (refAppliedNextCyclePct / 100));
+    const refNextCycleFinalPrice = Math.max(0, refBasePrice - refNextCycleDiscountAmount);
+
+    return {
+      newRoleKey,
+      newRoleLabel: newRoleKey === 'agente_independiente' ? 'Agente Independiente' : 'Supervisor',
+      newBasePrice,
+      newDiscountPct,
+      newDiscountAmount,
+      newFinalPrice,
+      refRoleKey,
+      refRoleLabel: refRoleKey === 'agente_independiente' ? 'Agente Independiente' : 'Supervisor',
+      refBasePrice,
+      refAddedPct,
+      refCurrentAccumPct,
+      refNewAccumPct,
+      refAppliedNextCyclePct,
+      refOverflowFuturePct,
+      refSingleReferralPrice,
+      refNextCycleDiscountAmount,
+      refNextCycleFinalPrice
+    };
+  },
+
+  generatePersonalReferralCode(username = '') {
+    const cleanUser = String(username || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toUpperCase()
+      .slice(0, 4) || 'USER';
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < 4; i++) {
+      suffix += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+    }
+    return `BULA-${cleanUser}${suffix}`;
+  },
+
+  async ensureUserReferralCode(user) {
+    if (!user || !user.username) return null;
+    if (!this.getReferralEligibleRoleKey(user)) return null;
+
+    if (user.codigo_referido && String(user.codigo_referido).trim()) {
+      return String(user.codigo_referido).trim().toUpperCase();
+    }
+
+    const supabase = await initSupabase();
+    const uname = String(user.username).trim();
+
+    // Consultar primero si ya existe en Supabase
+    if (supabase) {
+      try {
+        const { data: fresh } = await supabase
+          .from('users')
+          .select('codigo_referido, descuento_acumulado_pct')
+          .eq('username', uname)
+          .maybeSingle();
+        if (fresh && fresh.codigo_referido && String(fresh.codigo_referido).trim()) {
+          const existingCode = String(fresh.codigo_referido).trim().toUpperCase();
+          user.codigo_referido = existingCode;
+          if (fresh.descuento_acumulado_pct !== undefined && fresh.descuento_acumulado_pct !== null) {
+            user.descuento_acumulado_pct = Number(fresh.descuento_acumulado_pct) || 0;
+          }
+          const cur = this.getCurrentUser();
+          if (cur && String(cur.username || '').toLowerCase() === uname.toLowerCase()) {
+            cur.codigo_referido = existingCode;
+            cur.descuento_acumulado_pct = user.descuento_acumulado_pct || 0;
+            this.setCurrentUser(cur);
+          }
+          return existingCode;
+        }
+      } catch (_) {}
+    }
+
+    // Generar código único y persistirlo en users
+    let generatedCode = this.generatePersonalReferralCode(uname);
+    if (supabase) {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          const { data: clash } = await supabase
+            .from('users')
+            .select('username')
+            .ilike('codigo_referido', generatedCode)
+            .limit(1);
+          if (!clash || clash.length === 0) break;
+          generatedCode = this.generatePersonalReferralCode(uname);
+        } catch (_) {
+          break;
+        }
+      }
+
+      try {
+        const { error: updErr } = await supabase
+          .from('users')
+          .update({ codigo_referido: generatedCode })
+          .eq('username', uname);
+        if (!updErr) {
+          user.codigo_referido = generatedCode;
+          const cur = this.getCurrentUser();
+          if (cur && String(cur.username || '').toLowerCase() === uname.toLowerCase()) {
+            cur.codigo_referido = generatedCode;
+            this.setCurrentUser(cur);
+          }
+        }
+      } catch (eUpd) {
+        console.warn('Aviso al persistir codigo_referido en users:', eUpd);
+      }
+    }
+
+    user.codigo_referido = generatedCode;
+    return generatedCode;
+  },
+
+  async validateReferralCode(rawCode, excludeUsername = '') {
+    const cleanCode = String(rawCode || '').trim().toUpperCase();
+    if (!cleanCode) {
+      return { valid: true, empty: true, code: '', referrer: null, referrerRoleKey: null };
+    }
+
+    try {
+      const supabase = await initSupabase();
+      if (!supabase) {
+        return { valid: false, reason: 'No se pudo conectar con Supabase para validar el código de referido.' };
+      }
+
+      const { data, error } = await supabase
+        .from('users')
+        .select('*')
+        .ilike('codigo_referido', cleanCode)
+        .limit(5);
+
+      if (error) {
+        console.warn('Aviso validando codigo_referido:', error.message || error);
+        return { valid: false, reason: 'No se pudo verificar el código de referido en la base de datos.' };
+      }
+
+      const matched = (data || []).find(u => String(u?.codigo_referido || '').trim().toUpperCase() === cleanCode) || (data && data[0]) || null;
+      if (!matched) {
+        return { valid: false, reason: `El código "${cleanCode}" no existe en BulaPay.` };
+      }
+
+      if (excludeUsername && String(matched.username || '').trim().toLowerCase() === String(excludeUsername).trim().toLowerCase()) {
+        return { valid: false, reason: 'No puedes usar tu propio código de referido.' };
+      }
+
+      const refRoleKey = this.getReferralEligibleRoleKey(matched);
+      if (!refRoleKey) {
+        return { valid: false, reason: 'El código ingresado no pertenece a una cuenta Supervisor ni Agente Independiente.' };
+      }
+
+      // Verificar que la cuenta dueña del código NO esté suspendida por impago
+      const diasInfo = typeof this.getDiasRestantes === 'function'
+        ? this.getDiasRestantes(matched)
+        : { status: 'activo', dias: 30 };
+      const estadoSusLower = String(matched.estado_suscripcion || '').trim().toLowerCase();
+      const isSuspended =
+        matched.bloqueado_por_mora === true ||
+        matched.bloqueado_por_mora === 'true' ||
+        estadoSusLower.includes('suspendid') ||
+        (diasInfo && diasInfo.status === 'suspendido');
+
+      if (isSuspended) {
+        return { valid: false, reason: 'La cuenta dueña de este código se encuentra suspendida por impago.' };
+      }
+
+      return {
+        valid: true,
+        empty: false,
+        code: String(matched.codigo_referido || cleanCode).trim().toUpperCase(),
+        referrer: matched,
+        referrerRoleKey: refRoleKey
+      };
+    } catch (err) {
+      console.error('Error validando código de referido:', err);
+      return { valid: false, reason: 'Ocurrió un error al validar el código de referido.' };
+    }
+  },
+
+  async createReferralRedemption({ referrerUser, newUser, codigoUsado }) {
+    if (!referrerUser || !referrerUser.username || !newUser || !newUser.username) return null;
+    const newRoleKey = this.getReferralEligibleRoleKey(newUser);
+    const refRoleKey = this.getReferralEligibleRoleKey(referrerUser);
+    if (!newRoleKey || !refRoleKey) return null;
+
+    const referidorId = String(referrerUser.username).trim();
+    const nuevoUsuarioId = String(newUser.username).trim();
+    if (referidorId.toLowerCase() === nuevoUsuarioId.toLowerCase()) return null;
+
+    const supabase = await initSupabase();
+    if (!supabase) return null;
+
+    const row = {
+      referidor_id: referidorId,
+      nuevo_usuario_id: nuevoUsuarioId,
+      codigo_usado: String(codigoUsado || referrerUser.codigo_referido || '').trim().toUpperCase(),
+      rol_nuevo_usuario: newRoleKey,
+      estado: 'pendiente',
+      fecha_registro: new Date().toISOString()
+    };
+
+    const { data, error } = await supabase
+      .from('referidos_descuentos')
+      .insert([row])
+      .select();
+
+    if (error) {
+      console.error('❌ Error registrando canje en referidos_descuentos:', error);
+      return null;
+    }
+    return (data && data[0]) ? data[0] : row;
+  },
+
+  async sendPrivateReferralNotification({ targetUsername, titulo, mensaje, categoria = 'REFERRAL_DESCUENTO' }) {
+    const cleanTarget = String(targetUsername || '').trim();
+    if (!cleanTarget || !titulo || !mensaje) return null;
+    try {
+      return await this.saveNotificacion({
+        titulo,
+        mensaje,
+        categoria,
+        target_username: cleanTarget,
+        username: cleanTarget
+      });
+    } catch (err) {
+      console.warn(`Aviso enviando notificación privada de referido a ${cleanTarget}:`, err);
+      return null;
+    }
+  },
+
+  async sendWelcomeReferralNotification(newUser) {
+    if (!newUser || !newUser.username) return null;
+    const roleKey = this.getReferralEligibleRoleKey(newUser);
+    if (!roleKey) return null;
+
+    return await this.sendPrivateReferralNotification({
+      targetUsername: newUser.username,
+      categoria: this.REFERRAL_WELCOME_CATEGORY,
+      titulo: '🎁 ¡Bienvenido a BulaPay! Gana descuentos ilimitados',
+      mensaje: '¡Hola! Gracias por confiar en BulaPay. Te invitamos a obtener y compartir tu código de descuento personal: por cada nuevo amigo (Supervisor o Independiente) que se registre con tu código, tú ganas un 10% de descuento en tu próximo mes y él recibe un 20% en su primera cuota. ¡Compártelo sin límite!'
+    });
+  },
+
+  async getPendingReferidosDescuentos() {
+    try {
+      const supabase = await initSupabase();
+      if (!supabase) return [];
+      const { data, error } = await supabase
+        .from('referidos_descuentos')
+        .select('*')
+        .eq('estado', 'pendiente')
+        .order('fecha_registro', { ascending: false });
+
+      if (error) {
+        console.warn('Aviso consultando referidos_descuentos pendientes:', error.message || error);
+        return [];
+      }
+      return Array.isArray(data) ? data : [];
+    } catch (err) {
+      console.warn('Error en getPendingReferidosDescuentos:', err);
+      return [];
+    }
+  },
+
+  async approveReferralRedemption(redemptionId, referrerUserOverride = null, newUserOverride = null) {
+    if (!redemptionId) throw new Error('ID de solicitud de referido inválido.');
+    const supabase = await initSupabase();
+    if (!supabase) throw new Error('No se pudo conectar con Supabase.');
+
+    const { data: refRow, error: fetchErr } = await supabase
+      .from('referidos_descuentos')
+      .select('*')
+      .eq('id', redemptionId)
+      .maybeSingle();
+
+    if (fetchErr || !refRow) {
+      throw new Error('No se encontró la solicitud de descuento en referidos_descuentos.');
+    }
+    if (String(refRow.estado || '').toLowerCase() !== 'pendiente') {
+      throw new Error(`Esta solicitud ya fue procesada (estado actual: ${refRow.estado}).`);
+    }
+
+    const referidorId = String(refRow.referidor_id || '').trim();
+    const nuevoUsuarioId = String(refRow.nuevo_usuario_id || '').trim();
+    const codigoUsado = String(refRow.codigo_usado || '').trim().toUpperCase();
+    const nowIso = new Date().toISOString();
+
+    // Obtener perfiles actualizados de dueño del código y nuevo cliente
+    let referrerUser = referrerUserOverride;
+    let newUser = newUserOverride;
+    try {
+      const { data: usersData } = await supabase
+        .from('users')
+        .select('*')
+        .in('username', [referidorId, nuevoUsuarioId]);
+      if (Array.isArray(usersData)) {
+        const foundRef = usersData.find(u => String(u.username || '').toLowerCase() === referidorId.toLowerCase());
+        const foundNew = usersData.find(u => String(u.username || '').toLowerCase() === nuevoUsuarioId.toLowerCase());
+        if (foundRef) referrerUser = foundRef;
+        if (foundNew) newUser = foundNew;
+      }
+    } catch (_) {}
+
+    const currentAccumPct = Math.max(0, Number(referrerUser?.descuento_acumulado_pct || 0));
+    const newAccumPct = currentAccumPct + 10;
+
+    // 1. Marcar canje como aprobado
+    let { error: updRefErr } = await supabase
+      .from('referidos_descuentos')
+      .update({ estado: 'aprobado', fecha_resolucion: nowIso })
+      .eq('id', redemptionId)
+      .eq('estado', 'pendiente');
+
+    if (updRefErr && String(updRefErr.message || '').toLowerCase().includes('fecha_resolucion')) {
+      const retry = await supabase
+        .from('referidos_descuentos')
+        .update({ estado: 'aprobado' })
+        .eq('id', redemptionId)
+        .eq('estado', 'pendiente');
+      updRefErr = retry.error;
+    }
+    if (updRefErr) {
+      throw new Error(`No se pudo aprobar la solicitud: ${updRefErr.message}`);
+    }
+
+    // 2. Sumar +10% al descuento_acumulado_pct del dueño del código
+    const { error: updUserErr } = await supabase
+      .from('users')
+      .update({ descuento_acumulado_pct: newAccumPct })
+      .eq('username', referidorId);
+
+    if (updUserErr) {
+      throw new Error(`Se aprobó el registro pero falló la actualización del descuento acumulado: ${updUserErr.message}`);
+    }
+
+    const nombreNuevo = String(newUser?.name || nuevoUsuarioId).trim();
+    const nombreReferidor = String(referrerUser?.name || referidorId).trim();
+
+    // 3. Notificación privada al dueño del código (+10%)
+    await this.sendPrivateReferralNotification({
+      targetUsername: referidorId,
+      categoria: this.REFERRAL_DISCOUNT_CATEGORY,
+      titulo: '🎉 ¡Descuento del 10% aprobado!',
+      mensaje: `¡Felicidades! Obtuviste un 10% de descuento con tu código ${codigoUsado} usado por ${nombreNuevo}. Tu próximo mes te saldrá con descuento.`
+    });
+
+    // 4. Notificación privada al nuevo cliente (20% en su primera cuota)
+    await this.sendPrivateReferralNotification({
+      targetUsername: nuevoUsuarioId,
+      categoria: this.REFERRAL_DISCOUNT_CATEGORY,
+      titulo: '🎉 ¡Descuento del 20% aprobado en tu primera cuota!',
+      mensaje: `¡Felicidades! Obtuviste un 20% de descuento en tu primera cuota con el código ${codigoUsado} de ${nombreReferidor}. Obtén tu propio código y compártelo: ¡gana un 10% ilimitado por cada referido!`
+    });
+
+    this.invalidateCache();
+    return {
+      ok: true,
+      redemptionId,
+      referidorId,
+      nuevoUsuarioId,
+      codigoUsado,
+      newAccumPct,
+      summary: this.calculateReferralDiscountSummary(
+        { ...(referrerUser || { username: referidorId }), descuento_acumulado_pct: currentAccumPct },
+        newUser || { username: nuevoUsuarioId, rol_nuevo_usuario: refRow.rol_nuevo_usuario }
+      )
+    };
+  },
+
+  async rejectReferralRedemption(redemptionId) {
+    if (!redemptionId) throw new Error('ID de solicitud de referido inválido.');
+    const supabase = await initSupabase();
+    if (!supabase) throw new Error('No se pudo conectar con Supabase.');
+
+    const nowIso = new Date().toISOString();
+    let { error } = await supabase
+      .from('referidos_descuentos')
+      .update({ estado: 'rechazado', fecha_resolucion: nowIso })
+      .eq('id', redemptionId);
+
+    if (error && String(error.message || '').toLowerCase().includes('fecha_resolucion')) {
+      const retry = await supabase
+        .from('referidos_descuentos')
+        .update({ estado: 'rechazado' })
+        .eq('id', redemptionId);
+      error = retry.error;
+    }
+
+    if (error) {
+      throw new Error(`No se pudo rechazar la solicitud: ${error.message}`);
+    }
+    return { ok: true, redemptionId };
   }
 };
 

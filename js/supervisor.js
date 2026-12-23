@@ -8856,6 +8856,26 @@ const supervisorModule = {
     }
     const eyeBtn = document.getElementById('btn-toggle-sup-profile-pass');
     if (eyeBtn) eyeBtn.textContent = '👁️';
+
+    // Código personal de referido y descuento acumulado (exclusivo para Supervisor)
+    const refBox = document.getElementById('sup-profile-referral-box');
+    const refCodeInput = document.getElementById('sup-profile-referral-code');
+    const refDiscountEl = document.getElementById('sup-profile-referral-discount');
+    const isRefEligible = Boolean(
+      window.BulaPayDB &&
+      typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function' &&
+      window.BulaPayDB.getReferralEligibleRoleKey(user)
+    );
+    if (refBox) {
+      refBox.style.display = isRefEligible ? 'block' : 'none';
+      if (isRefEligible) {
+        if (refCodeInput) refCodeInput.value = user.codigo_referido || 'Generando...';
+        if (refDiscountEl) {
+          const pct = Math.max(0, Number(user.descuento_acumulado_pct || 0));
+          refDiscountEl.textContent = `${pct}% acumulado`;
+        }
+      }
+    }
   },
 
   async openSupervisorProfileModal() {
@@ -8896,6 +8916,9 @@ const supervisorModule = {
       }
       if (freshUser) {
         this._supervisorProfileSnapshot = { ...currentUser, ...freshUser };
+        if (window.BulaPayDB && typeof window.BulaPayDB.ensureUserReferralCode === 'function' && window.BulaPayDB.getReferralEligibleRoleKey(this._supervisorProfileSnapshot)) {
+          await window.BulaPayDB.ensureUserReferralCode(this._supervisorProfileSnapshot);
+        }
         this.populateSupervisorProfileForm(this._supervisorProfileSnapshot);
       }
     } catch (err) {
