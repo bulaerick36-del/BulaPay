@@ -5929,14 +5929,243 @@ return {
     }
   },
 
-  async realizarCierreJornada({ routeId = null, agentId = null, supervisorId = null, tipoCierre = 'manual', detalles = {} } = {}) {
+  _isArchivedJornadaIncomplete(rec) {
+    if (!rec) return false;
+    if (rec._needsHydration === true) return true;
+    let det = rec.detalles;
+    if (typeof det === 'string') {
+      try { det = JSON.parse(det); } catch (_) { det = null; }
+    }
+    if (!det || typeof det !== 'object') return true;
+    const hasBreakdown = (
+      det.prestado_capital_asignado !== undefined ||
+      det.prestadoCapitalAsignado !== undefined ||
+      det.capital_asignado !== undefined ||
+      det.prestamos_nuevos_recaudo !== undefined ||
+      det.prestamosNuevosRecaudo !== undefined ||
+      det.desembolsos_netos_renovacion !== undefined ||
+      det.desembolsosNetosRenovacion !== undefined ||
+      det.descuentos_retenidos !== undefined ||
+      det.descuentosRetenidos !== undefined ||
+      det.efectivo_neto_a_entregar !== undefined ||
+      det.efectivo_neto_entregar !== undefined
+    );
+    return !hasBreakdown;
+  },
+
+  _buildArchivedJornadaSnapshotFromData(data, { routeId = null, agentId = null, tipoCierre = 'manual', inyeccionesCapitalDia = 0, extraDetalles = {} } = {}) {
+    const cleanRouteId = (data?.routeId && data.routeId !== 'ALL') ? data.routeId : (routeId && routeId !== 'ALL' ? routeId : null);
+    const recaudoTotal = Math.round(Number(
+      data?.totalRecaudado !== undefined
+        ? data.totalRecaudado
+        : ((data?.totalCobrado || 0) + (data?.entradasRenovacion || 0) + (data?.descuentosRetenidos || 0) + (data?.liquidacionesMora || 0))
+    ));
+    const totalPrestado = Math.round(Number(
+      data?.totalDesembolsado !== undefined
+        ? data.totalDesembolsado
+        : ((data?.totalPrestado || 0) + (data?.desembolsosRenovacion || 0))
+    ));
+    const efectivoInicial = Math.round(Number(
+      data?.capitalAsignadoRemanente !== undefined && data?.capitalAsignadoRemanente !== null
+        ? data.capitalAsignadoRemanente
+        : (data?.efectivoInicial || 0)
+    ));
+    const efectivoEntregar = Math.round(Number(data?.totalEntregar || 0));
+    const prestadoCapitalAsignado = Math.round(Number(data?.prestadoCapitalAsignado || 0));
+    const salidaCapitalRenovacion = Math.round(Number(data?.salidaCapitalAsignadoRenovacion || 0));
+    const prestamosNuevosRecaudo = Math.round(Number(data?.prestamosNuevosRecaudo || 0));
+    const desembolsosNetosRenovacion = Math.round(Number(data?.desembolsosNetosRenovacion || 0));
+    const descuentosRetenidos = Math.round(Number(data?.descuentosRetenidos || 0));
+    const capitalUtilizado = Math.round(Number(data?.capitalAsignadoUtilizado !== undefined ? data.capitalAsignadoUtilizado : (prestadoCapitalAsignado + salidaCapitalRenovacion)));
+    const auditoriaAlerta = capitalUtilizado > 0;
+    const inyeccionesDia = Math.round(Number(inyeccionesCapitalDia || 0));
+
+    const snapshotCompleto = {
+      ...data,
+      ...extraDetalles,
+      fecha: data?.dateStr || extraDetalles?.fecha_operativa || '',
+      fecha_jornada: data?.dateStr || extraDetalles?.fecha_operativa || '',
+      tipo_cierre: tipoCierre,
+      routeId: cleanRouteId,
+      route_id: cleanRouteId,
+      routeName: data?.routeName || extraDetalles?.routeName || cleanRouteId || 'Ruta',
+      agentUsername: agentId || data?.agentUsername || extraDetalles?.agentUsername || '',
+      agentName: data?.agentName || extraDetalles?.agentName || agentId || 'Agente de Ruta',
+      efectivo_inicial: efectivoInicial,
+      capital_asignado_inicial: Math.round(Number(data?.capitalAsignadoInicial || 0)),
+      capital_asignado_remanente: Math.round(Number(data?.capitalAsignadoRemanente || 0)),
+      capital_asignado_utilizado: capitalUtilizado,
+      inyecciones_capital_dia: inyeccionesDia,
+      capital_asignado: prestadoCapitalAsignado,
+      prestado_capital_asignado: prestadoCapitalAsignado,
+      prestadoCapitalAsignado: prestadoCapitalAsignado,
+      salida_capital_renovacion: salidaCapitalRenovacion,
+      salida_capital_asignado_renovacion: salidaCapitalRenovacion,
+      salidaCapitalAsignadoRenovacion: salidaCapitalRenovacion,
+      prestamos_nuevos_recaudo: prestamosNuevosRecaudo,
+      prestamosNuevosRecaudo: prestamosNuevosRecaudo,
+      desembolsos_netos_renovacion: desembolsosNetosRenovacion,
+      desembolsosNetosRenovacion: desembolsosNetosRenovacion,
+      descuentos_retenidos: descuentosRetenidos,
+      descuentosRetenidos: descuentosRetenidos,
+      recaudo_total: recaudoTotal,
+      total_recaudado: recaudoTotal,
+      cuotas_normales: Math.round(Number(data?.cuotasNormales || 0)),
+      pagos_masivos: Math.round(Number(data?.pagosMasivos || 0)),
+      entradas_renovacion: Math.round(Number(data?.entradasRenovacion || 0)),
+      liquidaciones_mora: Math.round(Number(data?.liquidacionesMora || 0)),
+      total_prestado: totalPrestado,
+      efectivo_neto_a_entregar: efectivoEntregar,
+      efectivo_neto_entregar: efectivoEntregar,
+      efectivo_entregar: efectivoEntregar,
+      dinero_en_calle: Math.round(Number(data?.dineroEnCalleNuevos || totalPrestado)),
+      flujo_neto_dia: Math.round(Number(data?.flujoNetoDia !== undefined ? data.flujoNetoDia : (recaudoTotal - totalPrestado))),
+      auditoria_alerta: auditoriaAlerta,
+      auditoria_status: auditoriaAlerta ? 'ALERTA_CAMPANA_ROJA_CAPITAL_UTILIZADO' : 'NORMAL_SIN_ALERTA',
+      auditoria_mensaje: auditoriaAlerta
+        ? `Alerta de Auditoría: El agente utilizó ${capitalUtilizado.toLocaleString('es-CO')} de su fondo de Capital Asignado Remanente.`
+        : 'Auditoría conforme: Arqueo sin uso de capital asignado.'
+    };
+
+    return {
+      cleanRouteId,
+      recaudoTotal,
+      totalPrestado,
+      efectivoInicial,
+      efectivoEntregar,
+      capitalUtilizado,
+      snapshotCompleto
+    };
+  },
+
+  async _getCapitalInjectionsForShift(routeId, dateStr) {
+    if (!routeId || routeId === 'ALL' || !dateStr) return 0;
+    try {
+      const shiftWindow = await this.getRouteOperationalShiftWindow(routeId, dateStr);
+      const injections = await this.getCapitalInjections(routeId);
+      return (injections || [])
+        .filter(inj => {
+          if (!inj) return false;
+          const st = String(inj.status || '').toLowerCase();
+          if (st.includes('rechaz') || st.includes('cancel')) return false;
+          return this.isRecordInOperationalShift(inj, shiftWindow, false);
+        })
+        .reduce((sum, inj) => sum + Math.round(Number(inj.amount || 0)), 0);
+    } catch (_) {
+      return 0;
+    }
+  },
+
+  async hydrateArchivedJornadaSnapshot(rec) {
+    if (!rec) return rec;
+    if (typeof rec.detalles === 'string') {
+      try { rec.detalles = JSON.parse(rec.detalles); } catch (_) { rec.detalles = {}; }
+    }
+    if (!this._isArchivedJornadaIncomplete(rec)) {
+      return rec;
+    }
+
+    const fechaJornada = String(rec.fecha_jornada || rec.detalles?.fecha_jornada || rec.detalles?.fecha_operativa || '').trim().split('T')[0];
+    const routeId = rec.route_id || rec.detalles?.routeId || null;
+    const agentId = rec.agent_id || rec.detalles?.agentUsername || null;
+
+    if (!fechaJornada || !/^\d{4}-\d{2}-\d{2}$/.test(fechaJornada) || (!routeId && !agentId)) {
+      return rec;
+    }
+
+    try {
+      const [data, inyDia] = await Promise.all([
+        this.getCierreCajaDataForRoute(routeId, agentId ? { username: agentId } : null, fechaJornada),
+        this._getCapitalInjectionsForShift(routeId, fechaJornada)
+      ]);
+
+      const built = this._buildArchivedJornadaSnapshotFromData(data, {
+        routeId,
+        agentId,
+        tipoCierre: rec.tipo_cierre || 'automatico_reinicio',
+        inyeccionesCapitalDia: inyDia,
+        extraDetalles: (rec.detalles && typeof rec.detalles === 'object') ? rec.detalles : {}
+      });
+
+      const hasReconstructedActivity = (
+        built.recaudoTotal > 0 ||
+        built.totalPrestado > 0 ||
+        built.efectivoInicial > 0 ||
+        Number(built.snapshotCompleto.descuentos_retenidos || 0) > 0
+      );
+
+      const finalRecaudo = hasReconstructedActivity ? built.recaudoTotal : Math.round(Number(rec.total_recaudado || 0));
+      const finalPrestado = hasReconstructedActivity ? built.totalPrestado : Math.round(Number(rec.total_prestado || 0));
+      const finalEfectivoInicial = hasReconstructedActivity ? built.efectivoInicial : Math.round(Number(rec.efectivo_inicial || 0));
+      const finalEfectivoEntregar = hasReconstructedActivity ? built.efectivoEntregar : Math.round(Number(rec.efectivo_entregar || finalRecaudo));
+
+      const hydrated = {
+        ...rec,
+        route_id: built.cleanRouteId || rec.route_id || null,
+        agent_id: rec.agent_id || built.snapshotCompleto.agentUsername || null,
+        agent_name: (rec.agent_name && rec.agent_name !== rec.agent_id) ? rec.agent_name : (built.snapshotCompleto.agentName || rec.agent_name || rec.agent_id || 'Agente de Ruta'),
+        fecha_jornada: fechaJornada,
+        total_recaudado: finalRecaudo,
+        total_prestado: finalPrestado,
+        efectivo_inicial: finalEfectivoInicial,
+        efectivo_entregar: finalEfectivoEntregar,
+        detalles: {
+          ...built.snapshotCompleto,
+          recaudo_total: finalRecaudo,
+          total_recaudado: finalRecaudo,
+          total_prestado: finalPrestado,
+          efectivo_inicial: finalEfectivoInicial,
+          efectivo_neto_a_entregar: finalEfectivoEntregar,
+          efectivo_neto_entregar: finalEfectivoEntregar,
+          efectivo_entregar: finalEfectivoEntregar
+        }
+      };
+      delete hydrated._needsHydration;
+
+      // Persistir en segundo plano el arqueo hidratado para cargas futuras instantáneas
+      if (hasReconstructedActivity && rec.id) {
+        (async () => {
+          try {
+            const supabase = await initSupabase();
+            if (!supabase) return;
+            if (String(rec.id).startsWith('cierre_mov_')) {
+              await supabase.from('caja_movimientos')
+                .update({
+                  amount: finalRecaudo,
+                  notes: JSON.stringify(hydrated.detalles)
+                })
+                .eq('id', rec.id);
+            } else {
+              await supabase.from('cierres_jornada')
+                .update({
+                  agent_name: hydrated.agent_name,
+                  total_recaudado: finalRecaudo,
+                  total_prestado: finalPrestado,
+                  efectivo_inicial: finalEfectivoInicial,
+                  efectivo_entregar: finalEfectivoEntregar,
+                  detalles: hydrated.detalles
+                })
+                .eq('id', rec.id);
+            }
+          } catch (_) {}
+        })();
+      }
+
+      return hydrated;
+    } catch (eHyd) {
+      console.warn("Aviso hidratando jornada archivada:", eHyd);
+      return rec;
+    }
+  },
+
+  async realizarCierreJornada({ routeId = null, agentId = null, supervisorId = null, tipoCierre = 'manual', detalles = {}, precomputedData = null } = {}) {
     const supabase = await initSupabase();
     const currentUser = this.getCurrentUser();
     const effectiveSupId = supervisorId || (currentUser?.role?.toLowerCase().includes('sup') ? currentUser.username : this.getSupervisorId());
 
-    // 1. Capturar el estado contable completo y riguroso de la jornada operativa actual
+    // 1. Capturar el estado contable completo y riguroso de la jornada operativa ANTES de cualquier reset
     const targetDate = detalles.fecha_operativa || null;
-    const data = await this.getCierreCajaDataForRoute(routeId, agentId ? { username: agentId } : currentUser, targetDate);
+    const data = precomputedData || await this.getCierreCajaDataForRoute(routeId, agentId ? { username: agentId } : currentUser, targetDate);
     const now = new Date();
     const currentOperationalDate = this.getColombiaOperationalDateStr(now);
     const isPastDayArchive = Boolean(
@@ -5948,49 +6177,26 @@ return {
       ? new Date(`${String(data.dateStr).trim()}T23:59:59-05:00`).toISOString()
       : now.toISOString();
     const cleanRouteId = (data.routeId && data.routeId !== 'ALL') ? data.routeId : (routeId && routeId !== 'ALL' ? routeId : null);
-    const cierreId = `cierre_${cleanRouteId || 'gral'}_${data.dateStr}_${now.getTime()}`;
+    const cierreId = isPastDayArchive
+      ? `cierre_${cleanRouteId || 'gral'}_${data.dateStr}_auto`
+      : `cierre_${cleanRouteId || 'gral'}_${data.dateStr}_${now.getTime()}`;
 
-    const recaudoTotal = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + (data.descuentosRetenidos || 0) + (data.liquidacionesMora || 0)));
-    const totalPrestado = Number(data.totalDesembolsado !== undefined ? data.totalDesembolsado : ((data.totalPrestado || 0) + (data.desembolsosRenovacion || 0)));
-    const efectivoInicial = Number(data.capitalAsignadoRemanente !== undefined && data.capitalAsignadoRemanente !== null ? data.capitalAsignadoRemanente : (data.efectivoInicial || 0));
-    const efectivoEntregar = Number(data.totalEntregar || 0);
-    const capitalUtilizado = Number(data.capitalAsignadoUtilizado || 0);
-    const auditoriaAlerta = capitalUtilizado > 0;
-
-    // Desglose contable completo y persistente
-    const snapshotCompleto = {
-      fecha: data.dateStr,
-      fecha_jornada: data.dateStr,
+    const inyeccionesCapitalDia = await this._getCapitalInjectionsForShift(cleanRouteId, data.dateStr);
+    const built = this._buildArchivedJornadaSnapshotFromData(data, {
       routeId: cleanRouteId,
-      routeName: data.routeName,
-      agentUsername: agentId || data.agentUsername || currentUser?.username || '',
-      agentName: data.agentName || currentUser?.name || 'Agente de Ruta',
-      efectivo_inicial: efectivoInicial,
-      capital_asignado_inicial: Number(data.capitalAsignadoInicial || 0),
-      capital_asignado_remanente: Number(data.capitalAsignadoRemanente || 0),
-      capital_asignado_utilizado: capitalUtilizado,
-      auditoria_alerta: auditoriaAlerta,
-      auditoria_status: auditoriaAlerta ? 'ALERTA_CAMPANA_ROJA_CAPITAL_UTILIZADO' : 'NORMAL_SIN_ALERTA',
-      auditoria_mensaje: auditoriaAlerta 
-        ? `Alerta de Auditoría: El agente utilizó ${capitalUtilizado.toLocaleString('es-CO')} de su fondo de Capital Asignado Remanente.` 
-        : 'Auditoría conforme: Arqueo sin uso de capital asignado.',
-      recaudo_total: recaudoTotal,
-      cuotas_normales: Number(data.cuotasNormales || 0),
-      pagos_masivos: Number(data.pagosMasivos || 0),
-      entradas_renovacion: Number(data.entradasRenovacion || 0),
-      liquidaciones_mora: Number(data.liquidacionesMora || 0),
-      descuentos_retenidos: Number(data.descuentosRetenidos || 0),
-      total_prestado: totalPrestado,
-      prestado_capital_asignado: Number(data.prestadoCapitalAsignado || 0),
-      salida_capital_asignado_renovacion: Number(data.salidaCapitalAsignadoRenovacion || 0),
-      prestamos_nuevos_recaudo: Number(data.prestamosNuevosRecaudo || 0),
-      desembolsos_netos_renovacion: Number(data.desembolsosNetosRenovacion || 0),
-      efectivo_neto_entregar: efectivoEntregar,
-      dinero_en_calle: Number(data.dineroEnCalleNuevos || totalPrestado),
-      flujo_neto_dia: Number(data.flujoNetoDia !== undefined ? data.flujoNetoDia : (recaudoTotal - totalPrestado)),
-      ...data,
-      ...detalles
-    };
+      agentId: agentId || data.agentUsername || currentUser?.username || '',
+      tipoCierre,
+      inyeccionesCapitalDia,
+      extraDetalles: detalles
+    });
+
+    const {
+      recaudoTotal,
+      totalPrestado,
+      efectivoInicial,
+      efectivoEntregar,
+      snapshotCompleto
+    } = built;
 
     const payload = {
       id: cierreId,
@@ -6012,7 +6218,7 @@ return {
       created_at: cierreTimestampIso
     };
 
-    // 2. Persistir en la base de datos (cierres_jornada y/o jornadas_archivadas)
+    // 2. Persistir el arqueo completo en la base de datos ANTES de reiniciar contadores diarios a $0
     let savedInSupabase = false;
     try {
       const { error: err1 } = await supabase.from('cierres_jornada').upsert(payload);
@@ -6040,10 +6246,41 @@ return {
       if (!err2) savedInSupabase = true;
     } catch (eSup2) {}
 
+    // Persistir también el snapshot completo en caja_movimientos (con notes JSON) ANTES del reset diario
+    if (cleanRouteId) {
+      try {
+        const movCierreId = isPastDayArchive
+          ? `cierre_mov_${cleanRouteId}_${data.dateStr}_auto`
+          : `cierre_mov_${cleanRouteId}_${now.getTime()}`;
+        const movCierreBase = {
+          id: movCierreId,
+          type: 'cierre_jornada',
+          amount: recaudoTotal,
+          agent_id: payload.agent_id || '',
+          route_id: String(cleanRouteId),
+          supervisor_id: effectiveSupId || null,
+          concept: `cierre_jornada:${tipoCierre}`,
+          notes: JSON.stringify(snapshotCompleto),
+          date: data.dateStr,
+          created_at: cierreTimestampIso
+        };
+        const optionalMovCols = ['notes', 'concept', 'supervisor_id'];
+        let movPayload = { ...movCierreBase };
+        for (let attempt = 0; attempt <= optionalMovCols.length; attempt++) {
+          const { error: cErr } = await supabase.from('caja_movimientos').upsert([movPayload]);
+          if (!cErr) break;
+          const errMsg = String(cErr.message || '').toLowerCase();
+          const missingCol = optionalMovCols.find(col => (col in movPayload) && (cErr.code === 'PGRST204' || errMsg.includes(col.toLowerCase())));
+          if (!missingCol) break;
+          delete movPayload[missingCol];
+        }
+      } catch (_) {}
+    }
+
     // Respaldo de contingencia y aceleración en localStorage
     try {
       const localHist = JSON.parse(localStorage.getItem('bulapay_cierres_jornada') || '[]');
-      const filtered = localHist.filter(x => x.id !== payload.id);
+      const filtered = localHist.filter(x => x.id !== payload.id && !(isPastDayArchive && x.route_id === payload.route_id && x.fecha_jornada === payload.fecha_jornada && x.tipo_cierre === 'automatico_reinicio'));
       filtered.unshift(payload);
       localStorage.setItem('bulapay_cierres_jornada', JSON.stringify(filtered.slice(0, 100)));
     } catch (eLoc) {}
@@ -6092,25 +6329,6 @@ return {
           }
         } catch (eLocR) {}
       }
-
-      // Persistir marca de cierre en caja_movimientos (tabla existente en Supabase) para sincronizar entre dispositivos
-      try {
-        const movCierre = {
-          id: `cierre_mov_${cleanRouteId}_${now.getTime()}`,
-          type: 'cierre_jornada',
-          amount: recaudoTotal,
-          agent_id: payload.agent_id || '',
-          route_id: String(cleanRouteId),
-          supervisor_id: effectiveSupId || null,
-          date: data.dateStr,
-          created_at: cierreTimestampIso
-        };
-        let { error: cErr } = await supabase.from('caja_movimientos').insert([movCierre]);
-        if (cErr && String(cErr.message || '').toLowerCase().includes('supervisor_id')) {
-          const { supervisor_id, ...fallbackMovCierre } = movCierre;
-          await supabase.from('caja_movimientos').insert([fallbackMovCierre]);
-        }
-      } catch (_) {}
 
       this.invalidateCache('routes_');
       this.invalidateCache(`cierre_mov_${cleanRouteId}`);
@@ -6233,32 +6451,86 @@ return {
           if (!movErr && Array.isArray(movCierres) && movCierres.length > 0) {
             records = movCierres
               .filter(m => scope.isMaster || this.recordBelongsToScope(m, scope))
-              .map(m => ({
-                id: m.id,
-                route_id: m.route_id || m.routeId || null,
-                agent_id: m.agent_id || null,
-                supervisor_id: m.supervisor_id || null,
-                fecha_jornada: String(m.date || '').split('T')[0],
-                fecha_cierre: m.created_at || m.date,
-                total_recaudado: Number(m.amount || 0),
-                efectivo_entregar: Number(m.amount || 0),
-                total_prestado: 0,
-                tipo_cierre: 'automatico_reinicio',
-                created_at: m.created_at || m.date
-              }));
+              .map(m => {
+                let parsedSnap = null;
+                if (m.notes && typeof m.notes === 'string' && m.notes.trim().startsWith('{')) {
+                  try { parsedSnap = JSON.parse(m.notes); } catch (_) { parsedSnap = null; }
+                } else if (m.notes && typeof m.notes === 'object') {
+                  parsedSnap = m.notes;
+                }
+                const conceptStr = String(m.concept || '').trim().toLowerCase();
+                const inferredTipo = parsedSnap?.tipo_cierre || (conceptStr.includes('manual') ? 'manual' : 'automatico_reinicio');
+                const hasSnap = Boolean(parsedSnap && typeof parsedSnap === 'object');
+                const recaudoVal = hasSnap
+                  ? Math.round(Number(parsedSnap.recaudo_total ?? parsedSnap.total_recaudado ?? parsedSnap.totalRecaudado ?? m.amount ?? 0))
+                  : Math.round(Number(m.amount || 0));
+                const prestadoVal = hasSnap
+                  ? Math.round(Number(parsedSnap.total_prestado ?? parsedSnap.totalDesembolsado ?? parsedSnap.totalPrestado ?? 0))
+                  : 0;
+                const inicialVal = hasSnap
+                  ? Math.round(Number(parsedSnap.efectivo_inicial ?? parsedSnap.efectivoInicial ?? parsedSnap.capital_asignado_remanente ?? 0))
+                  : 0;
+                const entregarVal = hasSnap
+                  ? Math.round(Number(parsedSnap.efectivo_neto_a_entregar ?? parsedSnap.efectivo_neto_entregar ?? parsedSnap.efectivo_entregar ?? parsedSnap.totalEntregar ?? m.amount ?? 0))
+                  : Math.round(Number(m.amount || 0));
+
+                return {
+                  id: m.id,
+                  route_id: m.route_id || m.routeId || parsedSnap?.routeId || parsedSnap?.route_id || null,
+                  agent_id: m.agent_id || parsedSnap?.agentUsername || null,
+                  agent_name: parsedSnap?.agentName || m.agent_id || null,
+                  supervisor_id: m.supervisor_id || null,
+                  fecha_jornada: String(m.date || parsedSnap?.fecha_jornada || '').split('T')[0],
+                  fecha_cierre: m.created_at || m.date,
+                  total_recaudado: recaudoVal,
+                  total_prestado: prestadoVal,
+                  efectivo_inicial: inicialVal,
+                  efectivo_entregar: entregarVal,
+                  detalles: hasSnap ? parsedSnap : {},
+                  tipo_cierre: inferredTipo,
+                  created_at: m.created_at || m.date,
+                  _needsHydration: !hasSnap
+                };
+              });
             dbSuccess = true;
           }
         }
       } catch (_) {}
     }
 
-    // 3. Fusionar con registros en localStorage (aislado por supervisor actual)
+    // 3. Fusionar con registros en localStorage (aislado por supervisor actual) y deduplicar por (ruta, fecha_jornada, tipo)
     try {
       const localHist = JSON.parse(localStorage.getItem('bulapay_cierres_jornada') || '[]');
       const map = new Map();
-      records.forEach(r => {
-        if (r && r.id) map.set(r.id, r);
-      });
+      const autoDayKeyToId = new Map();
+
+      const registerRecord = (r) => {
+        if (!r || !r.id) return;
+        if (typeof r.detalles === 'string') {
+          try { r.detalles = JSON.parse(r.detalles); } catch (_) { r.detalles = {}; }
+        }
+        const dayKey = (r.tipo_cierre === 'automatico_reinicio' && r.route_id && r.fecha_jornada)
+          ? `${String(r.route_id).toLowerCase()}|${String(r.fecha_jornada).trim()}|auto`
+          : null;
+
+        if (dayKey && autoDayKeyToId.has(dayKey)) {
+          const prevId = autoDayKeyToId.get(dayKey);
+          const prevRec = map.get(prevId);
+          // Conservar el registro que tenga el desglose completo
+          if (prevRec && this._isArchivedJornadaIncomplete(prevRec) && !this._isArchivedJornadaIncomplete(r)) {
+            map.delete(prevId);
+            map.set(r.id, r);
+            autoDayKeyToId.set(dayKey, r.id);
+          }
+          return;
+        }
+        if (!map.has(r.id)) {
+          map.set(r.id, r);
+          if (dayKey) autoDayKeyToId.set(dayKey, r.id);
+        }
+      };
+
+      records.forEach(registerRecord);
 
       localHist.forEach(r => {
         if (!r) return;
@@ -6269,13 +6541,20 @@ return {
                             (r.fecha_cierre && String(r.fecha_cierre).startsWith(dateFilter)) || 
                             (r.created_at && String(r.created_at).startsWith(dateFilter));
         if (matchesRoute && matchesAgent && matchesDate) {
-          if (!map.has(r.id)) {
-            map.set(r.id, r);
-          }
+          registerRecord(r);
         }
       });
       records = Array.from(map.values());
     } catch (eLocal) {}
+
+    // 3.5 Hidratar automáticamente cualquier jornada archivada incompleta (ej. auto-reinicios previos sin desglose)
+    if (records.some(r => this._isArchivedJornadaIncomplete(r))) {
+      try {
+        records = await Promise.all(
+          records.map(r => (this._isArchivedJornadaIncomplete(r) ? this.hydrateArchivedJornadaSnapshot(r) : r))
+        );
+      } catch (_) {}
+    }
 
     // 4. Ordenar estrictamente del más reciente al más antiguo
     records.sort((a, b) => {
@@ -6304,24 +6583,33 @@ return {
 
       let anyArchived = false;
 
-      // Verificar los últimos 5 días anteriores a la jornada actual
+      // Asegurar lectura fresca de movimientos antes de archivar jornadas pasadas
+      this.invalidateCache('payments_');
+      this.invalidateCache('cartones_');
+
+      // Verificar los últimos 5 días anteriores a la jornada actual (en hora local Colombia -05:00)
       for (let i = 1; i <= 5; i++) {
         const pastShiftMs = currentShift.shiftStart.getTime() - (i * 24 * 60 * 60 * 1000);
         const pastDateStr = this.getColombiaLocalDateStr(new Date(pastShiftMs));
 
         if (fechasCerradas.has(pastDateStr)) continue;
 
-        // Verificar si hubo recaudo o actividad en esa jornada
-        const recaudoPrevio = await this.getAgentRecaudoHoyDirect(agentId, pastDateStr, cleanRouteId);
+        // Consultar el arqueo completo de esa jornada en hora local Colombia (-05:00) ANTES de archivar
         const dataJornada = await this.getCierreCajaDataForRoute(cleanRouteId, agentId ? { username: agentId } : null, pastDateStr);
-        const prestadoPrevio = Number(dataJornada.totalDesembolsado || dataJornada.totalPrestado || 0);
+        const recaudoPrevio = Math.max(
+          Math.round(Number(dataJornada.totalRecaudado || 0)),
+          Math.round(Number(await this.getAgentRecaudoHoyDirect(agentId, pastDateStr, cleanRouteId) || 0))
+        );
+        const prestadoPrevio = Math.round(Number(dataJornada.totalDesembolsado || dataJornada.totalPrestado || 0));
+        const descuentosPrevios = Math.round(Number(dataJornada.descuentosRetenidos || 0));
 
-        if (recaudoPrevio > 0 || prestadoPrevio > 0) {
+        if (recaudoPrevio > 0 || prestadoPrevio > 0 || descuentosPrevios > 0) {
           await this.realizarCierreJornada({
             routeId: cleanRouteId,
             agentId: agentId || dataJornada.agentUsername || '',
             supervisorId: effectiveSupId,
             tipoCierre: 'automatico_reinicio',
+            precomputedData: dataJornada,
             detalles: {
               motivo: 'Auto-archivo por expiración de tiempo estipulado (Reinicio a $0)',
               recaudo_archivado: recaudoPrevio,
