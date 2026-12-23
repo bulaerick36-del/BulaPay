@@ -107,16 +107,18 @@ const authModule = {
       if (el) el.addEventListener('input', () => this.clearLoginErrors());
     });
 
-    // Submit Iniciar Sesión
+    // Submit Iniciar Sesión (#view-auth: Supervisor, Agente Independiente o Comercio)
     this.formLogin.addEventListener('submit', async (e) => {
       e.preventDefault();
       this.clearLoginErrors();
 
       const usernameInput = document.getElementById('login-username').value.trim();
       const passwordInput = document.getElementById('login-password').value;
+      const passInputEl = document.getElementById('login-password');
+      const activePortal = this.getActiveAuthPortal();
 
-      // Acceso directo por credenciales de Superadmin Maestro (usuario 'admin' o cédula maestra '1121338578' con clave de superadmin)
-      if ((usernameInput === '1121338578' || usernameInput === 'admin') && window.superadminModule) {
+      // Acceso directo por credenciales de Superadmin Maestro (solo desde portal Supervisor)
+      if (activePortal === 'supervisor' && (usernameInput === '1121338578' || usernameInput === 'admin') && window.superadminModule) {
         if (window.superadminModule.login(usernameInput, passwordInput)) {
           alert('🔑 Acceso concedido al Panel de Superadministrador Maestro.');
           await window.superadminModule.openSuperadminPanel();
@@ -125,30 +127,43 @@ const authModule = {
       }
 
       try {
-        const user = await window.BulaPayDB.getUserByUsername(usernameInput);
-
-        const isSuspended = await this.isUserAccountSuspended(user);
-
-        if (isSuspended) {
-          await this.showSuspensionError(this.formLogin, user);
-          return;
-        }
+        // Consultar siempre el registro fresco en Supabase para obtener el rol real de la cuenta
+        const user = await window.BulaPayDB.getUserByUsername(usernameInput, false, true);
 
         const storedLoginPwd = user ? String(user.password || user.clave || user.pin || user.contrasena || '').trim() : '';
         const inputLoginPwd = String(passwordInput).trim();
 
-        if (user && storedLoginPwd !== '' && inputLoginPwd !== '' && storedLoginPwd === inputLoginPwd) {
-          await this.loginUser(user);
-        } else {
+        if (!user || storedLoginPwd === '' || inputLoginPwd === '' || storedLoginPwd !== inputLoginPwd) {
+          if (passInputEl) passInputEl.value = '';
           alert('❌ Credenciales inválidas. Por favor intente nuevamente.');
+          return;
         }
+
+        // VALIDACIÓN ESTRICTA DE ROL REAL EN BASE DE DATOS CONTRA EL PORTAL ACTUAL
+        const portalCheck = this.validatePortalRole(user, activePortal);
+        if (!portalCheck.allowed) {
+          if (passInputEl) passInputEl.value = '';
+          await this.forceClearLocalSession(activePortal);
+          alert(`Acceso denegado: esta cuenta es de ${portalCheck.realRoleLabel}. Ingresa por tu portal correspondiente.`);
+          return;
+        }
+
+        const isSuspended = await this.isUserAccountSuspended(user);
+
+        if (isSuspended) {
+          if (passInputEl) passInputEl.value = '';
+          await this.showSuspensionError(this.formLogin, user);
+          return;
+        }
+
+        await this.loginUser(user);
       } catch (err) {
         console.error("Error de inicio de sesión:", err);
         alert('❌ Error al iniciar sesión. Por favor intente nuevamente.');
       }
     });
 
-    // Submit Iniciar Sesión Agente
+    // Submit Iniciar Sesión Agente de Ruta (#view-agent-login)
     if (this.formAgentLogin) {
       this.formAgentLogin.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -167,29 +182,13 @@ const authModule = {
         }
 
         try {
-          const user = await window.BulaPayDB.getUserByUsername(usernameInput);
+          // Consultar siempre el registro fresco en Supabase para obtener el rol real de la cuenta
+          const user = await window.BulaPayDB.getUserByUsername(usernameInput, false, true);
 
           // Si el usuario no existe, bloquear de inmediato
           if (!user) {
             if (passInputEl) passInputEl.value = '';
             alert('❌ Usuario o contraseña incorrectos. Por favor verifique sus credenciales.');
-            return;
-          }
-
-          // Validación estricta de rol para portal de agentes
-          const roleStr = String(user.role || '').toLowerCase();
-          const isAgentRole = roleStr === 'agente de ruta' || roleStr === 'agent' || roleStr === 'agente' || roleStr === 'cobrador' || !user.role;
-          if (!isAgentRole) {
-            if (passInputEl) passInputEl.value = '';
-            alert('❌ Este portal es exclusivo para Agentes de Ruta. Por favor utilice el acceso correspondiente.');
-            return;
-          }
-
-          // Validación de vigencia y bloqueo
-          const isSuspended = await this.isUserAccountSuspended(user);
-          if (isSuspended) {
-            if (passInputEl) passInputEl.value = '';
-            await this.showSuspensionError(this.formAgentLogin, user);
             return;
           }
 
@@ -206,8 +205,24 @@ const authModule = {
             return;
           }
 
-          // Credenciales estrictamente válidas: proceder con el inicio de sesión
-          if (!user.role) user.role = 'Agente de Ruta';
+          // VALIDACIÓN ESTRICTA DE ROL REAL EN BASE DE DATOS PARA PORTAL AGENTE DE RUTA
+          const portalCheck = this.validatePortalRole(user, 'route');
+          if (!portalCheck.allowed) {
+            if (passInputEl) passInputEl.value = '';
+            await this.forceClearLocalSession('route');
+            alert(`Acceso denegado: esta cuenta es de ${portalCheck.realRoleLabel}. Ingresa por tu portal correspondiente.`);
+            return;
+          }
+
+          // Validación de vigencia y bloqueo
+          const isSuspended = await this.isUserAccountSuspended(user);
+          if (isSuspended) {
+            if (passInputEl) passInputEl.value = '';
+            await this.showSuspensionError(this.formAgentLogin, user);
+            return;
+          }
+
+          // Credenciales y rol estrictamente válidos: proceder con el inicio de sesión
           await this.loginUser(user);
         } catch (err) {
           console.error("Error de inicio de sesión agente:", err);
@@ -405,6 +420,154 @@ const authModule = {
     otherInputs.forEach(i => i.removeAttribute('required'));
   },
 
+  // =========================================================================
+  // RESOLUCIÓN CANÓNICA DE ROLES Y VALIDACIÓN ESTRICTA DE PORTALES
+  // =========================================================================
+  resolveUserRoleKey(user) {
+    if (!user) return null;
+    const rawRole = String(user.role || user.rol || '').trim();
+    const roleLower = rawRole.toLowerCase();
+    const uname = String(user.username || '').trim().toLowerCase();
+
+    if (uname === 'admin' || roleLower === 'superadministrador' || roleLower === 'superadmin') {
+      return 'superadmin';
+    }
+    if (
+      roleLower === 'agente independiente' ||
+      roleLower === 'agente_independiente' ||
+      roleLower === 'independiente'
+    ) {
+      return 'agente_independiente';
+    }
+    if (
+      roleLower === 'agente de ruta' ||
+      roleLower === 'agente_ruta' ||
+      roleLower === 'agent' ||
+      roleLower === 'agente' ||
+      roleLower === 'cobrador'
+    ) {
+      return 'agente_ruta';
+    }
+    if (
+      roleLower === 'otros (comercios, compraventas, mercados)' ||
+      roleLower === 'comercio independiente' ||
+      ((roleLower.includes('comercio') || roleLower.includes('vitrina')) && !roleLower.includes('independiente'))
+    ) {
+      return 'comercio';
+    }
+    if (
+      roleLower === 'usuario supervisor' ||
+      roleLower === 'supervisor' ||
+      roleLower === 'administrador' ||
+      roleLower === 'administrador de rutas' ||
+      (roleLower.includes('supervisor') && !roleLower.includes('independiente') && !roleLower.includes('superadmin'))
+    ) {
+      return 'supervisor';
+    }
+    return 'unknown';
+  },
+
+  getRoleDisplayLabel(userOrKey) {
+    const key = (userOrKey && typeof userOrKey === 'object')
+      ? this.resolveUserRoleKey(userOrKey)
+      : String(userOrKey || '').trim().toLowerCase();
+
+    if (key === 'superadmin') return 'Superadministrador';
+    if (key === 'supervisor') return 'Supervisor';
+    if (key === 'agente_ruta') return 'Agente de Ruta';
+    if (key === 'agente_independiente') return 'Agente Independiente';
+    if (key === 'comercio') return 'Comercio / Tienda';
+
+    if (userOrKey && typeof userOrKey === 'object') {
+      const raw = String(userOrKey.role || userOrKey.rol || '').trim();
+      if (raw) return raw;
+    }
+    return 'Otro rol';
+  },
+
+  getHomeRouteForUser(user) {
+    const roleKey = this.resolveUserRoleKey(user);
+    if (roleKey === 'superadmin') return { route: 'superadmin', crediRole: 'supervisor' };
+    if (roleKey === 'supervisor') return { route: 'supervisor', crediRole: 'supervisor' };
+    if (roleKey === 'comercio') return { route: 'supervisor', crediRole: 'commerce' };
+    if (roleKey === 'agente_ruta') return { route: 'agent', crediRole: 'route' };
+    if (roleKey === 'agente_independiente') return { route: 'agent', crediRole: 'independent' };
+    return { route: 'auth', crediRole: 'supervisor' };
+  },
+
+  getActiveAuthPortal() {
+    const raw = String(localStorage.getItem('crediRole') || 'supervisor').trim().toLowerCase();
+    if (raw === 'independent' || raw === 'agente_independiente' || raw === 'independiente') {
+      return 'independent';
+    }
+    if (raw === 'commerce' || raw === 'comercio') {
+      return 'commerce';
+    }
+    return 'supervisor';
+  },
+
+  validatePortalRole(user, portal) {
+    const portalKey = String(portal || 'supervisor').trim().toLowerCase();
+    let expectedRoleKey = 'supervisor';
+    if (portalKey === 'route' || portalKey === 'agente_ruta' || portalKey === 'ruta') {
+      expectedRoleKey = 'agente_ruta';
+    } else if (portalKey === 'independent' || portalKey === 'agente_independiente' || portalKey === 'independiente') {
+      expectedRoleKey = 'agente_independiente';
+    } else if (portalKey === 'commerce' || portalKey === 'comercio') {
+      expectedRoleKey = 'comercio';
+    } else {
+      expectedRoleKey = 'supervisor';
+    }
+
+    const actualRoleKey = this.resolveUserRoleKey(user);
+    const realRoleLabel = this.getRoleDisplayLabel(user);
+
+    return {
+      allowed: Boolean(actualRoleKey && actualRoleKey === expectedRoleKey),
+      actualRoleKey,
+      expectedRoleKey,
+      realRoleLabel
+    };
+  },
+
+  async forceClearLocalSession(preservePortalRole = null) {
+    try {
+      if (typeof initSupabase === 'function') {
+        const supabase = await initSupabase();
+        if (supabase && supabase.auth && typeof supabase.auth.signOut === 'function') {
+          await supabase.auth.signOut().catch(() => {});
+        }
+      }
+    } catch (_) {}
+
+    try {
+      if (window.BulaPayDB && typeof window.BulaPayDB.logout === 'function') {
+        window.BulaPayDB.logout();
+      } else {
+        ['bulapay_current_user', 'bulapay_user', 'currentUser', 'credi_user'].forEach(k => {
+          localStorage.removeItem(k);
+          sessionStorage.removeItem(k);
+        });
+      }
+    } catch (_) {}
+
+    try {
+      sessionStorage.removeItem('credi_superadmin_active');
+      window.currentUser = null;
+    } catch (_) {}
+
+    this.updateNavBar(null);
+
+    if (preservePortalRole) {
+      try {
+        localStorage.setItem('crediRole', preservePortalRole);
+        if (typeof window.applyDynamicTheme === 'function') {
+          window.applyDynamicTheme();
+        }
+      } catch (_) {}
+    }
+  },
+
   async loginUser(user) {
     // 1. Limpieza total de memoria caché y localStorage operativo previo para garantizar aislamiento limpio por usuario
     const prevUser = window.BulaPayDB.getCurrentUser();
@@ -448,8 +611,7 @@ const authModule = {
     this.updateNavBar(user);
 
     // 2. Si es agente de ruta, resolver dinámicamente y enlazar su ruta activa
-    const isAgent = user && (user.role === 'Agente de Ruta' || user.role === 'agent' || user.role === 'Agente' || user.role === 'Cobrador' || !user.role);
-    if (isAgent && user.role !== 'Agente Independiente') {
+    if (this.resolveUserRoleKey(user) === 'agente_ruta') {
       try {
         const route = await window.BulaPayDB.getRouteForCurrentUser(true);
         if (route) {
@@ -477,36 +639,22 @@ const authModule = {
       }
     }
 
-    const role = String(user.role || '').trim();
-    const roleLower = role.toLowerCase();
-    const username = String(user.username || '').trim().toLowerCase();
-    const docNum = String(user.documentNumber || '').trim();
-
-    // 1. Superadmin Maestro (Solo si el usuario es 'admin' o si el rol guardado en DB es explícitamente Superadministrador / Superadmin)
-    const isMasterSuperadmin = username === 'admin' || role === 'Superadministrador' || role === 'Superadmin';
-
-    // 2. Agente Independiente (Ámbito autónomo)
-    const isIndependentAgent = role === 'Agente Independiente' || roleLower === 'agente independiente';
-
-    // 3. Supervisor Estándar / Administrador de Rutas / Comercios (Panel de Supervisor)
-    const isSupervisor = !isMasterSuperadmin && !isIndependentAgent && (
-      role === 'Usuario Supervisor' || 
-      role === 'Supervisor' || 
-      role === 'Administrador' || 
-      role === 'Administrador de Rutas' || 
-      role === 'Otros (Comercios, Compraventas, Mercados)' || 
-      role === 'Comercio Independiente' || 
-      (roleLower.includes('supervisor') && !roleLower.includes('independiente')) || 
-      (roleLower.includes('comercio') && !roleLower.includes('independiente'))
-    );
+    const roleKey = this.resolveUserRoleKey(user);
+    const isMasterSuperadmin = roleKey === 'superadmin';
+    const isIndependentAgent = roleKey === 'agente_independiente';
+    const isRouteAgent = roleKey === 'agente_ruta';
+    const isCommerce = roleKey === 'comercio';
+    const isSupervisor = roleKey === 'supervisor' || isCommerce;
 
     // Sincronizar el rol del usuario con el tema de colores dinámico
     let targetThemeRole = 'supervisor';
-    if (isMasterSuperadmin || isSupervisor) {
+    if (isMasterSuperadmin || roleKey === 'supervisor') {
       targetThemeRole = 'supervisor';
-    } else if (role === 'Agente de Ruta' || role === 'agent') {
+    } else if (isCommerce) {
+      targetThemeRole = 'commerce';
+    } else if (isRouteAgent) {
       targetThemeRole = 'route';
-    } else if (role === 'Agente Independiente') {
+    } else if (isIndependentAgent) {
       targetThemeRole = 'independent';
     }
     localStorage.setItem('crediRole', targetThemeRole);
@@ -529,7 +677,7 @@ const authModule = {
       if (window.app && window.app.router) {
         window.app.router.navigate('supervisor');
       }
-    } else {
+    } else if (isRouteAgent || isIndependentAgent) {
       // Agente Independiente / Agente de Ruta -> Terminal de Agente (#agent)
       sessionStorage.removeItem('credi_superadmin_active');
       if (window.app && window.app.router) {
@@ -548,6 +696,10 @@ const authModule = {
           }, 30);
         }
       }
+    } else {
+      await this.forceClearLocalSession();
+      alert('Acceso denegado: tu cuenta no tiene un rol válido asignado.');
+      return;
     }
 
     // Evaluación automática e interna de notificaciones de cobro privadas y actualización de campanita para este usuario

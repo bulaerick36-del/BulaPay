@@ -285,6 +285,30 @@ const supervisorModule = {
   },
 
   async init() {
+    // Validación estricta de rol antes de cargar datos o exponer el panel de Supervisor
+    const currentUser = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function')
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    const roleKey = (window.authModule && typeof window.authModule.resolveUserRoleKey === 'function')
+      ? window.authModule.resolveUserRoleKey(currentUser)
+      : null;
+    const isAllowedSupervisor = Boolean(currentUser && (roleKey === 'supervisor' || roleKey === 'comercio'));
+
+    if (!isAllowedSupervisor) {
+      console.warn('⛔ [SupervisorModule] Acceso denegado: rol no autorizado para el panel de Supervisor.');
+      const supSection = document.getElementById('view-supervisor');
+      if (supSection) {
+        supSection.classList.remove('active');
+        supSection.style.display = 'none';
+      }
+      if (window.app && window.app.router && typeof window.app.router.redirectToOwnPanelOrLogin === 'function') {
+        window.app.router.redirectToOwnPanelOrLogin(currentUser, 'auth', 'supervisor');
+      } else {
+        window.location.hash = '#auth';
+      }
+      return;
+    }
+
     const initSeq = ++this._initSeq;
     this.cleanupRealtimeAndWindowListeners();
     this.cachedUsers = null; // Limpiar caché al inicializar
@@ -298,7 +322,6 @@ const supervisorModule = {
     this.kpiTotalCollected = document.getElementById('kpi-total-collected');
     this.kpiRouteProgress = document.getElementById('kpi-route-progress');
 
-    const currentUser = window.BulaPayDB.getCurrentUser();
     const isCommerce = currentUser && (currentUser.role === 'Otros (Comercios, Compraventas, Mercados)' || currentUser.role === 'Comercio Independiente');
 
     this.bindEvents();

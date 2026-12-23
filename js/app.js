@@ -28,6 +28,62 @@ const app = {
       }
     },
 
+    getUserRoleKey(user) {
+      if (window.authModule && typeof window.authModule.resolveUserRoleKey === 'function') {
+        return window.authModule.resolveUserRoleKey(user);
+      }
+      if (!user) return null;
+      const rawRole = String(user.role || user.rol || '').trim();
+      const roleLower = rawRole.toLowerCase();
+      const uname = String(user.username || '').trim().toLowerCase();
+      if (uname === 'admin' || roleLower === 'superadministrador' || roleLower === 'superadmin') return 'superadmin';
+      if (roleLower === 'agente independiente' || roleLower === 'agente_independiente' || roleLower === 'independiente') return 'agente_independiente';
+      if (roleLower === 'agente de ruta' || roleLower === 'agente_ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador') return 'agente_ruta';
+      if (roleLower === 'otros (comercios, compraventas, mercados)' || roleLower === 'comercio independiente' || ((roleLower.includes('comercio') || roleLower.includes('vitrina')) && !roleLower.includes('independiente'))) return 'comercio';
+      if (roleLower === 'usuario supervisor' || roleLower === 'supervisor' || roleLower === 'administrador' || roleLower === 'administrador de rutas' || (roleLower.includes('supervisor') && !roleLower.includes('independiente') && !roleLower.includes('superadmin'))) return 'supervisor';
+      return 'unknown';
+    },
+
+    redirectToOwnPanelOrLogin(user, fallbackLoginRoute = 'auth', fallbackCrediRole = 'supervisor') {
+      const isSuperadminSession = Boolean(
+        window.superadminModule &&
+        typeof window.superadminModule.isLoggedIn === 'function' &&
+        window.superadminModule.isLoggedIn()
+      );
+      const roleKey = this.getUserRoleKey(user);
+
+      if (isSuperadminSession || roleKey === 'superadmin') {
+        sessionStorage.setItem('credi_superadmin_active', 'true');
+        localStorage.setItem('crediRole', 'supervisor');
+        this.navigate('superadmin');
+        return;
+      }
+      if (roleKey === 'supervisor' || roleKey === 'comercio') {
+        sessionStorage.removeItem('credi_superadmin_active');
+        localStorage.setItem('crediRole', roleKey === 'comercio' ? 'commerce' : 'supervisor');
+        this.navigate('supervisor');
+        return;
+      }
+      if (roleKey === 'agente_ruta') {
+        sessionStorage.removeItem('credi_superadmin_active');
+        localStorage.setItem('crediRole', 'route');
+        this.navigate('agent');
+        return;
+      }
+      if (roleKey === 'agente_independiente') {
+        sessionStorage.removeItem('credi_superadmin_active');
+        localStorage.setItem('crediRole', 'independent');
+        this.navigate('agent');
+        return;
+      }
+
+      sessionStorage.removeItem('credi_superadmin_active');
+      if (fallbackCrediRole) {
+        localStorage.setItem('crediRole', fallbackCrediRole);
+      }
+      this.navigate(fallbackLoginRoute);
+    },
+
     async handleInitialLoad() {
       // 0.1 Prioridad Master: Verificar sesión activa de Superadministrador Maestro
       if (window.superadminModule && window.superadminModule.isLoggedIn()) {
@@ -55,36 +111,16 @@ const app = {
         return;
       }
 
-      // 2. Si hay hash en la URL, navegar a él
+      // 2. Si hay hash en la URL, navegar a él (pasará por la protección estricta de roles en renderView)
       if (window.location.hash && window.location.hash.length > 1) {
         this.handleRouteFromHash();
         return;
       }
 
-      // 3. Fallback: Evaluar sesión de usuario para redirigir (sin auto-iniciar sesión como admin al cerrar sesión)
+      // 3. Fallback: Evaluar sesión de usuario para redirigir a su panel correspondiente
       let user = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function') ? window.BulaPayDB.getCurrentUser() : null;
-
-      const uName = user ? String(user.username || '').toLowerCase() : '';
-      const uDoc = user ? String(user.documentNumber || '').trim() : '';
-      const uRole = user ? String(user.role || '').trim() : '';
-
-      const isMasterSuperadmin = user && (uName === 'admin' || uRole === 'Superadministrador' || uRole === 'Superadmin');
-      const isSupervisor = user && !isMasterSuperadmin && (uRole === 'Usuario Supervisor' || uRole === 'Supervisor' || uRole === 'Administrador' || uRole === 'Administrador de Rutas' || uRole.includes('Comercio') || uRole.includes('Otros') || uRole.toLowerCase().includes('supervisor'));
-      const isAgent = user && (uRole === 'Agente Independiente' || uRole === 'Agente de Ruta' || uRole === 'agent');
-
       if (user) {
-        if (isMasterSuperadmin) {
-          sessionStorage.setItem('credi_superadmin_active', 'true');
-          this.navigate('superadmin');
-        } else if (isSupervisor) {
-          sessionStorage.removeItem('credi_superadmin_active');
-          this.navigate('supervisor');
-        } else if (isAgent) {
-          sessionStorage.removeItem('credi_superadmin_active');
-          this.navigate('agent');
-        } else {
-          this.navigate('auth');
-        }
+        this.redirectToOwnPanelOrLogin(user, 'auth', 'supervisor');
       } else {
         this.navigate('auth');
       }
@@ -105,7 +141,44 @@ const app = {
     },
 
     async renderView(route, param) {
-      if (route === 'superadmin' || (window.superadminModule && window.superadminModule.isLoggedIn() && window.location.hash === '#superadmin')) {
+      const cleanRoute = String(route || 'auth').trim().toLowerCase();
+      const user = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function') ? window.BulaPayDB.getCurrentUser() : null;
+      const roleKey = this.getUserRoleKey(user);
+      const isSuperadminSession = Boolean(
+        window.superadminModule &&
+        typeof window.superadminModule.isLoggedIn === 'function' &&
+        window.superadminModule.isLoggedIn()
+      );
+      const isUserMasterAdmin = isSuperadminSession || roleKey === 'superadmin';
+      const isUserSupervisorPanel = roleKey === 'supervisor' || roleKey === 'comercio';
+      const isUserRouteAgent = roleKey === 'agente_ruta';
+      const isUserIndependentAgent = roleKey === 'agente_independiente';
+      const isAnyAgent = isUserRouteAgent || isUserIndependentAgent;
+
+      const hideProtectedPanels = () => {
+        ['view-supervisor', 'view-agent', 'view-superadmin'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.classList.remove('active');
+            el.style.display = 'none';
+          }
+        });
+      };
+
+      // =========================================================================
+      // PROTECCIÓN ESTRICTA DE RUTAS / VISTAS POR ROL (Anti cambio manual de URL)
+      // Se evalúa ANTES de mostrar cualquier panel o inicializar su módulo de datos
+      // =========================================================================
+
+      // 1. Panel #superadmin: exclusivo para Superadministrador Maestro autenticado
+      if (cleanRoute === 'superadmin') {
+        if (!isUserMasterAdmin) {
+          console.warn('⛔ Acceso denegado a #superadmin. Redirigiendo al panel correspondiente.');
+          hideProtectedPanels();
+          sessionStorage.removeItem('credi_superadmin_active');
+          this.redirectToOwnPanelOrLogin(user, 'auth', 'supervisor');
+          return;
+        }
         const authView = document.getElementById('view-auth');
         if (authView) authView.style.setProperty('display', 'none', 'important');
         const authWrapper = document.querySelector('.auth-wrapper');
@@ -115,6 +188,86 @@ const app = {
           await window.superadminModule.openSuperadminPanel();
         }
         return;
+      }
+
+      // 2. Panel #supervisor: exclusivo para rol Supervisor (y Comercio que usa su propia sección dentro de #view-supervisor)
+      if (cleanRoute === 'supervisor') {
+        if (!user || !isUserSupervisorPanel) {
+          console.warn('⛔ Acceso denegado a #supervisor: el usuario no tiene rol de Supervisor. Redirigiendo.');
+          hideProtectedPanels();
+          this.redirectToOwnPanelOrLogin(user, 'auth', 'supervisor');
+          return;
+        }
+        localStorage.setItem('crediRole', roleKey === 'comercio' ? 'commerce' : 'supervisor');
+        if (typeof window.applyDynamicTheme === 'function') {
+          window.applyDynamicTheme();
+        }
+      }
+
+      // 3. Ruta #ruta / #agente-ruta / #agente: exclusiva para Agente de Ruta
+      if (cleanRoute === 'ruta' || cleanRoute === 'agente-ruta' || cleanRoute === 'agente') {
+        if (!user || !isUserRouteAgent) {
+          console.warn(`⛔ Acceso denegado a #${cleanRoute}: exclusivo para Agente de Ruta. Redirigiendo.`);
+          hideProtectedPanels();
+          this.redirectToOwnPanelOrLogin(user, 'agent-login', 'route');
+          return;
+        }
+        localStorage.setItem('crediRole', 'route');
+        if (typeof window.applyDynamicTheme === 'function') {
+          window.applyDynamicTheme();
+        }
+        this.navigate('agent');
+        return;
+      }
+
+      // 4. Ruta #independiente: exclusiva para Agente Independiente
+      if (cleanRoute === 'independiente') {
+        if (!user || !isUserIndependentAgent) {
+          console.warn('⛔ Acceso denegado a #independiente: exclusivo para Agente Independiente. Redirigiendo.');
+          hideProtectedPanels();
+          this.redirectToOwnPanelOrLogin(user, 'auth', 'independent');
+          return;
+        }
+        localStorage.setItem('crediRole', 'independent');
+        if (typeof window.applyDynamicTheme === 'function') {
+          window.applyDynamicTheme();
+        }
+        this.navigate('agent');
+        return;
+      }
+
+      // 5. Panel #agent: exclusivo para Agente de Ruta o Agente Independiente (sincronizando su rol real)
+      if (cleanRoute === 'agent') {
+        if (!user || !isAnyAgent) {
+          console.warn('⛔ Acceso denegado a #agent. Redirigiendo al panel correspondiente o login.');
+          hideProtectedPanels();
+          const currentPortal = String(localStorage.getItem('crediRole') || '').toLowerCase();
+          if (user) {
+            this.redirectToOwnPanelOrLogin(user, 'agent-login', 'route');
+          } else if (currentPortal === 'independent') {
+            this.navigate('auth');
+          } else {
+            localStorage.setItem('crediRole', 'route');
+            this.navigate('agent-login');
+          }
+          return;
+        }
+        localStorage.setItem('crediRole', isUserIndependentAgent ? 'independent' : 'route');
+        if (typeof window.applyDynamicTheme === 'function') {
+          window.applyDynamicTheme();
+        }
+      }
+
+      // 6. Portal #agent-login: si ya hay sesión iniciada, redirigir al panel del rol real
+      if (cleanRoute === 'agent-login') {
+        if (user || isSuperadminSession) {
+          this.redirectToOwnPanelOrLogin(user, 'agent-login', 'route');
+          return;
+        }
+        localStorage.setItem('crediRole', 'route');
+        if (typeof window.applyDynamicTheme === 'function') {
+          window.applyDynamicTheme();
+        }
       }
 
       // Sincronizar sesión y header en cada cambio de vista
@@ -128,56 +281,18 @@ const app = {
         devLinks.style.display = currentUser ? 'none' : 'flex';
       }
 
+      route = cleanRoute;
       let targetSectionId = `view-${route}`;
       let targetSection = document.getElementById(targetSectionId);
 
       if (!targetSection) {
-        console.warn(`Ruta desconocida: ${route}. Redirigiendo a auth.`);
+        console.warn(`Ruta desconocida: ${route}. Redirigiendo.`);
+        if (user || isSuperadminSession) {
+          this.redirectToOwnPanelOrLogin(user, 'auth', 'supervisor');
+          return;
+        }
         targetSection = document.getElementById('view-auth');
         route = 'auth';
-      }
-
-      const user = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function') ? window.BulaPayDB.getCurrentUser() : null;
-      const curName = user ? String(user.username || '').toLowerCase() : '';
-      const curDoc = user ? String(user.documentNumber || '').trim() : '';
-      const curRole = user ? String(user.role || '').trim() : '';
-
-      const isUserMasterAdmin = user && (curName === 'admin' || curRole === 'Superadministrador' || curRole === 'Superadmin');
-      const isUserSupervisor = user && !isUserMasterAdmin && (curRole === 'Usuario Supervisor' || curRole === 'Supervisor' || curRole === 'Administrador' || curRole === 'Administrador de Rutas' || curRole.includes('Comercio') || curRole.includes('Otros') || curRole.toLowerCase().includes('supervisor'));
-      const agentRoles = ['Agente de Ruta', 'agent', 'Agente Independiente'];
-
-      // SEGURIDAD DE RUTAS RBAC:
-      // 1. Si Usuario Supervisor estándar intenta entrar a Superadmin Maestro, redirigir a #supervisor
-      if (isUserSupervisor && route === 'superadmin') {
-        console.warn('⛔ Usuario Supervisor intentando acceder a Superadmin Maestro. Redirigiendo a panel de supervisor.');
-        sessionStorage.removeItem('credi_superadmin_active');
-        this.navigate('supervisor');
-        return;
-      }
-
-      // 2. Si un Administrador o Supervisor intenta abrir interfaz de agentes, redirigir adecuadamente
-      if ((isUserSupervisor || isUserMasterAdmin) && (route === 'agent' || route === 'agent-login')) {
-        console.warn('⛔ Acceso restringido: Usuario administrativo no puede abrir interfaz de agentes.');
-        if (isUserMasterAdmin) {
-          sessionStorage.setItem('credi_superadmin_active', 'true');
-          this.navigate('superadmin');
-        } else {
-          sessionStorage.removeItem('credi_superadmin_active');
-          this.navigate('supervisor');
-        }
-        return;
-      }
-
-      if (route === 'agent' && (!user || !agentRoles.includes(user.role))) {
-        console.warn('Acceso denegado a terminal de agente. Redirigiendo.');
-        this.renderView('agent-login');
-        window.location.hash = '#agent-login';
-        return;
-      } 
-      
-      if (route === 'agent-login' && user && agentRoles.includes(user.role)) {
-        this.navigate('agent');
-        return;
       }
 
       // ACTIVACIÓN INMEDIATA DEL ELEMENTO DE LA VISTA EN EL DOM (Evita pantalla en blanco al 100%)

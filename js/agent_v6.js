@@ -200,15 +200,32 @@ const agentModule = {
       } catch(e) {}
     }
 
-    if (!currentUser) {
-      console.warn("⚠️ No hay sesión de agente activa. Redirigiendo a pantalla de login...");
-      if (window.app && window.app.router) {
+    const roleKey = (window.authModule && typeof window.authModule.resolveUserRoleKey === 'function')
+      ? window.authModule.resolveUserRoleKey(currentUser)
+      : null;
+    const isAllowedAgent = Boolean(currentUser && (roleKey === 'agente_ruta' || roleKey === 'agente_independiente'));
+
+    if (!isAllowedAgent) {
+      console.warn("⚠️ [AgentModule] Sesión inexistente o rol no autorizado para el panel de agente. Redirigiendo...");
+      const agentSection = document.getElementById('view-agent');
+      if (agentSection) {
+        agentSection.classList.remove('active');
+        agentSection.style.display = 'none';
+      }
+      if (window.app && window.app.router && typeof window.app.router.redirectToOwnPanelOrLogin === 'function') {
+        window.app.router.redirectToOwnPanelOrLogin(currentUser, 'agent-login', 'route');
+      } else if (window.app && window.app.router) {
         window.app.router.navigate('agent-login');
       } else {
         window.location.hash = '#agent-login';
       }
       return;
     }
+
+    // Sincronizar crediRole con el rol real del agente para evitar cruces entre Agente de Ruta e Independiente
+    try {
+      localStorage.setItem('crediRole', roleKey === 'agente_independiente' ? 'independent' : 'route');
+    } catch (_) {}
 
     // 2. Renderizado Inmediato de Identidad en Cabecera (elimina 'Cargando Agente...' y 'Ruta no asignada' en 0ms)
     const agentNameElement = document.getElementById('agent-welcome-name');
