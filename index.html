@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9033">
+  <link rel="stylesheet" href="css/style.css?v=9034">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -1113,10 +1113,21 @@
                 </div>
               </div>
               <div class="agent-header-actions">
-                <button id="btn-agent-route-tracking" class="btn agent-tracking-badge" style="background-color: var(--color-rojo-bg); color: var(--color-rojo); border: 1px solid rgba(239, 68, 68, 0.4); display: none;">
-                  <span>🔒 Cierre de Caja Diario:</span>
-                  <span id="agent-tracking-progress">0/0</span>
-                  <span class="light-dot" id="agent-tracking-dot" style="width: 7px; height: 7px; border-radius: 50%; background-color: var(--color-rojo); display: inline-block;"></span>
+                <button type="button" id="btn-agent-route-tracking" class="btn agent-tracking-badge" data-tracking-state="pending" style="display: none;">
+                  <span class="agent-tracking-left">
+                    <svg class="agent-tracking-lock-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                    </svg>
+                    <span class="agent-tracking-label">Cierre de Caja Diario</span>
+                  </span>
+                  <span class="agent-tracking-right">
+                    <span class="agent-tracking-pill">
+                      <span class="light-dot agent-tracking-dot" id="agent-tracking-dot" aria-hidden="true"></span>
+                      <span id="agent-tracking-progress">0/0</span>
+                    </span>
+                    <span class="agent-tracking-chevron" aria-hidden="true">›</span>
+                  </span>
                 </button>
                 <button type="button" id="btn-agent-pagar-suscripcion" class="agent-pagar-btn" onclick="if(window.showCuentasRecaudoModal){ window.showCuentasRecaudoModal(); } else if(window.BulaPayDB && typeof window.BulaPayDB.showCuentasRecaudoModal === 'function'){ window.BulaPayDB.showCuentasRecaudoModal(); }" style="display: none;" title="Pagar Suscripción">
                   💵 Pagar
@@ -2352,7 +2363,7 @@
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
   <script src="js/supervisor.js?v=11083"></script>
-  <script src="js/agent_v6.js?v=11081"></script>
+  <script src="js/agent_v6.js?v=11082"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11059"></script>
   <script src="js/superadmin.js?v=11086"></script>

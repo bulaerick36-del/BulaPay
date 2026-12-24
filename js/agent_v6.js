@@ -7829,25 +7829,29 @@ const agentModule = {
       btn.style.transition = 'var(--transition-smooth)';
       
       if (totalClientsCount === 0) {
-        btn.style.backgroundColor = 'var(--bg-secondary)';
-        btn.style.color = 'var(--text-secondary)';
-        btn.style.borderColor = 'var(--border-color)';
-        if (dotEl) dotEl.style.backgroundColor = 'var(--text-muted)';
+        btn.dataset.trackingState = 'neutral';
+        btn.style.backgroundColor = '#f8fafc';
+        btn.style.color = '#475569';
+        btn.style.borderColor = '#e2e8f0';
+        if (dotEl) dotEl.style.backgroundColor = '#94a3b8';
       } else if (expectedActiveClients.length === 0 || paidExpectedCount === expectedActiveClients.length || paidClientsCount === totalClientsCount) {
-        btn.style.backgroundColor = 'var(--color-verde-bg)';
-        btn.style.color = 'var(--color-verde)';
-        btn.style.borderColor = 'rgba(16, 185, 129, 0.4)';
-        if (dotEl) dotEl.style.backgroundColor = 'var(--color-verde)';
+        btn.dataset.trackingState = 'completed';
+        btn.style.backgroundColor = '#ecfdf5';
+        btn.style.color = '#047857';
+        btn.style.borderColor = '#a7f3d0';
+        if (dotEl) dotEl.style.backgroundColor = '#10b981';
       } else if (paidClientsCount > 0) {
-        btn.style.backgroundColor = 'var(--color-amarillo-bg)';
-        btn.style.color = 'var(--color-amarillo)';
-        btn.style.borderColor = 'rgba(245, 158, 11, 0.4)';
-        if (dotEl) dotEl.style.backgroundColor = 'var(--color-amarillo)';
+        btn.dataset.trackingState = 'progress';
+        btn.style.backgroundColor = '#fffbeb';
+        btn.style.color = '#b45309';
+        btn.style.borderColor = '#fde68a';
+        if (dotEl) dotEl.style.backgroundColor = '#d97706';
       } else {
-        btn.style.backgroundColor = 'var(--color-rojo-bg)';
-        btn.style.color = 'var(--color-rojo)';
-        btn.style.borderColor = 'rgba(239, 68, 68, 0.4)';
-        if (dotEl) dotEl.style.backgroundColor = 'var(--color-rojo)';
+        btn.dataset.trackingState = 'pending';
+        btn.style.backgroundColor = '#fef2f2';
+        btn.style.color = '#b91c1c';
+        btn.style.borderColor = '#fecaca';
+        if (dotEl) dotEl.style.backgroundColor = '#dc2626';
       }
     } catch (e) {
       console.error("Error al actualizar seguimiento de ruta:", e);

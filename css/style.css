@@ -7004,12 +7004,12 @@ header {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: 0;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
+  margin-bottom: 4px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border-color);
 }
 
@@ -7055,56 +7055,197 @@ header {
 
 #view-agent .agent-header-actions {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: stretch;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
   width: 100%;
   max-width: 100%;
+  margin-top: 12px;
+  margin-bottom: 4px;
   margin-left: 0;
   box-sizing: border-box;
 }
 
+/* Barra/tarjeta compacta Cierre de Caja Diario (ancho completo Mobile-First) */
 #view-agent #btn-agent-route-tracking.agent-tracking-badge {
+  flex: 1 1 215px;
+  width: 100%;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #fecaca;
+  background-color: #fef2f2;
+  color: #b91c1c;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+#view-agent #btn-agent-route-tracking.agent-tracking-badge:active {
+  transform: scale(0.99);
+}
+
+#view-agent #btn-agent-route-tracking.agent-tracking-badge span {
+  color: inherit;
+}
+
+#view-agent #btn-agent-route-tracking .agent-tracking-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#view-agent #btn-agent-route-tracking .agent-tracking-lock-icon {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+#view-agent #btn-agent-route-tracking .agent-tracking-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-agent #btn-agent-route-tracking .agent-tracking-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+#view-agent #btn-agent-route-tracking .agent-tracking-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background-color: #fee2e2;
+  color: #991b1b;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+#view-agent #btn-agent-route-tracking .agent-tracking-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: #dc2626;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+#view-agent #btn-agent-route-tracking #agent-tracking-progress {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+#view-agent #btn-agent-route-tracking .agent-tracking-chevron {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0.65;
+  margin-top: -1px;
+}
+
+/* Estados visuales sobrios del botón Cierre de Caja Diario */
+#view-agent #btn-agent-route-tracking[data-tracking-state="pending"] {
+  background-color: #fef2f2 !important;
+  border-color: #fecaca !important;
+  color: #b91c1c !important;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="pending"] .agent-tracking-pill {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="pending"] .agent-tracking-dot {
+  background-color: #dc2626 !important;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="progress"] {
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
+  color: #b45309 !important;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="progress"] .agent-tracking-pill {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="progress"] .agent-tracking-dot {
+  background-color: #d97706 !important;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="completed"] {
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+  color: #047857 !important;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="completed"] .agent-tracking-pill {
+  background-color: #d1fae5;
+  color: #065f46;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="completed"] .agent-tracking-dot {
+  background-color: #10b981 !important;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="neutral"] {
+  background-color: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+  color: #475569 !important;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="neutral"] .agent-tracking-pill {
+  background-color: #e2e8f0;
+  color: #334155;
+}
+
+#view-agent #btn-agent-route-tracking[data-tracking-state="neutral"] .agent-tracking-dot {
+  background-color: #94a3b8 !important;
+}
+
+/* Botón Pagar (Agente Independiente) alineado al mismo sistema de diseño */
+#view-agent #btn-agent-pagar-suscripcion.agent-pagar-btn {
+  flex: 0 1 auto;
   width: auto;
   max-width: 100%;
-  padding: 6px 10px;
-  font-size: 0.72rem;
+  min-height: 42px;
+  padding: 10px 14px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1.2;
-  border-radius: 8px;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  border: 1px solid #059669;
+  border-radius: 10px;
   align-items: center;
   justify-content: center;
   gap: 5px;
   cursor: pointer;
-  transition: var(--transition-smooth);
+  box-shadow: 0 2px 6px rgba(16, 185, 129, 0.25);
   white-space: nowrap;
   box-sizing: border-box;
+  transition: filter 0.15s ease, transform 0.15s ease;
 }
 
-#view-agent #btn-agent-route-tracking.agent-tracking-badge span {
-  font-size: inherit;
-  color: inherit;
-}
-
-#view-agent #btn-agent-pagar-suscripcion.agent-pagar-btn {
-  width: auto;
-  max-width: 100%;
-  padding: 6px 12px;
-  font-size: 0.72rem;
-  font-weight: 800;
-  line-height: 1.2;
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-  box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3);
-  white-space: nowrap;
-  box-sizing: border-box;
+#view-agent #btn-agent-pagar-suscripcion.agent-pagar-btn:active {
+  transform: scale(0.99);
 }
 
 /* 2. Borde profesional por rol en móvil (< 640px) */
