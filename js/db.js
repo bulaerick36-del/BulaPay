@@ -12974,9 +12974,29 @@ return {
     return null;
   },
 
+  normalizeTipoMensaje(rawTipo) {
+    const clean = String(rawTipo || '').trim().toLowerCase();
+    if (clean === 'oferta_descuento' || clean === 'informativo' || clean === 'alerta') {
+      return clean;
+    }
+    return 'alerta';
+  },
+
+  getProgramacionTipoMensaje(p) {
+    if (!p) return 'alerta';
+    if (p.tipo_mensaje || p.tipoMensaje) {
+      return this.normalizeTipoMensaje(p.tipo_mensaje || p.tipoMensaje);
+    }
+    const prio = String(p.prioridad || '').trim().toLowerCase();
+    if (prio.includes('|oferta_descuento') || prio === 'oferta_descuento') return 'oferta_descuento';
+    if (prio.includes('|informativo') || prio === 'informativo') return 'informativo';
+    return 'alerta';
+  },
+
   _extractNotifMediaMeta(rawTitle, rawMsg, rawRow = {}) {
     let mediaUrl = String(rawRow.media_url || rawRow.mediaUrl || '').trim();
     let mediaType = String(rawRow.media_type || rawRow.mediaType || '').trim().toLowerCase();
+    let tipoMensaje = String(rawRow.tipo_mensaje || rawRow.tipoMensaje || '').trim().toLowerCase();
     let cleanMsg = String(rawMsg || '');
 
     const markerRegex = /\s*\[\[BP_MEDIA:(video|image)\|([^\]]+)\]\]\s*/i;
@@ -12985,6 +13005,13 @@ return {
       if (!mediaType) mediaType = String(match[1] || '').toLowerCase();
       if (!mediaUrl) mediaUrl = String(match[2] || '').trim();
       cleanMsg = cleanMsg.replace(markerRegex, ' ').trim();
+    }
+
+    const tipoRegex = /\s*\[\[BP_TIPO:(alerta|oferta_descuento|informativo)\]\]\s*/i;
+    const tipoMatch = cleanMsg.match(tipoRegex);
+    if (tipoMatch) {
+      if (!tipoMensaje) tipoMensaje = String(tipoMatch[1] || '').toLowerCase();
+      cleanMsg = cleanMsg.replace(tipoRegex, ' ').trim();
     }
 
     if (mediaUrl) {
@@ -12997,7 +13024,8 @@ return {
       titulo: rawTitle,
       mensaje: cleanMsg,
       media_url: mediaUrl || null,
-      media_type: mediaType
+      media_type: mediaType,
+      tipo_mensaje: this.normalizeTipoMensaje(tipoMensaje)
     };
   },
 
@@ -13032,6 +13060,7 @@ return {
         titulo: String(mediaMeta.titulo).trim(),
         mensaje: String(mediaMeta.mensaje).trim(),
         categoria: String(n.categoria || n.category || 'Institucional'),
+        tipo_mensaje: mediaMeta.tipo_mensaje || 'alerta',
         media_url: mediaMeta.media_url,
         media_type: mediaMeta.media_type,
         target_username: n.target_username || n.targetUsername || n.username || null,
@@ -13188,16 +13217,18 @@ return {
       ? this._inferNotifMediaType(mediaUrl, notifData && (notifData.media_type || notifData.mediaType))
       : null;
 
+    const tipoMensaje = this.normalizeTipoMensaje(notifData && (notifData.tipo_mensaje || notifData.tipoMensaje));
     const cleanMensaje = String((notifData && (notifData.mensaje || notifData.message)) || '').trim();
-    const mensajeWithMarker = mediaUrl
-      ? `${cleanMensaje}\n[[BP_MEDIA:${mediaType}|${mediaUrl}]]`.trim()
-      : cleanMensaje;
+    const mediaSuffix = mediaUrl ? `\n[[BP_MEDIA:${mediaType}|${mediaUrl}]]` : '';
+    const tipoSuffix = tipoMensaje && tipoMensaje !== 'alerta' ? `\n[[BP_TIPO:${tipoMensaje}]]` : '';
+    const mensajeWithMarker = `${cleanMensaje}${mediaSuffix}${tipoSuffix}`.trim();
 
     const payload = {
       id: stringId,
       titulo: String((notifData && (notifData.titulo || notifData.title)) || 'Comunicado Oficial').trim(),
       mensaje: cleanMensaje,
       categoria: String((notifData && (notifData.categoria || notifData.category)) || 'Institucional').trim(),
+      tipo_mensaje: tipoMensaje,
       media_url: mediaUrl,
       media_type: mediaType,
       target_username: userVal,
@@ -13224,18 +13255,25 @@ return {
           categoria: payload.categoria
         };
         const mediaCols = mediaUrl ? { media_url: mediaUrl, media_type: mediaType } : {};
+        const tipoCols = { tipo_mensaje: tipoMensaje };
         const fallbackMsgCols = {
           titulo: payload.titulo,
           mensaje: mensajeWithMarker,
           categoria: payload.categoria
         };
 
-        // Intentos ordenados: primero columnas nativas (media_url, media_type) y luego fallback compatible si faltan columnas
+        // Intentos ordenados: primero columnas nativas (tipo_mensaje, media_url, media_type) y luego fallback compatible si faltan columnas
         const candidateRows = [];
         if (mediaUrl) {
-          candidateRows.push({ ...baseCols, ...mediaCols, username: payload.username, target_username: payload.target_username });
-          candidateRows.push({ ...baseCols, ...mediaCols, username: payload.username });
-          candidateRows.push({ id: numericId, ...baseCols, ...mediaCols, username: payload.username });
+          candidateRows.push({ ...baseCols, ...mediaCols, ...tipoCols, username: payload.username, target_username: payload.target_username });
+          candidateRows.push({ ...baseCols, ...mediaCols, ...tipoCols, username: payload.username });
+          const mediaFallbackCols = { ...baseCols, mensaje: `${payload.mensaje}${tipoSuffix}`.trim() };
+          candidateRows.push({ ...mediaFallbackCols, ...mediaCols, username: payload.username, target_username: payload.target_username });
+          candidateRows.push({ ...mediaFallbackCols, ...mediaCols, username: payload.username });
+          candidateRows.push({ id: numericId, ...mediaFallbackCols, ...mediaCols, username: payload.username });
+        } else {
+          candidateRows.push({ ...baseCols, ...tipoCols, username: payload.username, target_username: payload.target_username });
+          candidateRows.push({ ...baseCols, ...tipoCols, username: payload.username });
         }
         candidateRows.push({ ...fallbackMsgCols, username: payload.username, target_username: payload.target_username });
         candidateRows.push({ ...fallbackMsgCols, username: payload.username });
@@ -13726,6 +13764,17 @@ return {
   // PROGRAMACIÓN DE MENSAJES DE COBRO EN LA CAMPANITA
   // ----------------------------------------------------
   async getProgramacionCobros() {
+    const enrichItem = (item) => {
+      if (!item) return item;
+      const tipo = this.getProgramacionTipoMensaje(item);
+      const basePrio = String(item.prioridad || '').split('|')[0] || (this.isRegistroProgramacionCobro(item) ? 'Permanente' : 'Alta');
+      return {
+        ...item,
+        prioridad: basePrio,
+        tipo_mensaje: tipo
+      };
+    };
+
     try {
       const supabase = await initSupabase();
       if (supabase) {
@@ -13734,7 +13783,7 @@ return {
           .select('*')
           .order('dias_previos', { ascending: false });
         if (!error && Array.isArray(data) && data.length > 0) {
-          return data;
+          return data.map(enrichItem);
         }
       }
     } catch(e) {
@@ -13743,15 +13792,18 @@ return {
 
     try {
       const raw = localStorage.getItem('credi_programacion_cobros');
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.map(enrichItem);
+      }
     } catch(e) {}
 
     return [
-      { id: 'prog_5d', dias_previos: 5, titulo: '📢 Recordatorio de Pago - 5 Días', mensaje: 'Estimado usuario: Le recordamos que faltan 5 días para la fecha de vencimiento de su servicio BulaPay. Realice su pago a tiempo para evitar suspensiones.', activo: true, prioridad: 'Media', created_at: new Date().toISOString() },
-      { id: 'prog_4d', dias_previos: 4, titulo: '⚠️ Recordatorio Preventivo - 4 Días', mensaje: 'Faltan 4 días para el corte de su suscripción. Por favor efectúe el pago para mantener sus rutas y cobros activos.', activo: true, prioridad: 'Media', created_at: new Date().toISOString() },
-      { id: 'prog_3d', dias_previos: 3, titulo: '🚨 Advertencia Preventiva - 3 Días', mensaje: 'Atención: Solo restan 3 días antes de la suspensión del servicio por impago. Evite la interrupción de su acceso.', activo: true, prioridad: 'Alta', created_at: new Date().toISOString() },
-      { id: 'prog_2d', dias_previos: 2, titulo: '🔥 URGENTE: Corte Próximo - 2 Días', mensaje: 'Faltan 2 días para el bloqueo por mora de su cuenta. Por favor reporte su pago inmediatamente a administración.', activo: true, prioridad: 'Alta', created_at: new Date().toISOString() },
-      { id: 'prog_1d', dias_previos: 1, titulo: '⛔ ÚLTIMO AVISO - Suspensión Mañana', mensaje: '🚨 ULTIMO DÍA PREVIO A SUSPENSIÓN: Su cuenta entrará en bloqueo automático por impago al finalizar el día de mañana.', activo: true, prioridad: 'Alta', created_at: new Date().toISOString() }
+      { id: 'prog_5d', dias_previos: 5, titulo: '📢 Recordatorio de Pago - 5 Días', mensaje: 'Estimado usuario: Le recordamos que faltan 5 días para la fecha de vencimiento de su servicio BulaPay. Realice su pago a tiempo para evitar suspensiones.', activo: true, prioridad: 'Media', tipo_mensaje: 'alerta', created_at: new Date().toISOString() },
+      { id: 'prog_4d', dias_previos: 4, titulo: '⚠️ Recordatorio Preventivo - 4 Días', mensaje: 'Faltan 4 días para el corte de su suscripción. Por favor efectúe el pago para mantener sus rutas y cobros activos.', activo: true, prioridad: 'Media', tipo_mensaje: 'alerta', created_at: new Date().toISOString() },
+      { id: 'prog_3d', dias_previos: 3, titulo: '🚨 Advertencia Preventiva - 3 Días', mensaje: 'Atención: Solo restan 3 días antes de la suspensión del servicio por impago. Evite la interrupción de su acceso.', activo: true, prioridad: 'Alta', tipo_mensaje: 'alerta', created_at: new Date().toISOString() },
+      { id: 'prog_2d', dias_previos: 2, titulo: '🔥 URGENTE: Corte Próximo - 2 Días', mensaje: 'Faltan 2 días para el bloqueo por mora de su cuenta. Por favor reporte su pago inmediatamente a administración.', activo: true, prioridad: 'Alta', tipo_mensaje: 'alerta', created_at: new Date().toISOString() },
+      { id: 'prog_1d', dias_previos: 1, titulo: '⛔ ÚLTIMO AVISO - Suspensión Mañana', mensaje: '🚨 ULTIMO DÍA PREVIO A SUSPENSIÓN: Su cuenta entrará en bloqueo automático por impago al finalizar el día de mañana.', activo: true, prioridad: 'Alta', tipo_mensaje: 'alerta', created_at: new Date().toISOString() }
     ];
   },
 
@@ -13767,6 +13819,8 @@ return {
 
   async saveProgramacionCobro(cobroData) {
     const isOnRegister = this.isRegistroProgramacionCobro(cobroData);
+    const tipoMensaje = this.getProgramacionTipoMensaje(cobroData);
+    const basePrioridad = String(isOnRegister ? 'Permanente' : (cobroData.prioridad || 'Alta')).split('|')[0] || 'Alta';
     const id = isOnRegister
       ? 'prog_al_registrarse'
       : (cobroData.id || ('prog_' + cobroData.dias_previos + 'd_' + Date.now()));
@@ -13776,8 +13830,9 @@ return {
       titulo: String(cobroData.titulo || (isOnRegister ? '🎉 Bienvenido a BulaPay' : 'Mensaje de Cobro')).trim(),
       mensaje: String(cobroData.mensaje || '').trim(),
       activo: cobroData.activo !== false,
-      prioridad: isOnRegister ? 'Permanente' : (cobroData.prioridad || 'Alta'),
+      prioridad: basePrioridad,
       target_roles: isOnRegister ? 'al_registrarse' : (cobroData.target_roles || 'todos'),
+      tipo_mensaje: tipoMensaje,
       updated_at: new Date().toISOString()
     };
 
@@ -13786,7 +13841,21 @@ return {
       if (supabase) {
         const { error } = await supabase.from('bulapay_programacion_cobros').upsert([payload]);
         if (error) {
-          console.warn("⚠️ Upsert en bulapay_programacion_cobros falló:", error);
+          console.warn("⚠️ Upsert con tipo_mensaje en bulapay_programacion_cobros falló, usando fallback compatible:", error);
+          const fallbackPayload = {
+            id: payload.id,
+            dias_previos: payload.dias_previos,
+            titulo: payload.titulo,
+            mensaje: payload.mensaje,
+            activo: payload.activo,
+            prioridad: tipoMensaje === 'alerta' ? basePrioridad : `${basePrioridad}|${tipoMensaje}`,
+            target_roles: payload.target_roles,
+            updated_at: payload.updated_at
+          };
+          const { error: fbErr } = await supabase.from('bulapay_programacion_cobros').upsert([fallbackPayload]);
+          if (fbErr) {
+            console.warn("⚠️ Upsert fallback en bulapay_programacion_cobros falló:", fbErr);
+          }
         }
       }
     } catch(e) {
@@ -13836,15 +13905,17 @@ return {
       return { sent: false, exists: true, paused: false };
     }
 
+    const tipoMensaje = this.getProgramacionTipoMensaje(regla);
     await this.saveNotificacion({
       titulo,
       mensaje,
       categoria: 'REGISTRO_BIENVENIDA',
+      tipo_mensaje: tipoMensaje,
       target_username: newUser.username,
       username: newUser.username
     });
 
-    return { sent: true, exists: true, paused: false, regla };
+    return { sent: true, exists: true, paused: false, regla, tipo_mensaje: tipoMensaje };
   },
 
   async deleteProgramacionCobro(cobroId) {
@@ -14504,25 +14575,51 @@ return {
     return `BULA-${cleanUser}${suffix}`;
   },
 
-  async ensureUserReferralCode(user) {
-    if (!user || !user.username) return null;
+  async ensureUserReferralCode(user, options = {}) {
+    if (!user || (!user.username && !user.documentNumber && !user.cedula)) return null;
     if (!this.getReferralEligibleRoleKey(user)) return null;
 
-    if (user.codigo_referido && String(user.codigo_referido).trim()) {
+    const preferSupabase = Boolean(options && options.preferSupabase);
+    if (!preferSupabase && user.codigo_referido && String(user.codigo_referido).trim()) {
       return String(user.codigo_referido).trim().toUpperCase();
     }
 
     const supabase = await initSupabase();
-    const uname = String(user.username).trim();
+    const uname = String(user.username || '').trim();
+    const docNum = String(user.documentNumber || user.cedula || '').trim();
 
-    // Consultar primero si ya existe en Supabase
+    // Consultar primero si ya existe en Supabase (por username exacto, ilike o cédula)
+    let resolvedUsername = uname;
     if (supabase) {
       try {
-        const { data: fresh } = await supabase
-          .from('users')
-          .select('codigo_referido, descuento_acumulado_pct')
-          .eq('username', uname)
-          .maybeSingle();
+        let fresh = null;
+        if (uname) {
+          const r1 = await supabase
+            .from('users')
+            .select('username, codigo_referido, descuento_acumulado_pct')
+            .eq('username', uname)
+            .maybeSingle();
+          if (!r1.error && r1.data) fresh = r1.data;
+          if (!fresh) {
+            const r2 = await supabase
+              .from('users')
+              .select('username, codigo_referido, descuento_acumulado_pct')
+              .ilike('username', uname)
+              .limit(1);
+            if (!r2.error && Array.isArray(r2.data) && r2.data.length > 0) fresh = r2.data[0];
+          }
+        }
+        if (!fresh && docNum) {
+          const r3 = await supabase
+            .from('users')
+            .select('username, codigo_referido, descuento_acumulado_pct')
+            .eq('documentNumber', docNum)
+            .limit(1);
+          if (!r3.error && Array.isArray(r3.data) && r3.data.length > 0) fresh = r3.data[0];
+        }
+        if (fresh && fresh.username) {
+          resolvedUsername = String(fresh.username).trim();
+        }
         if (fresh && fresh.codigo_referido && String(fresh.codigo_referido).trim()) {
           const existingCode = String(fresh.codigo_referido).trim().toUpperCase();
           user.codigo_referido = existingCode;
@@ -14530,7 +14627,10 @@ return {
             user.descuento_acumulado_pct = Number(fresh.descuento_acumulado_pct) || 0;
           }
           const cur = this.getCurrentUser();
-          if (cur && String(cur.username || '').toLowerCase() === uname.toLowerCase()) {
+          if (cur && (
+            (resolvedUsername && String(cur.username || '').toLowerCase() === resolvedUsername.toLowerCase()) ||
+            (uname && String(cur.username || '').toLowerCase() === uname.toLowerCase())
+          )) {
             cur.codigo_referido = existingCode;
             cur.descuento_acumulado_pct = user.descuento_acumulado_pct || 0;
             this.setCurrentUser(cur);
@@ -14540,8 +14640,12 @@ return {
       } catch (_) {}
     }
 
+    if (user.codigo_referido && String(user.codigo_referido).trim() && !supabase) {
+      return String(user.codigo_referido).trim().toUpperCase();
+    }
+
     // Generar código único y persistirlo en users
-    let generatedCode = this.generatePersonalReferralCode(uname);
+    let generatedCode = this.generatePersonalReferralCode(resolvedUsername || uname || docNum);
     if (supabase) {
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
@@ -14551,21 +14655,34 @@ return {
             .ilike('codigo_referido', generatedCode)
             .limit(1);
           if (!clash || clash.length === 0) break;
-          generatedCode = this.generatePersonalReferralCode(uname);
+          generatedCode = this.generatePersonalReferralCode(resolvedUsername || uname || docNum);
         } catch (_) {
           break;
         }
       }
 
       try {
-        const { error: updErr } = await supabase
-          .from('users')
-          .update({ codigo_referido: generatedCode })
-          .eq('username', uname);
+        let updErr = null;
+        if (resolvedUsername) {
+          const res = await supabase
+            .from('users')
+            .update({ codigo_referido: generatedCode })
+            .eq('username', resolvedUsername);
+          updErr = res.error;
+        } else if (docNum) {
+          const res = await supabase
+            .from('users')
+            .update({ codigo_referido: generatedCode })
+            .eq('documentNumber', docNum);
+          updErr = res.error;
+        }
         if (!updErr) {
           user.codigo_referido = generatedCode;
           const cur = this.getCurrentUser();
-          if (cur && String(cur.username || '').toLowerCase() === uname.toLowerCase()) {
+          if (cur && (
+            (resolvedUsername && String(cur.username || '').toLowerCase() === resolvedUsername.toLowerCase()) ||
+            (uname && String(cur.username || '').toLowerCase() === uname.toLowerCase())
+          )) {
             cur.codigo_referido = generatedCode;
             this.setCurrentUser(cur);
           }
@@ -14678,7 +14795,7 @@ return {
     return (data && data[0]) ? data[0] : row;
   },
 
-  async sendPrivateReferralNotification({ targetUsername, titulo, mensaje, categoria = 'REFERRAL_DESCUENTO' }) {
+  async sendPrivateReferralNotification({ targetUsername, titulo, mensaje, categoria = 'REFERRAL_DESCUENTO', tipo_mensaje = 'alerta' }) {
     const cleanTarget = String(targetUsername || '').trim();
     if (!cleanTarget || !titulo || !mensaje) return null;
     try {
@@ -14686,6 +14803,7 @@ return {
         titulo,
         mensaje,
         categoria,
+        tipo_mensaje,
         target_username: cleanTarget,
         username: cleanTarget
       });
@@ -14703,6 +14821,7 @@ return {
     return await this.sendPrivateReferralNotification({
       targetUsername: newUser.username,
       categoria: this.REFERRAL_WELCOME_CATEGORY,
+      tipo_mensaje: 'oferta_descuento',
       titulo: '🎁 ¡Bienvenido a BulaPay! Gana descuentos ilimitados',
       mensaje: '¡Hola! Gracias por confiar en BulaPay. Te invitamos a obtener y compartir tu código de descuento personal: por cada nuevo amigo (Supervisor o Independiente) que se registre con tu código, tú ganas un 10% de descuento en tu próximo mes y él recibe un 20% en su primera cuota. ¡Compártelo sin límite!'
     });

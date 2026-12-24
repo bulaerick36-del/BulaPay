@@ -718,8 +718,16 @@ const adsModule = {
         }
 
         const curUser = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function') ? window.BulaPayDB.getCurrentUser() : null;
-        const curRoleLower = curUser ? String(curUser.role || '').toLowerCase() : '';
-        const isAgentViewer = curRoleLower === 'agente de ruta' || curRoleLower === 'agent' || curRoleLower === 'agente' || curRoleLower === 'cobrador';
+        const curRoleLower = curUser ? String(curUser.role || curUser.rol || '').toLowerCase() : '';
+        const isAgentViewer = curRoleLower === 'agente de ruta' || curRoleLower === 'agente_ruta' || curRoleLower === 'agent' || curRoleLower === 'agente' || curRoleLower === 'cobrador';
+        const isReferralEligibleViewer = Boolean(
+          curUser && !isAgentViewer && (
+            (window.BulaPayDB && typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function' && window.BulaPayDB.getReferralEligibleRoleKey(curUser)) ||
+            curRoleLower.includes('supervisor') ||
+            curRoleLower.includes('independiente') ||
+            curRoleLower.includes('administrador')
+          )
+        );
 
         this._comunicadosMediaCache = {};
         let html = '<div style="display: flex; flex-direction: column; gap: 0.85rem;">';
@@ -734,19 +742,42 @@ const adsModule = {
 
           const catUpper = String(cat).toUpperCase();
           const titleUpper = String(title).toUpperCase();
+          const tipoMensaje = String(n.tipo_mensaje || n.tipoMensaje || 'alerta').trim().toLowerCase();
+          const isOfertaDescuento = tipoMensaje === 'oferta_descuento';
+          const isRegistroWelcome = catUpper === 'REGISTRO_BIENVENIDA' || catUpper === 'REFERRAL_BIENVENIDA';
 
-          const isCobroOrRecordatorio = catUpper.includes('COBRO PREVENTIVO') || catUpper.includes('COBRO') || catUpper.includes('SUSCRIPCI') || titleUpper.includes('RECORDATORIO DE PAGO') || titleUpper.includes('RECORDATORIO') || titleUpper.includes('ADVERTENCIA PREVENTIVA');
+          const isCobroOrRecordatorio = !(isOfertaDescuento && isRegistroWelcome) && (
+            catUpper.includes('COBRO PREVENTIVO') ||
+            catUpper.includes('COBRO') ||
+            catUpper.includes('SUSCRIPCI') ||
+            titleUpper.includes('RECORDATORIO DE PAGO') ||
+            titleUpper.includes('RECORDATORIO') ||
+            titleUpper.includes('ADVERTENCIA PREVENTIVA')
+          );
 
           // Omitir alertas de suscripción en la vista del agente de ruta
-          if (isAgentViewer && isCobroOrRecordatorio) {
+          if (isAgentViewer && (isCobroOrRecordatorio || isOfertaDescuento || isRegistroWelcome)) {
             return;
           }
 
           let badgeColor = 'rgba(59, 130, 246, 0.2)';
           let textColor = '#60a5fa';
-          if (isCobroOrRecordatorio) {
+          let displayCat = cat;
+          if (isOfertaDescuento && !isCobroOrRecordatorio) {
+            badgeColor = 'rgba(245, 158, 11, 0.24)';
+            textColor = '#fde68a';
+            displayCat = isRegistroWelcome ? '🎁 Oferta de descuento' : cat;
+          } else if (isCobroOrRecordatorio) {
             badgeColor = 'rgba(239, 68, 68, 0.2)';
             textColor = '#fca5a5';
+          } else if (isRegistroWelcome && tipoMensaje === 'informativo') {
+            badgeColor = 'rgba(56, 189, 248, 0.22)';
+            textColor = '#7dd3fc';
+            displayCat = '📢 Informativo';
+          } else if (isRegistroWelcome) {
+            badgeColor = 'rgba(16, 185, 129, 0.22)';
+            textColor = '#34d399';
+            displayCat = '🎉 Bienvenida';
           } else if (cat.includes('Gerencial') || cat.includes('Aviso') || cat.includes('Urgente')) {
             badgeColor = 'rgba(245, 158, 11, 0.2)';
             textColor = '#fbbf24';
@@ -771,24 +802,31 @@ const adsModule = {
             `;
           }
 
+          const obtenerCodigoBtnHtml = (isOfertaDescuento && isReferralEligibleViewer) ? `
+            <button type="button" class="btn-obtener-codigo-oferta" onclick="adsModule.openObtenerCodigoModal()" style="padding: 0.55rem 1.15rem; font-size: 0.84rem; font-weight: 800; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #0f172a; border: none; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.45rem; box-shadow: 0 4px 14px rgba(245, 158, 11, 0.42);" title="Obtener tu código personal de descuento">
+              🎟️ Obtener código
+            </button>
+          ` : '';
+
           const payButtonHtml = isCobroOrRecordatorio ? `
             <button type="button" onclick="if(window.showCuentasRecaudoModal) window.showCuentasRecaudoModal();" style="padding: 0.42rem 0.9rem; font-size: 0.78rem; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);" title="Ver Cuentas Bancarias de Recaudo">
               💵 Pagar
             </button>
           ` : '';
 
-          const actionFooterHtml = (verMediaBtnHtml || payButtonHtml) ? `
-            <div style="margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap;">
+          const actionFooterHtml = (verMediaBtnHtml || obtenerCodigoBtnHtml || payButtonHtml) ? `
+            <div style="margin-top: 0.75rem; padding-top: 0.6rem; border-top: 1px solid rgba(255, 255, 255, 0.08); display: flex; justify-content: ${obtenerCodigoBtnHtml && !verMediaBtnHtml && !payButtonHtml ? 'flex-start' : 'flex-end'}; gap: 0.5rem; flex-wrap: wrap;">
+              ${obtenerCodigoBtnHtml}
               ${verMediaBtnHtml}
               ${payButtonHtml}
             </div>
           ` : '';
 
           html += `
-            <div style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px; padding: 1rem;">
+            <div style="background: rgba(15, 23, 42, 0.7); border: 1px solid ${isOfertaDescuento ? 'rgba(245, 158, 11, 0.38)' : 'rgba(255, 255, 255, 0.12)'}; border-radius: 14px; padding: 1rem;">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; flex-wrap: wrap; gap: 0.4rem;">
                 <span style="background: ${badgeColor}; color: ${textColor}; font-size: 0.72rem; font-weight: 800; padding: 0.2rem 0.55rem; border-radius: 6px; text-transform: uppercase;">
-                  ${this._escapeComunicadoHtml(cat)}
+                  ${this._escapeComunicadoHtml(displayCat)}
                 </span>
                 <span style="font-size: 0.72rem; color: #94a3b8;">${this._escapeComunicadoHtml(dateStr)}</span>
               </div>
@@ -891,6 +929,255 @@ const adsModule = {
       }
       stageEl.innerHTML = '';
     }
+    if (modal) {
+      modal.style.setProperty('display', 'none', 'important');
+      modal.classList.remove('active');
+    }
+  },
+
+  _ensureObtenerCodigoModal() {
+    let modal = document.getElementById('modal-pwa-obtener-codigo');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'modal-pwa-obtener-codigo';
+      modal.className = 'pwa-ad-modal-overlay';
+      modal.style.cssText = 'display: none; z-index: 1000020;';
+      modal.innerHTML = `
+        <div class="pwa-ad-modal-card" style="max-width: 460px; width: 92vw; max-height: 90vh; overflow-y: auto; border-radius: 20px; padding: 1.35rem !important; background: #0f172a; border: 1px solid rgba(245, 158, 11, 0.45); box-shadow: 0 25px 50px rgba(0, 0, 0, 0.75); color: #f8fafc;">
+          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 0.75rem; margin-bottom: 1rem; gap: 0.5rem;">
+            <h3 id="pwa-obtener-codigo-title" style="margin: 0; color: #fbbf24; font-size: 1.08rem; font-weight: 800; display: flex; align-items: center; gap: 0.45rem;">
+              <span>🎟️</span> Obtener código de descuento
+            </h3>
+            <button type="button" onclick="adsModule.closeObtenerCodigoModal()" aria-label="Cerrar modal de código" style="background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #ffffff; width: 32px; height: 32px; border-radius: 50%; font-size: 1rem; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">✕</button>
+          </div>
+          <div id="modal-pwa-obtener-codigo-body"></div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    } else if (modal.parentNode !== document.body) {
+      document.body.appendChild(modal);
+    }
+    return modal;
+  },
+
+  openObtenerCodigoModal() {
+    const curUser = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function')
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+
+    const modal = this._ensureObtenerCodigoModal();
+    const titleEl = document.getElementById('pwa-obtener-codigo-title');
+    const bodyEl = document.getElementById('modal-pwa-obtener-codigo-body');
+    if (titleEl) {
+      titleEl.innerHTML = '<span>🎟️</span> Obtener código de descuento';
+    }
+
+    const preNombre = curUser ? String(curUser.name || curUser.nombre || curUser.nombre_firmante || '').trim() : '';
+    const preCedula = curUser ? String(curUser.documentNumber || curUser.cedula || curUser.documento || '').trim() : '';
+    let preRol = 'supervisor';
+    if (curUser) {
+      const roleKey = (window.BulaPayDB && typeof window.BulaPayDB.getReferralEligibleRoleKey === 'function')
+        ? window.BulaPayDB.getReferralEligibleRoleKey(curUser)
+        : null;
+      if (roleKey === 'agente_independiente') {
+        preRol = 'agente_independiente';
+      } else if (!roleKey && String(curUser.role || curUser.rol || '').toLowerCase().includes('independiente')) {
+        preRol = 'agente_independiente';
+      }
+    }
+
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <form id="form-pwa-obtener-codigo" onsubmit="adsModule.submitObtenerCodigoForm(event)" style="display: flex; flex-direction: column; gap: 0.9rem;">
+          <p style="margin: 0; font-size: 0.84rem; color: #cbd5e1; line-height: 1.45;">
+            Confirma tus datos para ver o generar tu código personal de referidos en BulaPay.
+          </p>
+          <div>
+            <label for="bp-obtener-codigo-nombre" style="display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 0.3rem;">Nombre completo:</label>
+            <input type="text" id="bp-obtener-codigo-nombre" value="${this._escapeComunicadoHtml(preNombre)}" placeholder="Tu nombre completo" required style="width: 100%; padding: 0.6rem 0.75rem; background: #1e293b; border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #ffffff; font-size: 0.88rem; outline: none; box-sizing: border-box;">
+          </div>
+          <div>
+            <label for="bp-obtener-codigo-cedula" style="display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 0.3rem;">Cédula:</label>
+            <input type="text" id="bp-obtener-codigo-cedula" value="${this._escapeComunicadoHtml(preCedula)}" placeholder="Número de cédula" required style="width: 100%; padding: 0.6rem 0.75rem; background: #1e293b; border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #ffffff; font-size: 0.88rem; outline: none; box-sizing: border-box;">
+          </div>
+          <div>
+            <label for="bp-obtener-codigo-rol" style="display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 0.3rem;">Rol:</label>
+            <select id="bp-obtener-codigo-rol" required style="width: 100%; padding: 0.6rem 0.75rem; background: #1e293b; border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #ffffff; font-size: 0.88rem; font-weight: 700; outline: none; box-sizing: border-box;">
+              <option value="supervisor" ${preRol === 'supervisor' ? 'selected' : ''}>Supervisor</option>
+              <option value="agente_independiente" ${preRol === 'agente_independiente' ? 'selected' : ''}>Agente Independiente</option>
+            </select>
+          </div>
+          <div id="bp-obtener-codigo-error" style="display: none; color: #fca5a5; font-size: 0.8rem; background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.35); border-radius: 8px; padding: 0.5rem 0.75rem;"></div>
+          <div style="display: flex; justify-content: flex-end; gap: 0.55rem; margin-top: 0.25rem; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 0.85rem;">
+            <button type="button" onclick="adsModule.closeObtenerCodigoModal()" style="padding: 0.55rem 1rem; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #cbd5e1; font-weight: 700; font-size: 0.84rem; cursor: pointer;">Cancelar</button>
+            <button type="submit" id="btn-aceptar-obtener-codigo" style="padding: 0.55rem 1.35rem; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border: none; border-radius: 8px; color: #ffffff; font-weight: 800; font-size: 0.86rem; cursor: pointer; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);">Aceptar</button>
+          </div>
+        </form>
+      `;
+    }
+
+    modal.style.zIndex = '1000020';
+    modal.style.setProperty('display', 'flex', 'important');
+    modal.classList.add('active');
+  },
+
+  async submitObtenerCodigoForm(e) {
+    if (e) e.preventDefault();
+    const nombreEl = document.getElementById('bp-obtener-codigo-nombre');
+    const cedulaEl = document.getElementById('bp-obtener-codigo-cedula');
+    const rolEl = document.getElementById('bp-obtener-codigo-rol');
+    const errEl = document.getElementById('bp-obtener-codigo-error');
+    const btnEl = document.getElementById('btn-aceptar-obtener-codigo');
+
+    const nombre = nombreEl ? nombreEl.value.trim() : '';
+    const cedula = cedulaEl ? cedulaEl.value.trim() : '';
+    const rolSelected = rolEl ? rolEl.value : 'supervisor';
+
+    const showErr = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      }
+    };
+
+    if (!nombre || !cedula) {
+      showErr('Por favor completa tu nombre completo y cédula.');
+      return;
+    }
+
+    if (errEl) errEl.style.display = 'none';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = '⏳ Obteniendo código...';
+    }
+
+    try {
+      const curUser = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function')
+        ? window.BulaPayDB.getCurrentUser()
+        : null;
+
+      const lookupUser = {
+        ...(curUser || {}),
+        username: (curUser && curUser.username) ? curUser.username : cedula,
+        documentNumber: cedula || (curUser && curUser.documentNumber) || '',
+        name: nombre || (curUser && curUser.name) || '',
+        role: (curUser && curUser.role) ? curUser.role : (rolSelected === 'agente_independiente' ? 'Agente Independiente' : 'Usuario Supervisor')
+      };
+
+      let code = null;
+      if (window.BulaPayDB && typeof window.BulaPayDB.ensureUserReferralCode === 'function') {
+        code = await window.BulaPayDB.ensureUserReferralCode(lookupUser, { preferSupabase: true });
+      }
+
+      if (!code) {
+        throw new Error('No se pudo obtener o generar tu código de descuento. Intenta nuevamente.');
+      }
+
+      this._lastReferralCodeObtained = code;
+      this._renderObtenerCodigoSuccessView(code);
+    } catch (err) {
+      console.error('Error obteniendo código de referido:', err);
+      showErr((err && err.message) || 'Ocurrió un error consultando tu código de descuento.');
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = 'Aceptar';
+      }
+    }
+  },
+
+  _renderObtenerCodigoSuccessView(code) {
+    const safeCode = this._escapeComunicadoHtml(code);
+    const titleEl = document.getElementById('pwa-obtener-codigo-title');
+    const bodyEl = document.getElementById('modal-pwa-obtener-codigo-body');
+    if (titleEl) {
+      titleEl.innerHTML = '<span>🎉</span> ¡Tu Código BulaPay está listo!';
+    }
+    if (!bodyEl) return;
+
+    bodyEl.innerHTML = `
+      <div style="display: flex; flex-direction: column; gap: 1rem; text-align: center;">
+        <div style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(245, 158, 11, 0.16)); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 14px; padding: 1.15rem 1rem;">
+          <p style="margin: 0 0 0.65rem 0; font-size: 1rem; font-weight: 800; color: #ffffff; line-height: 1.35;">
+            🎉 ¡Felicidades! Este es tu código: <span id="bp-codigo-referido-valor" style="color: #fde68a; letter-spacing: 0.04em;">${safeCode}</span>
+          </p>
+          <div style="display: inline-block; background: rgba(15, 23, 42, 0.9); border: 1px dashed rgba(251, 191, 36, 0.7); border-radius: 10px; padding: 0.6rem 1.25rem; font-size: 1.25rem; font-weight: 900; color: #fbbf24; letter-spacing: 0.08em; margin-bottom: 0.75rem; user-select: all;">
+            ${safeCode}
+          </div>
+          <p style="margin: 0; font-size: 0.85rem; color: #e2e8f0; line-height: 1.5;">
+            Por cada persona que se registre con tu código tienes un <strong style="color: #34d399;">descuento del 10%</strong> en tu próximo mes (¡sin límite de referidos!) y tu amigo recibe un <strong style="color: #fde68a;">20% de descuento</strong> en su primera cuota.
+          </p>
+        </div>
+
+        <div id="bp-copy-code-feedback" style="display: none; font-size: 0.8rem; font-weight: 700; color: #34d399;"></div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem;">
+          <button type="button" id="btn-copiar-codigo-oferta" onclick="adsModule.copyReferralCodeFromModal('${safeCode}')" style="padding: 0.7rem 0.9rem; background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; border: none; border-radius: 10px; font-weight: 800; font-size: 0.84rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);">
+            📋 Copiar código
+          </button>
+          <button type="button" id="btn-whatsapp-codigo-oferta" onclick="adsModule.shareReferralCodeWhatsApp('${safeCode}')" style="padding: 0.7rem 0.9rem; background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%); color: #ffffff; border: none; border-radius: 10px; font-weight: 800; font-size: 0.84rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; box-shadow: 0 4px 12px rgba(34, 197, 94, 0.35);">
+            📲 Compartir por WhatsApp
+          </button>
+        </div>
+
+        <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 0.75rem; text-align: right;">
+          <button type="button" onclick="adsModule.closeObtenerCodigoModal()" style="padding: 0.5rem 1.2rem; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #e2e8f0; font-weight: 700; font-size: 0.82rem; cursor: pointer;">Cerrar</button>
+        </div>
+      </div>
+    `;
+  },
+
+  async copyReferralCodeFromModal(code) {
+    const cleanCode = String(code || this._lastReferralCodeObtained || '').trim();
+    if (!cleanCode) return;
+
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(cleanCode);
+        copied = true;
+      }
+    } catch (_) {}
+
+    if (!copied) {
+      try {
+        const tmp = document.createElement('textarea');
+        tmp.value = cleanCode;
+        tmp.setAttribute('readonly', '');
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(tmp);
+      } catch (_) {}
+    }
+
+    const btn = document.getElementById('btn-copiar-codigo-oferta');
+    const fb = document.getElementById('bp-copy-code-feedback');
+    if (btn) {
+      btn.textContent = copied ? '✅ ¡Código copiado!' : `Código: ${cleanCode}`;
+      setTimeout(() => {
+        if (btn) btn.textContent = '📋 Copiar código';
+      }, 2500);
+    }
+    if (fb) {
+      fb.textContent = copied
+        ? `✅ Código ${cleanCode} copiado al portapapeles.`
+        : `Selecciona y copia manualmente tu código: ${cleanCode}`;
+      fb.style.display = 'block';
+    }
+  },
+
+  shareReferralCodeWhatsApp(code) {
+    const cleanCode = String(code || this._lastReferralCodeObtained || '').trim();
+    if (!cleanCode) return;
+    const message = `¡Hola! 🎉 Te invito a registrarte en BulaPay usando mi código de descuento *${cleanCode}* y recibe un *20% de descuento* en tu primera cuota.\n\nRegístrate aquí: https://www.bulapay.online`;
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  },
+
+  closeObtenerCodigoModal() {
+    const modal = document.getElementById('modal-pwa-obtener-codigo');
     if (modal) {
       modal.style.setProperty('display', 'none', 'important');
       modal.classList.remove('active');

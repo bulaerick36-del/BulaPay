@@ -3937,6 +3937,13 @@ const superadminModule = {
       return Boolean(p && (p.id === 'prog_al_registrarse' || String(p.target_roles || '').toLowerCase() === 'al_registrarse' || Number(p.dias_previos) === -1));
     };
 
+    const getTipoMensajeItem = (p) => {
+      if (window.BulaPayDB && typeof window.BulaPayDB.getProgramacionTipoMensaje === 'function') {
+        return window.BulaPayDB.getProgramacionTipoMensaje(p);
+      }
+      return String((p && (p.tipo_mensaje || p.tipoMensaje)) || 'alerta').trim().toLowerCase() || 'alerta';
+    };
+
     let rowsHtml = '';
     if (Array.isArray(progs) && progs.length > 0) {
       // Ordenar: primero 'al_registrarse' (si existe) y luego 5 -> 4 -> 3 -> 2 -> 1 días
@@ -3948,23 +3955,47 @@ const superadminModule = {
       });
       progs.forEach(p => {
         const isReg = isOnRegisterItem(p);
-        const badgeColor = isReg
-          ? 'rgba(16, 185, 129, 0.25)'
-          : (p.dias_previos <= 1 ? 'rgba(239, 68, 68, 0.25)' : (p.dias_previos <= 3 ? 'rgba(245, 158, 11, 0.25)' : 'rgba(59, 130, 246, 0.25)'));
-        const textColor = isReg
-          ? '#34d399'
-          : (p.dias_previos <= 1 ? '#fca5a5' : (p.dias_previos <= 3 ? '#fcd34d' : '#93c5fd'));
-        const badgeLabel = isReg
-          ? '🎉 AL REGISTRARSE — Permanente'
-          : `📅 Faltan ${p.dias_previos} Días ${p.dias_previos === 1 ? '(Último Día)' : ''}`;
+        const tipoMsg = getTipoMensajeItem(p);
+        const isOferta = tipoMsg === 'oferta_descuento';
+        const isInfo = tipoMsg === 'informativo';
+
+        let badgeColor = p.dias_previos <= 1 ? 'rgba(239, 68, 68, 0.25)' : (p.dias_previos <= 3 ? 'rgba(245, 158, 11, 0.25)' : 'rgba(59, 130, 246, 0.25)');
+        let textColor = p.dias_previos <= 1 ? '#fca5a5' : (p.dias_previos <= 3 ? '#fcd34d' : '#93c5fd');
+        let badgeLabel = `📅 Faltan ${p.dias_previos} Días ${p.dias_previos === 1 ? '(Último Día)' : ''}`;
+        let cardBorderColor = 'rgba(255, 255, 255, 0.12)';
+        let extraTypeBadgeHtml = '';
+
+        if (isReg) {
+          if (isOferta) {
+            badgeColor = 'rgba(245, 158, 11, 0.26)';
+            textColor = '#fde68a';
+            badgeLabel = '🎁 OFERTA DE DESCUENTO — Al registrarse';
+            cardBorderColor = 'rgba(245, 158, 11, 0.45)';
+          } else if (isInfo) {
+            badgeColor = 'rgba(56, 189, 248, 0.25)';
+            textColor = '#7dd3fc';
+            badgeLabel = '📢 INFORMATIVO — Al registrarse';
+            cardBorderColor = 'rgba(56, 189, 248, 0.4)';
+          } else {
+            badgeColor = 'rgba(16, 185, 129, 0.25)';
+            textColor = '#34d399';
+            badgeLabel = '🎉 AL REGISTRARSE — Permanente';
+            cardBorderColor = 'rgba(16, 185, 129, 0.35)';
+          }
+        } else if (isOferta) {
+          extraTypeBadgeHtml = `<span style="background: rgba(245, 158, 11, 0.22); color: #fde68a; padding: 0.18rem 0.5rem; border-radius: 6px; font-weight: 800; font-size: 0.7rem;">🎁 Oferta de descuento</span>`;
+        } else if (isInfo) {
+          extraTypeBadgeHtml = `<span style="background: rgba(56, 189, 248, 0.22); color: #7dd3fc; padding: 0.18rem 0.5rem; border-radius: 6px; font-weight: 800; font-size: 0.7rem;">📢 Informativo</span>`;
+        }
 
         rowsHtml += `
-          <div style="background: rgba(15, 23, 42, 0.8); border: 1px solid ${isReg ? 'rgba(16, 185, 129, 0.35)' : 'rgba(255, 255, 255, 0.12)'}; border-radius: 12px; padding: 0.9rem; margin-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+          <div style="background: rgba(15, 23, 42, 0.8); border: 1px solid ${cardBorderColor}; border-radius: 12px; padding: 0.9rem; margin-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
             <div style="flex: 1; min-width: 260px;">
               <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
                 <span style="background: ${badgeColor}; color: ${textColor}; padding: 0.2rem 0.6rem; border-radius: 6px; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">
                   ${badgeLabel}
                 </span>
+                ${extraTypeBadgeHtml}
                 <span style="font-size: 0.72rem; color: ${p.activo !== false ? '#34d399' : '#94a3b8'}; font-weight: 700;">
                   ${p.activo !== false ? '🟢 Programado Activo' : '⚪ Pausado'}
                 </span>
@@ -4019,9 +4050,9 @@ const superadminModule = {
         <form id="form-nuevo-mensaje-cobro" onsubmit="event.preventDefault(); superadminModule.guardarMensajeCobroForm(event);" style="background: #0f172a; border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 1.2rem; margin-bottom: 1.5rem;">
           <h4 style="color: #38bdf8; font-size: 0.95rem; font-weight: 800; margin: 0 0 0.85rem 0;">✏️ Agregar o Modificar Recordatorio Programado</h4>
           
-          <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 0.85rem; margin-bottom: 0.85rem;">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; margin-bottom: 0.85rem;">
             <div>
-              <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Días Previos al Corte:</label>
+              <label for="cobro-dias-previos" style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Días Previos al Corte:</label>
               <select id="cobro-dias-previos" style="width: 100%; padding: 0.55rem; font-size: 0.85rem; border-radius: 8px; background: #1e293b; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); outline: none;">
                 <option value="al_registrarse">Al registrarse (Mensaje Permanente)</option>
                 <option value="5" selected>5 Días Antes</option>
@@ -4032,14 +4063,23 @@ const superadminModule = {
               </select>
             </div>
             <div>
-              <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Título del Mensaje:</label>
-              <input type="text" id="cobro-titulo-input" placeholder="Ej: 🚨 Advertencia Preventiva - Faltan 3 días para suspensión" required style="width: 100%; padding: 0.55rem; font-size: 0.85rem; border-radius: 8px; background: #1e293b; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); outline: none;">
+              <label for="cobro-tipo-mensaje" style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Tipo de Mensaje:</label>
+              <select id="cobro-tipo-mensaje" style="width: 100%; padding: 0.55rem; font-size: 0.85rem; border-radius: 8px; background: #1e293b; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); outline: none;">
+                <option value="alerta" selected>Alerta / Preventivo</option>
+                <option value="oferta_descuento">🎁 Oferta de descuento</option>
+                <option value="informativo">📢 Informativo / General</option>
+              </select>
             </div>
           </div>
 
+          <div style="margin-bottom: 0.85rem;">
+            <label for="cobro-titulo-input" style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Título del Mensaje:</label>
+            <input type="text" id="cobro-titulo-input" placeholder="Ej: 🚨 Advertencia Preventiva - Faltan 3 días para suspensión" required style="width: 100%; padding: 0.55rem; font-size: 0.85rem; border-radius: 8px; background: #1e293b; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); outline: none; box-sizing: border-box;">
+          </div>
+
           <div style="margin-bottom: 1rem;">
-            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Texto de Advertencia Preventiva:</label>
-            <textarea id="cobro-mensaje-textarea" rows="3" placeholder="Ingresa el mensaje preventivo de cobro que se mostrará en las notificaciones..." required style="width: 100%; padding: 0.65rem; font-size: 0.85rem; border-radius: 8px; background: #1e293b; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); outline: none; line-height: 1.4; resize: vertical;"></textarea>
+            <label for="cobro-mensaje-textarea" style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Texto de Advertencia Preventiva:</label>
+            <textarea id="cobro-mensaje-textarea" rows="3" placeholder="Ingresa el mensaje preventivo de cobro que se mostrará en las notificaciones..." required style="width: 100%; padding: 0.65rem; font-size: 0.85rem; border-radius: 8px; background: #1e293b; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); outline: none; line-height: 1.4; resize: vertical; box-sizing: border-box;"></textarea>
           </div>
 
           <div style="display: flex; justify-content: flex-end;">
@@ -4062,11 +4102,13 @@ const superadminModule = {
   async guardarMensajeCobroForm(e) {
     if (e) e.preventDefault();
     const diasInput = document.getElementById('cobro-dias-previos');
+    const tipoMensajeInput = document.getElementById('cobro-tipo-mensaje');
     const tituloInput = document.getElementById('cobro-titulo-input');
     const mensajeInput = document.getElementById('cobro-mensaje-textarea');
 
     if (!diasInput || !tituloInput || !mensajeInput) return;
     const dias = diasInput.value;
+    const tipoMensaje = tipoMensajeInput ? String(tipoMensajeInput.value || 'alerta').trim().toLowerCase() : 'alerta';
     const titulo = tituloInput.value.trim();
     const mensaje = mensajeInput.value.trim();
 
@@ -4084,6 +4126,7 @@ const superadminModule = {
               dias_previos: 'al_registrarse',
               target_roles: 'al_registrarse',
               prioridad: 'Permanente',
+              tipo_mensaje: tipoMensaje,
               titulo: titulo,
               mensaje: mensaje,
               activo: true
@@ -4091,15 +4134,19 @@ const superadminModule = {
           : {
               id: `prog_${dias}d`,
               dias_previos: parseInt(dias),
+              tipo_mensaje: tipoMensaje,
               titulo: titulo,
               mensaje: mensaje,
               activo: true
             }
       );
-      alert(isOnRegister
-        ? '✅ Recordatorio "Al registrarse (Mensaje Permanente)" guardado correctamente.'
-        : '✅ Mensaje de cobro programado guardado correctamente.'
-      );
+      let okMsg = '✅ Mensaje de cobro programado guardado correctamente.';
+      if (isOnRegister && tipoMensaje === 'oferta_descuento') {
+        okMsg = '✅ Recordatorio "🎁 OFERTA DE DESCUENTO — Al registrarse" guardado correctamente.';
+      } else if (isOnRegister) {
+        okMsg = '✅ Recordatorio "Al registrarse (Mensaje Permanente)" guardado correctamente.';
+      }
+      alert(okMsg);
       await this.renderProgramarCobroModalContent();
     } catch(err) {
       console.error("Error al guardar mensaje de cobro:", err);

@@ -1002,6 +1002,7 @@ ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "target_username" TE
 ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "username" TEXT;
 ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "media_url" TEXT;
 ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "media_type" TEXT;
+ALTER TABLE bulapay_notificaciones ADD COLUMN IF NOT EXISTS "tipo_mensaje" TEXT DEFAULT 'alerta';
 ALTER TABLE notificaciones ADD COLUMN IF NOT EXISTS "target_username" TEXT;
 ALTER TABLE notificaciones ADD COLUMN IF NOT EXISTS "username" TEXT;
 
@@ -1013,9 +1014,11 @@ CREATE TABLE IF NOT EXISTS bulapay_programacion_cobros (
   "activo" BOOLEAN DEFAULT true,
   "prioridad" TEXT DEFAULT 'Alta',
   "target_roles" TEXT DEFAULT 'todos',
+  "tipo_mensaje" TEXT DEFAULT 'alerta',
   "created_at" TIMESTAMPTZ DEFAULT NOW(),
   "updated_at" TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE bulapay_programacion_cobros ADD COLUMN IF NOT EXISTS "tipo_mensaje" TEXT DEFAULT 'alerta';
 
 ALTER TABLE bulapay_programacion_cobros ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Permitir todo a anonimos y autenticados en bulapay_programacion_cobros" ON bulapay_programacion_cobros;
