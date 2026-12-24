@@ -6773,3 +6773,201 @@ header {
     padding: 0 0.5rem;
   }
 }
+
+/* ==========================================================================
+   FORMULARIO DE REGISTRO (#form-register) - MOBILE-FIRST UI/UX
+   ========================================================================== */
+#view-auth {
+  padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+}
+
+#form-register .form-group {
+  margin-bottom: 15px;
+  text-align: left;
+}
+
+#form-register .form-group > label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #374151;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+#form-register input:not([type="checkbox"]),
+#form-register select {
+  width: 100%;
+  height: 48px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  background-color: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 11px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 16px !important;
+  line-height: 1.25;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+#form-register input:not([type="checkbox"])::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+#form-register select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  padding-right: 40px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 13px center;
+  background-size: 16px 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+#form-register #register-type.register-role-select {
+  font-weight: 700;
+  background-color: var(--bg-secondary);
+}
+
+#form-register input:not([type="checkbox"]):focus,
+#form-register select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+  background-color: #ffffff;
+}
+
+/* 1. Tipo y Número de Documento: 1 columna en móvil (< 640px), 2 columnas en escritorio (>= 640px) */
+#form-register .register-doc-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 15px;
+  margin-bottom: 15px;
+}
+
+#form-register .register-doc-row .form-group {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  #form-register .register-doc-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+}
+
+/* 3. Tarjeta sutil destacada para Código de Descuento / Referido (Opcional) */
+#form-register .register-referral-card {
+  margin-top: 16px;
+  margin-bottom: 16px;
+  padding: 14px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(16, 185, 129, 0.03) 100%);
+  border: 1.5px dashed rgba(16, 185, 129, 0.5);
+  border-radius: 12px;
+  box-sizing: border-box;
+}
+
+#form-register .register-referral-card > label {
+  color: #047857;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: 6px;
+}
+
+#form-register #register-referral-code {
+  background-color: #ffffff;
+  border-color: rgba(16, 185, 129, 0.38);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 700;
+}
+
+#form-register #register-referral-code:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+}
+
+#form-register .register-referral-feedback {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+/* Términos y Condiciones + Botón de Registro */
+#form-register .register-legal-group {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 14px;
+  margin-bottom: 16px;
+}
+
+#form-register .register-legal-group input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+#form-register .register-legal-group label {
+  margin-bottom: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+#form-register .register-legal-group a {
+  color: var(--color-verde);
+  text-decoration: underline;
+  font-weight: 600;
+}
+
+#form-register .register-submit-btn {
+  height: 48px;
+  border-radius: 11px;
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+/* 4. Padding inferior y espaciado compacto en móvil (< 640px) */
+@media (max-width: 639px) {
+  #view-auth {
+    padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+
+  #view-auth .auth-wrapper {
+    margin: 0.75rem auto 1rem;
+    padding: 1.25rem 1.125rem 1.5rem;
+    border-radius: 14px;
+  }
+
+  #form-register .form-group {
+    margin-bottom: 14px;
+  }
+
+  #form-register .register-doc-row {
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+}

@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9029">
+  <link rel="stylesheet" href="css/style.css?v=9030">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -572,9 +572,9 @@
         <!-- Formulario Registrarse (Agente Independiente) -->
         <form id="form-register" class="auth-form" style="display: none;">
           <!-- Tipo de Cuenta / Rol -->
-          <div class="form-group" style="margin-bottom: 1rem;">
+          <div class="form-group">
             <label for="register-type">Tipo de Cuenta / Rol</label>
-            <select id="register-type" style="width: 100%; padding: 0.65rem 0.85rem; font-size: 0.9rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary); outline: none; font-weight: 700;">
+            <select id="register-type" class="register-role-select">
               <option value="Usuario Supervisor" selected>👔 Supervisor / Administrador</option>
               <option value="Agente Independiente">💼 Agente Independiente</option>
               <option value="Otros (Comercios, Compraventas, Mercados)">🏪 Otros (Comercios, Compraventas, Mercados)</option>
@@ -588,7 +588,7 @@
               <input type="text" id="register-name" placeholder="Ej. Carlos Mendoza" required>
             </div>
             <!-- 2. Tipo y Número de Documento -->
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
+            <div class="register-doc-row">
               <div class="form-group">
                 <label for="register-doc-type">Tipo de Documento</label>
                 <select id="register-doc-type" required>
@@ -599,7 +599,7 @@
               </div>
               <div class="form-group">
                 <label for="register-doc-num">Número de Documento</label>
-                <input type="number" id="register-doc-num" placeholder="Ingresa el documento" required>
+                <input type="number" id="register-doc-num" placeholder="Ingresa el número de documento" required>
               </div>
             </div>
           </div>
@@ -649,20 +649,20 @@
           </div>
 
           <!-- 6B. Código de Descuento / Referido (Opcional - Solo Supervisor y Agente Independiente) -->
-          <div class="form-group" id="register-referral-group" style="margin-top: 0.75rem;">
+          <div class="form-group register-referral-card" id="register-referral-group">
             <label for="register-referral-code">🎁 Código de descuento / referido (opcional)</label>
-            <input type="text" id="register-referral-code" placeholder="Ej. BULA-ABCD12 (Opcional)" autocomplete="off" style="text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700;">
-            <small id="register-referral-feedback" style="display: none; margin-top: 0.35rem; font-size: 0.76rem; line-height: 1.35; font-weight: 600;"></small>
+            <input type="text" id="register-referral-code" placeholder="Ej. BULA-ABCD12 (Opcional)" autocomplete="off">
+            <small id="register-referral-feedback" class="register-referral-feedback" style="display: none;"></small>
           </div>
 
           <!-- 7. Sección Términos y Condiciones -->
-          <div class="form-group" style="display: flex; gap: 0.5rem; align-items: flex-start; margin-top: 1rem; margin-bottom: 1rem;">
-            <input type="checkbox" id="register-legal" required style="width: 16px; height: 16px; min-height: 16px; min-width: 16px; margin-top: 0.2rem; cursor: pointer; flex-shrink: 0;">
-            <label for="register-legal" style="font-size: 0.75rem; text-transform: none; line-height: 1.4; color: var(--text-secondary); cursor: pointer; user-select: none;">
-              Declaro bajo gravedad de juramento que los fondos gestionados son de origen lícito y asumo la responsabilidad exclusiva de las tasas aplicadas. Acepto los <a href="terminos.html" target="_blank" id="link-terms-conditions" style="color: var(--color-verde); text-decoration: underline; font-weight: 600;">Términos y Condiciones</a>.
+          <div class="form-group register-legal-group">
+            <input type="checkbox" id="register-legal" required>
+            <label for="register-legal">
+              Declaro bajo gravedad de juramento que los fondos gestionados son de origen lícito y asumo la responsabilidad exclusiva de las tasas aplicadas. Acepto los <a href="terminos.html" target="_blank" id="link-terms-conditions">Términos y Condiciones</a>.
             </label>
           </div>
-          <button type="submit" class="btn btn-accent">Registrarse</button>
+          <button type="submit" class="btn btn-accent register-submit-btn">Registrarse</button>
           
           <div class="auth-note">
             💡 <strong>Nota Importante:</strong> Los 'Agentes de Ruta/Cobradores' no pueden auto-registrarse. El Usuario Supervisor se encarga de crear sus perfiles y asignarles credenciales en la sección "Crear Ruta".
