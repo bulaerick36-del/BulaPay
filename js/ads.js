@@ -960,7 +960,111 @@ const adsModule = {
     return modal;
   },
 
-  openObtenerCodigoModal() {
+  async _lookupExistingReferralCode(curUser) {
+    if (!curUser) return null;
+    const sessionCode = String(curUser.codigo_referido || '').trim().toUpperCase();
+    if (sessionCode) return sessionCode;
+
+    try {
+      if (window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function') {
+        const supabase = await window.BulaPayDB.initSupabase();
+        if (supabase) {
+          const uname = String(curUser.username || '').trim();
+          const docNum = String(curUser.documentNumber || curUser.cedula || '').trim();
+          let found = null;
+
+          if (uname) {
+            const r1 = await supabase
+              .from('users')
+              .select('codigo_referido')
+              .eq('username', uname)
+              .maybeSingle();
+            if (!r1.error && r1.data && r1.data.codigo_referido) {
+              found = String(r1.data.codigo_referido).trim().toUpperCase();
+            }
+            if (!found) {
+              const r2 = await supabase
+                .from('users')
+                .select('codigo_referido')
+                .ilike('username', uname)
+                .limit(1);
+              if (!r2.error && Array.isArray(r2.data) && r2.data[0] && r2.data[0].codigo_referido) {
+                found = String(r2.data[0].codigo_referido).trim().toUpperCase();
+              }
+            }
+          }
+
+          if (!found && docNum) {
+            const r3 = await supabase
+              .from('users')
+              .select('codigo_referido')
+              .eq('documentNumber', docNum)
+              .limit(1);
+            if (!r3.error && Array.isArray(r3.data) && r3.data[0] && r3.data[0].codigo_referido) {
+              found = String(r3.data[0].codigo_referido).trim().toUpperCase();
+            }
+          }
+
+          if (found) {
+            curUser.codigo_referido = found;
+            if (typeof window.BulaPayDB.setCurrentUser === 'function') {
+              window.BulaPayDB.setCurrentUser(curUser);
+            }
+            return found;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Aviso consultando codigo_referido existente:', err);
+    }
+
+    return null;
+  },
+
+  _renderObtenerCodigoAlreadyExistsView(code) {
+    const safeCode = this._escapeComunicadoHtml(code);
+    const titleEl = document.getElementById('pwa-obtener-codigo-title');
+    const bodyEl = document.getElementById('modal-pwa-obtener-codigo-body');
+    this._lastReferralCodeObtained = code;
+
+    if (titleEl) {
+      titleEl.innerHTML = '<span>⚠️</span> Solo puedes tener un código';
+    }
+    if (!bodyEl) return;
+
+    bodyEl.innerHTML = `
+      <div style="display: flex; flex-direction: column; gap: 1rem; text-align: center;">
+        <div style="background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(239, 68, 68, 0.14)); border: 1px solid rgba(245, 158, 11, 0.5); border-radius: 14px; padding: 1.15rem 1rem;">
+          <p style="margin: 0 0 0.55rem 0; font-size: 0.98rem; font-weight: 800; color: #fde68a; line-height: 1.35;">
+            ⚠️ Acción denegada: Solo puedes tener un código
+          </p>
+          <p style="margin: 0 0 0.75rem 0; font-size: 0.85rem; color: #e2e8f0; line-height: 1.45;">
+            Ya cuentas con un código activo asignado a tu cuenta. Este es tu código:
+          </p>
+          <div id="bp-codigo-referido-valor" style="display: inline-block; background: rgba(15, 23, 42, 0.92); border: 1px dashed rgba(251, 191, 36, 0.75); border-radius: 10px; padding: 0.65rem 1.35rem; font-size: 1.28rem; font-weight: 900; color: #fbbf24; letter-spacing: 0.08em; user-select: all;">
+            ${safeCode}
+          </div>
+        </div>
+
+        <div id="bp-copy-code-feedback" style="display: none; font-size: 0.8rem; font-weight: 700; color: #34d399;"></div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem;">
+          <button type="button" id="btn-copiar-codigo-oferta" onclick="adsModule.copyReferralCodeFromModal('${safeCode}')" style="padding: 0.7rem 0.9rem; background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); color: #ffffff; border: none; border-radius: 10px; font-weight: 800; font-size: 0.84rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);">
+            📋 Copiar código
+          </button>
+          <button type="button" id="btn-whatsapp-codigo-oferta" onclick="adsModule.shareReferralCodeWhatsApp('${safeCode}')" style="padding: 0.7rem 0.9rem; background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%); color: #ffffff; border: none; border-radius: 10px; font-weight: 800; font-size: 0.84rem; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; box-shadow: 0 4px 12px rgba(34, 197, 94, 0.35);">
+            📲 Compartir por WhatsApp
+          </button>
+        </div>
+
+        <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 0.75rem; text-align: right;">
+          <button type="button" onclick="adsModule.closeObtenerCodigoModal()" style="padding: 0.5rem 1.2rem; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 8px; color: #e2e8f0; font-weight: 700; font-size: 0.82rem; cursor: pointer;">Cerrar</button>
+        </div>
+      </div>
+    `;
+  },
+
+  async openObtenerCodigoModal() {
     const curUser = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function')
       ? window.BulaPayDB.getCurrentUser()
       : null;
@@ -968,6 +1072,23 @@ const adsModule = {
     const modal = this._ensureObtenerCodigoModal();
     const titleEl = document.getElementById('pwa-obtener-codigo-title');
     const bodyEl = document.getElementById('modal-pwa-obtener-codigo-body');
+
+    modal.style.zIndex = '1000020';
+    modal.style.setProperty('display', 'flex', 'important');
+    modal.classList.add('active');
+
+    if (bodyEl && !(curUser && String(curUser.codigo_referido || '').trim())) {
+      bodyEl.innerHTML = '<p style="text-align: center; color: #cbd5e1; padding: 1.25rem 0; margin: 0; font-size: 0.86rem;">⏳ Verificando tu código de descuento...</p>';
+    }
+
+    // 1. Validar primero si el usuario ya tiene un codigo_referido asignado (sesión o Supabase)
+    const existingCode = await this._lookupExistingReferralCode(curUser);
+    if (existingCode) {
+      this._renderObtenerCodigoAlreadyExistsView(existingCode);
+      return;
+    }
+
+    // 2. Si NO tiene código aún, mantener el formulario para generarlo
     if (titleEl) {
       titleEl.innerHTML = '<span>🎟️</span> Obtener código de descuento';
     }
@@ -1015,10 +1136,6 @@ const adsModule = {
         </form>
       `;
     }
-
-    modal.style.zIndex = '1000020';
-    modal.style.setProperty('display', 'flex', 'important');
-    modal.classList.add('active');
   },
 
   async submitObtenerCodigoForm(e) {
