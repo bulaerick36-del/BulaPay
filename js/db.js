@@ -3482,10 +3482,35 @@ const db = {
     }
     route.has_extension = false;
 
-    const { data, error } = await supabase
-      .from('routes')
-      .insert([route])
-      .select();
+    // Migración de Ruta: capital de referencia no entra al capital operativo ni a capital_injections
+    const isMigratedRoute = route.es_ruta_migrada === true || route.es_ruta_migrada === 'true';
+    const refCapital = Math.max(0, Number(route.capital_migrado_referencia || (isMigratedRoute ? route.capital : 0) || 0));
+    route.es_ruta_migrada = isMigratedRoute;
+    route.capital_migrado_referencia = isMigratedRoute ? refCapital : 0;
+    if (isMigratedRoute) {
+      route.capital = 0;
+    }
+
+    const optionalRouteCols = ['es_ruta_migrada', 'capital_migrado_referencia'];
+    let routePayload = { ...route };
+    let data = null;
+    let error = null;
+    for (let attempt = 0; attempt <= optionalRouteCols.length; attempt++) {
+      const res = await supabase
+        .from('routes')
+        .insert([routePayload])
+        .select();
+      data = res.data;
+      error = res.error;
+      if (!error) break;
+      const errMsg = String(error.message || '').toLowerCase();
+      const missingCol = optionalRouteCols.find(
+        col => (col in routePayload) && (error.code === 'PGRST204' || error.code === '42703' || errMsg.includes(col.toLowerCase()))
+      );
+      if (!missingCol) break;
+      console.warn(`Columna opcional "${missingCol}" aún no existe en routes; reintentando insert sin ella.`);
+      delete routePayload[missingCol];
+    }
     if (error) {
       console.error("Error al crear ruta en Supabase:", error);
       throw error;
@@ -3493,13 +3518,13 @@ const db = {
     this.invalidateCache('routes_');
     this.invalidateCache('scope_');
 
-    const savedRoute = (data && data[0]) ? data[0] : route;
+    const savedRoute = (data && data[0]) ? data[0] : routePayload;
 
     // AUTOMATIZACIÓN EN BACKEND / DB:
-    // Al crear una nueva ruta logística, si el capital_asignado es mayor a 0,
-    // el sistema debe realizar automáticamente un INSERT en la tabla capital_injections.
+    // Al crear una nueva ruta logística normal (NO migrada), si el capital_asignado es mayor a 0,
+    // el sistema realiza automáticamente un INSERT en la tabla capital_injections.
     const capitalAsignado = Number(savedRoute.capital || savedRoute.capital_asignado || route.capital || route.capital_asignado || 0);
-    if (capitalAsignado > 0) {
+    if (!isMigratedRoute && capitalAsignado > 0) {
       const injectionRecord = {
         id: 'inj_route_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
         amount: capitalAsignado,
@@ -3533,6 +3558,13 @@ const db = {
     }
 
     return savedRoute;
+  },
+
+  isMigratedPayment(p) {
+    if (!p) return false;
+    if (p.es_pago_migrado === true || p.es_pago_migrado === 'true') return true;
+    const st = String(p.status || '').trim().toLowerCase();
+    return st.includes('migrado');
   },
 
   async updateRouteCapital(routeId, capitalAdd) {
@@ -5172,6 +5204,7 @@ const db = {
 
     const doesPaymentBelong = (p) => {
       if (!p) return false;
+      if (this.isMigratedPayment(p)) return false;
       const pId = String(p.id || '').trim();
       if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
       const pStatus = String(p.status || '').toUpperCase();
@@ -9179,11 +9212,12 @@ return {
     
     // Mapear pagos por número de cuota (concordancia exacta con el saldo pendiente)
     const paidInstallments = new Set();
+    const migratedInstallments = new Set();
     let maxPaymentDateStr = null;
 
     const pendingRecordsMap = new Map();
 
-    // Leer fechas de vencimiento reprogramadas desde el arreglo cuotas del cartón (ej. tras Pago Masivo)
+    // Leer fechas de vencimiento reprogramadas y banderas de migración desde el arreglo cuotas del cartón
     const scheduledCuotasDatesMap = new Map();
     const rawCartonCuotas = client.cuotas || client.cuotas_json || null;
     if (rawCartonCuotas) {
@@ -9193,6 +9227,9 @@ return {
           parsedCuotas.forEach(c => {
             if (!c) return;
             const cNum = Number(c.numero || c.cuota || c.installmentNumber);
+            if (!isNaN(cNum) && cNum > 0 && (c.es_pago_migrado === true || c.es_pago_migrado === 'true' || String(c.etiqueta || c.status || c.estado || '').toLowerCase().includes('migrado'))) {
+              migratedInstallments.add(cNum);
+            }
             const rawDue = c.fecha_vencimiento || c.fecha_programada || c.due_date || c.dueDate || null;
             if (!isNaN(cNum) && cNum > 0 && rawDue) {
               const cleanDue = String(rawDue).trim().split('T')[0];
@@ -9253,6 +9290,9 @@ return {
 
         if (isPaidStatus && belongsToCurrentCarton) {
           paidInstallments.add(Number(p.installmentNumber));
+          if (this.isMigratedPayment(p)) {
+            migratedInstallments.add(Number(p.installmentNumber));
+          }
           if (p.date) {
             if (!maxPaymentDateStr || p.date > maxPaymentDateStr) {
               maxPaymentDateStr = p.date;
@@ -9345,6 +9385,7 @@ return {
         dateStr: finalDateStr,
         isToday: finalDateStr === todayStr,
         hasPaid: hasPaid,
+        isMigrated: migratedInstallments.has(dayNum),
         isOverdue: isOverdue,
         isFuture: isFuture
       });
@@ -9395,10 +9436,17 @@ return {
       const dateLabel = status.dateStr.slice(5); // MM-DD
       
       if (status.hasPaid) {
-        badge.style.backgroundColor = 'var(--color-verde-bg)';
-        badge.style.color = 'var(--color-verde)';
-        badge.style.borderColor = 'rgba(16, 185, 129, 0.3)';
-        badge.innerHTML = `<span>Día ${status.dayNumber}</span><span style="font-size: 0.6rem; opacity: 0.85; font-weight: 500;">${dateLabel}</span><span style="font-size: 0.55rem; font-weight: 700; margin-top: 0.15rem;">✅ Pagado</span>`;
+        if (status.isMigrated) {
+          badge.style.backgroundColor = 'rgba(71, 85, 105, 0.12)';
+          badge.style.color = '#334155';
+          badge.style.borderColor = 'rgba(100, 116, 139, 0.45)';
+          badge.innerHTML = `<span>Día ${status.dayNumber}</span><span style="font-size: 0.6rem; opacity: 0.85; font-weight: 500;">${dateLabel}</span><span class="migrated-payment-tag">[Pago Migrado]</span>`;
+        } else {
+          badge.style.backgroundColor = 'var(--color-verde-bg)';
+          badge.style.color = 'var(--color-verde)';
+          badge.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+          badge.innerHTML = `<span>Día ${status.dayNumber}</span><span style="font-size: 0.6rem; opacity: 0.85; font-weight: 500;">${dateLabel}</span><span style="font-size: 0.55rem; font-weight: 700; margin-top: 0.15rem;">✅ Pagado</span>`;
+        }
       } else if (selectedIds && selectedIds.includes(status.dayNumber)) {
         badge.style.backgroundColor = 'rgba(16, 185, 129, 0.15)';
         badge.style.color = 'var(--primary)';
@@ -11337,6 +11385,7 @@ return {
            : isDateInShift(p.date, false);
          if (!isDateValid) return false;
 
+         if (this.isMigratedPayment(p)) return false;
          const pId = String(p.id || '').trim().toLowerCase();
          const pStatusUpper = String(p.status || '').trim().toUpperCase();
          const pTypeLower = String(p.payment_type || '').trim().toLowerCase();

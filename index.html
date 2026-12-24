@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9034">
+  <link rel="stylesheet" href="css/style.css?v=9035">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -793,7 +793,10 @@
 
           <!-- Paneles Colapsables de Crear Ruta / Gestionar Rutas (Ocultos por defecto) -->
           <div id="route-tab-content-create" class="card route-collapsible-panel supervisor-panel-card" style="display: none;">
-            <h3>Crear Nueva Ruta Logística</h3>
+            <h3 id="create-route-panel-title">Crear Nueva Ruta Logística</h3>
+            <div id="create-route-migrate-badge" class="route-migrate-info-banner" style="display: none;">
+              📦 <strong>Modo Migrar Ruta:</strong> El capital ingresado se guardará únicamente como referencia (<code>capital_migrado_referencia</code>) y <strong>no sumará</strong> al efectivo inicial ni a la caja operativa del agente.
+            </div>
             <form id="form-create-route">
               <div class="form-group">
                 <label for="route-name">Nombre de la Ruta</label>
@@ -803,7 +806,7 @@
               <!-- Campos de capital y porcentaje -->
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
                 <div class="form-group">
-                  <label for="route-capital">Capital Asignado</label>
+                  <label for="route-capital" id="route-capital-label">Capital Asignado</label>
                   <input type="text" id="route-capital" placeholder="Ej. 1.000.000" required inputmode="numeric" style="font-weight: 600;">
                 </div>
                 <div class="form-group">
@@ -845,8 +848,37 @@
                 ➕ Agregar otro agente
               </button>
 
-              <button type="submit" class="btn btn-primary" style="margin-top: 0.5rem;">Crear Ruta y Agentes</button>
+              <button type="submit" id="btn-submit-create-route" class="btn btn-primary" style="margin-top: 0.5rem;">Crear Ruta y Agentes</button>
             </form>
+          </div>
+
+          <!-- Modal Selector: Nueva Ruta vs Migrar Ruta -->
+          <div id="modal-route-mode-selector" class="route-mode-modal-overlay" style="display: none;" onclick="if(event.target === this && window.supervisorModule) supervisorModule.closeRouteModeSelectorModal();">
+            <div class="route-mode-modal-card" role="dialog" aria-modal="true" aria-labelledby="route-mode-modal-title" onclick="event.stopPropagation();">
+              <div class="route-mode-modal-header">
+                <h3 id="route-mode-modal-title">¿Cómo deseas crear esta ruta?</h3>
+                <button type="button" class="route-mode-modal-close" onclick="if(window.supervisorModule) supervisorModule.closeRouteModeSelectorModal();" aria-label="Cerrar selector">✕</button>
+              </div>
+              <p class="route-mode-modal-subtitle">Selecciona si vas a iniciar una ruta nueva desde cero o migrar una ruta que ya está operando.</p>
+              <div class="route-mode-options">
+                <button type="button" id="btn-select-route-new" class="route-mode-option route-mode-option--new" onclick="if(window.supervisorModule) supervisorModule.openCreateRouteWithMode('new');">
+                  <span class="route-mode-option-icon" aria-hidden="true">🚀</span>
+                  <span class="route-mode-option-body">
+                    <strong>Nueva Ruta</strong>
+                    <small>Abre el formulario normal con capital operativo real asignado al agente.</small>
+                  </span>
+                  <span class="route-mode-option-arrow" aria-hidden="true">›</span>
+                </button>
+                <button type="button" id="btn-select-route-migrate" class="route-mode-option route-mode-option--migrate" onclick="if(window.supervisorModule) supervisorModule.openCreateRouteWithMode('migrate');">
+                  <span class="route-mode-option-icon" aria-hidden="true">📦</span>
+                  <span class="route-mode-option-body">
+                    <strong>Migrar Ruta</strong>
+                    <small>Registra una ruta existente con capital opcional solo de referencia (no suma a la caja operativa).</small>
+                  </span>
+                  <span class="route-mode-option-arrow" aria-hidden="true">›</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <!-- Contenedor de Gestionar Rutas (Oculto por defecto) -->
@@ -1295,10 +1327,15 @@
                   </div>
 
                   <div style="display: flex; gap: 0.5rem; width: 100%; flex-wrap: wrap;">
-                    <!-- Botón Procesar Pago Masivo -->
-                    <button id="btn-process-mass-payment" class="btn btn-primary" style="display: none; width: 100%; margin-bottom: 0.5rem; padding: 1rem; font-size: 0.95rem; font-weight: 800; background: linear-gradient(90deg, var(--primary), var(--accent)); box-shadow: 0 4px 15px rgba(0,0,0,0.3);">
-                      Procesar Pago Masivo (0)
-                    </button>
+                    <!-- Botones de Pago Masivo (Cobro Real vs Pago Migrado) -->
+                    <div id="mass-payment-actions-row" class="mass-payment-actions-row" style="display: none;">
+                      <button type="button" id="btn-process-mass-payment" class="btn btn-primary mass-pay-btn-real">
+                        Procesar Pago Masivo (0)
+                      </button>
+                      <button type="button" id="btn-process-migrated-payment" class="btn mass-pay-btn-migrated">
+                        📦 Pago Migrado
+                      </button>
+                    </div>
                     <button type="button" class="btn btn-secondary" id="btn-cobro-back" onclick="if (window.agentModule && typeof window.agentModule.returnFromCartonView === 'function') { window.agentModule.returnFromCartonView(); } else { const cState = document.getElementById('cobro-carton-state'); const iState = document.getElementById('cobro-input-state'); if (cState) cState.style.setProperty('display', 'none', 'important'); if (iState) iState.style.setProperty('display', 'block', 'important'); }" style="flex: 1; min-width: 45%; padding: 0.8rem; font-size: 1rem; font-weight: 700; background-color: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); border-radius: 10px; cursor: pointer;">
                       ⬅️ Volver
                     </button>
@@ -2359,13 +2396,13 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="js/checkout.js?v=11054"></script>
-  <script src="js/db.js?v=11086"></script>
+  <script src="js/db.js?v=11087"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11083"></script>
-  <script src="js/agent_v6.js?v=11082"></script>
+  <script src="js/supervisor.js?v=11084"></script>
+  <script src="js/agent_v6.js?v=11083"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
-  <script src="js/customer.js?v=11059"></script>
+  <script src="js/customer.js?v=11060"></script>
   <script src="js/superadmin.js?v=11086"></script>
   <!-- Controlador Principal -->
   <script src="js/app.js?v=11081"></script>

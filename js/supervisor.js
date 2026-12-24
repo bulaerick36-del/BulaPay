@@ -660,6 +660,51 @@ const supervisorModule = {
     }
   },
 
+  openRouteModeSelectorModal() {
+    const modal = document.getElementById('modal-route-mode-selector');
+    if (modal) modal.style.display = 'flex';
+  },
+
+  closeRouteModeSelectorModal() {
+    const modal = document.getElementById('modal-route-mode-selector');
+    if (modal) modal.style.display = 'none';
+  },
+
+  setCreateRouteMode(isMigrate = false) {
+    this.isMigratingRouteMode = Boolean(isMigrate);
+    const titleEl = document.getElementById('create-route-panel-title');
+    const bannerEl = document.getElementById('create-route-migrate-badge');
+    const capLabelEl = document.getElementById('route-capital-label');
+    const capInputEl = document.getElementById('route-capital');
+    const submitBtnEl = document.getElementById('btn-submit-create-route');
+
+    if (this.isMigratingRouteMode) {
+      if (titleEl) titleEl.textContent = '📦 Migrar Ruta Existente';
+      if (bannerEl) bannerEl.style.display = 'block';
+      if (capLabelEl) capLabelEl.textContent = 'Capital de ruta asignado (Opcional / Solo referencia)';
+      if (capInputEl) {
+        capInputEl.removeAttribute('required');
+        capInputEl.placeholder = 'Ej. 1.000.000 (Opcional)';
+      }
+      if (submitBtnEl) submitBtnEl.textContent = '📦 Migrar Ruta y Agentes';
+    } else {
+      if (titleEl) titleEl.textContent = 'Crear Nueva Ruta Logística';
+      if (bannerEl) bannerEl.style.display = 'none';
+      if (capLabelEl) capLabelEl.textContent = 'Capital Asignado';
+      if (capInputEl) {
+        capInputEl.setAttribute('required', 'required');
+        capInputEl.placeholder = 'Ej. 1.000.000';
+      }
+      if (submitBtnEl) submitBtnEl.textContent = 'Crear Ruta y Agentes';
+    }
+  },
+
+  async openCreateRouteWithMode(mode = 'new') {
+    this.closeRouteModeSelectorModal();
+    this.setCreateRouteMode(mode === 'migrate');
+    await this.setRouteActionPanel('create');
+  },
+
   async setRouteActionPanel(panelName = null) {
     const btnTabCreate = document.getElementById('btn-route-tab-create');
     const btnTabManage = document.getElementById('btn-route-tab-manage');
@@ -836,7 +881,11 @@ const supervisorModule = {
       if (btnTabCreate && btnTabManage) {
         btnTabCreate.addEventListener('click', () => {
           const isOpen = contentCreate && contentCreate.style.display !== 'none';
-          this.setRouteActionPanel(isOpen ? null : 'create');
+          if (isOpen) {
+            this.setRouteActionPanel(null);
+          } else {
+            this.openRouteModeSelectorModal();
+          }
         });
 
         btnTabManage.addEventListener('click', async () => {
@@ -955,6 +1004,7 @@ const supervisorModule = {
             return;
           }
           
+          const isMigratedRoute = this.isMigratingRouteMode === true;
           const routeName = document.getElementById('route-name').value.trim();
           const capitalRaw = document.getElementById('route-capital').value.replace(/\D/g, '');
           const capitalBase = parseFloat(capitalRaw) || 0;
@@ -999,7 +1049,9 @@ const supervisorModule = {
             name: routeName,
             agentUsername: combinedUsernames,
             agentName: combinedNames,
-            capital: capitalBase,
+            capital: isMigratedRoute ? 0 : capitalBase,
+            es_ruta_migrada: isMigratedRoute,
+            capital_migrado_referencia: isMigratedRoute ? capitalBase : 0,
             collected: 0,
             status: 'En Ruta',
             date: new Date().toISOString().split('T')[0]
@@ -1026,10 +1078,15 @@ const supervisorModule = {
               await window.BulaPayDB.saveUser(newAgent);
             }
 
-            alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+            if (isMigratedRoute) {
+              alert(`✅ Ruta migrada "${routeName}" registrada con éxito.\n📦 Capital de referencia: $${capitalBase.toLocaleString('es-CO')} (no sumado a caja operativa).\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+            } else {
+              alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+            }
             
-            // Resetear formulario y dejar solo un agente
+            // Resetear formulario, modo migración y dejar solo un agente
             this.formCreateRoute.reset();
+            this.setCreateRouteMode(false);
             document.getElementById('route-agents-list').innerHTML = `
               <div class="agent-fields-group" style="background: rgba(255,255,255,0.01); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem;">
                 <h5 style="color: var(--text-secondary); font-size: 0.75rem; margin-bottom: 0.5rem;">Agente Principal</h5>
@@ -2374,17 +2431,20 @@ const supervisorModule = {
               <div class="slot-stamp" style="font-size: 0.75rem; position: absolute; bottom: 2px; right: 4px;">🟡</div>
             `;
           } else {
-            // PAGADO COMPLETO
+            // PAGADO COMPLETO (Real o Migrado)
+            const isMigratedSlot = Boolean((payment && window.BulaPayDB?.isMigratedPayment?.(payment)) || dayStatus?.isMigrated);
             slotCard.classList.add('paid');
-            slotCard.style.borderColor = 'rgba(16, 185, 129, 0.4)';
-            slotCard.style.backgroundColor = 'rgba(16, 185, 129, 0.12)';
+            slotCard.style.borderColor = isMigratedSlot ? 'rgba(100, 116, 139, 0.5)' : 'rgba(16, 185, 129, 0.4)';
+            slotCard.style.backgroundColor = isMigratedSlot ? 'rgba(71, 85, 105, 0.1)' : 'rgba(16, 185, 129, 0.12)';
             const displayAmt = (payment && Number(payment.amount) > 0) ? Number(payment.amount) : (client.installmentAmount || valorCuota);
             const displayDateStr = payment?.date || dayStatus?.dateStr || 'Pagado';
+            const textColor = isMigratedSlot ? '#334155' : '#059669';
             slotCard.innerHTML = `
-              <span class="slot-num" style="font-size: 0.55rem; font-weight: 700; color: #059669;">CUOTA ${i}</span>
-              <span class="slot-amount" style="font-size: 0.75rem; color: #059669; font-weight: 800;">$${Number(displayAmt).toLocaleString('es-CO')}</span>
-              <span class="slot-date" style="font-size: 0.5rem; display:block; color: #059669;">${displayDateStr}</span>
-              <div class="slot-stamp" style="font-size: 0.75rem; position: absolute; bottom: 2px; right: 4px;">🟢</div>
+              <span class="slot-num" style="font-size: 0.55rem; font-weight: 700; color: ${textColor};">CUOTA ${i}</span>
+              <span class="slot-amount" style="font-size: 0.75rem; color: ${textColor}; font-weight: 800;">$${Number(displayAmt).toLocaleString('es-CO')}</span>
+              <span class="slot-date" style="font-size: 0.5rem; display:block; color: ${textColor};">${displayDateStr}</span>
+              ${isMigratedSlot ? '<span class="migrated-payment-tag">[Pago Migrado]</span>' : ''}
+              <div class="slot-stamp" style="font-size: 0.75rem; position: absolute; bottom: 2px; right: 4px;">${isMigratedSlot ? '📦' : '🟢'}</div>
             `;
           }
 
@@ -4866,8 +4926,9 @@ const supervisorModule = {
         return true;
       });
 
-      // Pagos realizados dentro del rango de 6 AM a 6 AM o en la fecha local seleccionada (incluyendo Renovacion, installmentNumber === 999, liquidado === true)
+      // Pagos realizados dentro del rango de 6 AM a 6 AM o en la fecha local seleccionada (excluyendo Pagos Migrados)
       const paymentsOnDate = clientPayments.filter(p => {
+        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) return false;
         const pId = String(p.id || '');
         if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
         const pStatus = String(p.status || '').trim();
@@ -5147,6 +5208,7 @@ const supervisorModule = {
           slotCard.classList.add(isAbonado ? 'abonado' : 'paid');
         }
         
+        const isMigratedSlot = Boolean(payment && window.BulaPayDB?.isMigratedPayment?.(payment));
         const displayAmt = (payment && Number(payment.amount) > 0) ? Number(payment.amount) : (client.installmentAmount || valorCuota);
         const displayDateStr = payment?.date || 'Pagado';
 
@@ -5154,7 +5216,8 @@ const supervisorModule = {
           <span class="slot-num" style="font-size: 0.55rem;">CUOTA ${i}</span>
           <span class="slot-amount" style="font-size: 0.75rem;">$${Number(displayAmt).toLocaleString('es-CO')}</span>
           <span class="slot-date" style="font-size: 0.5rem; display:block;">${displayDateStr}</span>
-          <div class="slot-stamp" style="font-size: 0.75rem; bottom:2px; right:4px;">${isNoPago ? '🔴' : (isAbonado ? '🟡' : '🟢')}</div>
+          ${isMigratedSlot ? '<span class="migrated-payment-tag">[Pago Migrado]</span>' : ''}
+          <div class="slot-stamp" style="font-size: 0.75rem; bottom:2px; right:4px;">${isNoPago ? '🔴' : (isMigratedSlot ? '📦' : (isAbonado ? '🟡' : '🟢'))}</div>
         `;
         if (payment) {
           slotCard.addEventListener('click', () => {
@@ -5746,10 +5809,18 @@ const supervisorModule = {
           fontWeight = '700';
         } else if (item.isMassGroup) {
           const cuotasLabel = item.count === 1 ? '1 cuota' : `${item.count} cuotas`;
-          text = '📍 Agente ' + agentName + ' realizó un pago masivo de ' + cuotasLabel + ' ($' + Number(item.totalAmount).toLocaleString('es-CO') + ') para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
-          color = '#6d28d9';
-          borderLeftColor = '#7c3aed';
-          fontWeight = '700';
+          const isMigratedBatch = Boolean(p && window.BulaPayDB?.isMigratedPayment?.(p));
+          if (isMigratedBatch) {
+            text = '📦 [Pago Migrado] Agente ' + agentName + ' actualizó ' + cuotasLabel + ' ($' + Number(item.totalAmount).toLocaleString('es-CO') + ', sin sumar a caja) para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+            color = '#334155';
+            borderLeftColor = '#64748b';
+            fontWeight = '700';
+          } else {
+            text = '📍 Agente ' + agentName + ' realizó un pago masivo de ' + cuotasLabel + ' ($' + Number(item.totalAmount).toLocaleString('es-CO') + ') para el Cliente ' + clientName + ' en la ruta ' + routeName + '.';
+            color = '#6d28d9';
+            borderLeftColor = '#7c3aed';
+            fontWeight = '700';
+          }
         } else if (p.payment_type === 'Liquidacion' || p.liquidado) {
           text = '📍 ✅ Agente ' + agentName + ' completó LIQUIDACIÓN de crédito ($' + Number(p.amount).toLocaleString('es-CO') + ') para Cliente ' + clientName + ' en la ruta ' + routeName + '.';
           color = '#047857';
@@ -6031,6 +6102,7 @@ const supervisorModule = {
 
     (payments || []).forEach(p => {
       if (!p) return;
+      if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) return;
       const pId = String(p.id || `${p.clientCedula || p.client_cedula}_${p.amount}_${p.date || p.created_at}`);
       if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return;
 
@@ -6237,6 +6309,7 @@ const supervisorModule = {
 
       (payments || []).forEach(p => {
         if (!p) return;
+        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) return;
         const pId = p.id || `${p.clientCedula || p.client_cedula}_${p.amount}_${p.date || p.created_at}`;
         if (String(pId).startsWith('pay_init_') || String(pId).startsWith('pend_')) return;
 

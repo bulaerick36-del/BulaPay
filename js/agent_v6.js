@@ -134,10 +134,15 @@ const agentModule = {
     const targetDate = todayStr || this.getLocalDateString();
     return (Array.isArray(payments) ? payments : []).some(p => {
       if (!p) return false;
+      if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) {
+        return false;
+      }
+      if (p.es_pago_migrado === true || p.es_pago_migrado === 'true') return false;
       const pId = String(p.id || '').trim();
       const pType = String(p.payment_type || p.tipo_pago || '').trim().toLowerCase();
       const rawStatus = String(p.status || '').trim().toLowerCase();
       if (
+        rawStatus.includes('migrado') ||
         pId.startsWith('pay_renov_') ||
         pId.startsWith('pay_liq_') ||
         Number(p.installmentNumber) === 999 ||
@@ -344,7 +349,9 @@ const agentModule = {
     this.paymentCardClientOutstanding = document.getElementById('payment-card-client-outstanding');
     this.btnPaymentCardNoPago = document.getElementById('btn-payment-card-nopago');
     this.massPaymentSwitch = document.getElementById('mass-payment-switch');
+    this.massPaymentActionsRow = document.getElementById('mass-payment-actions-row');
     this.btnProcessMassPayment = document.getElementById('btn-process-mass-payment');
+    this.btnProcessMigratedPayment = document.getElementById('btn-process-migrated-payment');
 
     // Detalles Cliente
     this.riskHeader = document.getElementById('client-traffic-light');
@@ -1010,7 +1017,7 @@ const agentModule = {
       this.massPaymentSwitch.addEventListener('change', (e) => {
         this.isMassPaymentMode = e.target.checked;
         this.selectedInstallments = [];
-        if (this.btnProcessMassPayment) this.btnProcessMassPayment.style.display = 'none';
+        this.updateMassPaymentButtonsUI();
         if (this.currentClient) {
           if (Array.isArray(this._lastCobroDailyStatus) && this._lastCobroDailyStatus.length > 0) {
             window.BulaPayDB.renderOverdueDaysList(
@@ -1037,7 +1044,17 @@ const agentModule = {
           e.preventDefault();
           e.stopPropagation();
         }
-        await this.processMassPayment();
+        await this.processMassPayment({ isMigrated: false });
+      };
+    }
+
+    if (this.btnProcessMigratedPayment) {
+      this.btnProcessMigratedPayment.onclick = async (e) => {
+        if (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        await this.processMassPayment({ isMigrated: true });
       };
     }
 
@@ -2011,12 +2028,38 @@ const agentModule = {
     this.paymentCardModal.style.display = 'flex';
   },
 
+  updateMassPaymentButtonsUI() {
+    const count = Array.isArray(this.selectedInstallments) ? this.selectedInstallments.length : 0;
+    const total = count > 0
+      ? this.selectedInstallments.reduce((sum, item) => sum + Math.round(Number(item.amount || 0)), 0)
+      : 0;
+    const row = this.massPaymentActionsRow || document.getElementById('mass-payment-actions-row');
+    const btnReal = this.btnProcessMassPayment || document.getElementById('btn-process-mass-payment');
+    const btnMigrated = this.btnProcessMigratedPayment || document.getElementById('btn-process-migrated-payment');
+
+    if (count > 0) {
+      if (row) row.style.display = 'flex';
+      if (btnReal) {
+        btnReal.style.display = 'inline-flex';
+        btnReal.innerText = `Procesar Pago (${count}) - $${total.toLocaleString('es-CO')}`;
+      }
+      if (btnMigrated) {
+        btnMigrated.style.display = 'inline-flex';
+        btnMigrated.innerText = `📦 Pago Migrado (${count})`;
+      }
+    } else {
+      if (row) row.style.display = 'none';
+      if (btnReal) btnReal.style.display = 'none';
+      if (btnMigrated) btnMigrated.style.display = 'none';
+    }
+  },
+
   closePaymentCard() {
     this.paymentCardModal.style.display = 'none';
     this.isMassPaymentMode = false;
     this.selectedInstallments = [];
     if (this.massPaymentSwitch) this.massPaymentSwitch.checked = false;
-    if (this.btnProcessMassPayment) this.btnProcessMassPayment.style.display = 'none';
+    this.updateMassPaymentButtonsUI();
   },
 
   async renderPaymentCardGrid() {
@@ -2070,11 +2113,15 @@ const agentModule = {
     const startZero = cartonDateStr ? this.parseLocalDate(cartonDateStr) : this.parseLocalDate(new Date());
 
     const paidInstallments = new Set();
+    const migratedInstallments = new Set();
     payments.forEach(p => {
       const rawStatus = String(p.status || '').trim().toLowerCase();
       const isPaid = (rawStatus.includes('pagado') || rawStatus.includes('abonado') || rawStatus.includes('completo') || (Number(p.amount) > 0 && rawStatus !== 'no pago' && rawStatus !== 'pendiente'));
       if (isPaid && p.installmentNumber && Number(p.installmentNumber) !== 999) {
         paidInstallments.add(Number(p.installmentNumber));
+        if (window.BulaPayDB?.isMigratedPayment?.(p) || p.es_pago_migrado === true || rawStatus.includes('migrado')) {
+          migratedInstallments.add(Number(p.installmentNumber));
+        }
       }
     });
 
@@ -2151,8 +2198,16 @@ const agentModule = {
       cell.classList.add('payment-card-cell');
       
       if (hasPaid) {
+        const isMigratedCell = migratedInstallments.has(cuotaIdx);
         cell.classList.add('pagado');
-        cell.innerHTML = `Cuota ${cuotaIdx}<br>✔`;
+        if (isMigratedCell) {
+          cell.style.background = 'rgba(71, 85, 105, 0.14)';
+          cell.style.borderColor = 'rgba(100, 116, 139, 0.5)';
+          cell.style.color = '#334155';
+          cell.innerHTML = `Cuota ${cuotaIdx}<br><span class="migrated-payment-tag">[Pago Migrado]</span>`;
+        } else {
+          cell.innerHTML = `Cuota ${cuotaIdx}<br>✔`;
+        }
       } else if (isPast) {
         cell.classList.add('atrasado');
         cell.innerHTML = `Cuota ${cuotaIdx}<br>⚠️`;
@@ -2185,14 +2240,8 @@ const agentModule = {
               cell.classList.add('selected');
             }
             
-            // Actualizar botón procesar
-            if (this.selectedInstallments.length > 0) {
-              this.btnProcessMassPayment.style.display = 'block';
-              const total = this.selectedInstallments.reduce((sum, item) => sum + item.amount, 0);
-              this.btnProcessMassPayment.innerText = `Procesar Pago Masivo (${this.selectedInstallments.length}) - Total: $${total.toLocaleString('es-CO')}`;
-            } else {
-              this.btnProcessMassPayment.style.display = 'none';
-            }
+            // Actualizar botones Procesar Pago / Pago Migrado
+            this.updateMassPaymentButtonsUI();
           } else {
             const todayStr = this.getLocalDateString();
             if (!currentIsPast && currentDayStr > todayStr) {
@@ -2214,7 +2263,7 @@ const agentModule = {
   // =========================================================================
   // HELPERS COMPARTIDOS DE PAGO RÁPIDO (ESCRITURA PARALELA + EXACTITUD CONTABLE)
   // =========================================================================
-  _buildUpdatedCuotasArray(activeCartonDb, client, paidItems, opDateStr, { isFinalPayment = false, isMass = false } = {}) {
+  _buildUpdatedCuotasArray(activeCartonDb, client, paidItems, opDateStr, { isFinalPayment = false, isMass = false, isMigrated = false } = {}) {
     const totalInstallments = Math.max(
       1,
       Math.round(Number(activeCartonDb?.installments_count || client?.installmentsCount || client?.installments_count || 30))
@@ -2280,6 +2329,10 @@ const agentModule = {
         targetCuota.fecha_pago = opDateStr;
         targetCuota.monto_pagado = totalPaidForQuota;
         if (isMass) targetCuota.is_mass_payment = true;
+        if (isMigrated) {
+          targetCuota.es_pago_migrado = true;
+          targetCuota.etiqueta = '[Pago Migrado]';
+        }
       } else {
         cuotasActualizadas.push({
           cuota: targetIdx,
@@ -2290,7 +2343,8 @@ const agentModule = {
           status: isPartial ? 'abonado' : 'pagado',
           fecha_pago: opDateStr,
           monto_pagado: cuotaAmt,
-          ...(isMass ? { is_mass_payment: true } : {})
+          ...(isMass ? { is_mass_payment: true } : {}),
+          ...(isMigrated ? { es_pago_migrado: true, etiqueta: '[Pago Migrado]' } : {})
         });
       }
     }
@@ -2414,7 +2468,7 @@ const agentModule = {
 
   async _insertPaymentsFast(supabase, rowsArray) {
     if (!this._unsupportedPaymentCols) this._unsupportedPaymentCols = new Set();
-    const optionalPayCols = ['is_mass_payment', 'liquidado', 'route_id', 'credit_id'];
+    const optionalPayCols = ['es_pago_migrado', 'is_mass_payment', 'liquidado', 'route_id', 'credit_id'];
     let payload = rowsArray.map(r => {
       const clone = { ...r };
       this._unsupportedPaymentCols.forEach(col => { delete clone[col]; });
@@ -2513,7 +2567,8 @@ const agentModule = {
       notifyLiquidation = false,
       liquidationAmount = 0,
       numeroCarton = null,
-      clientName = ''
+      clientName = '',
+      isMigrated = false
     } = opts;
 
     Promise.resolve().then(async () => {
@@ -2521,13 +2576,13 @@ const agentModule = {
         const clientSyncPayload = { outstanding: isFinalPayment ? 0 : cartonNewBalance };
         if (isFinalPayment) {
           clientSyncPayload.risk = 'Verde';
-          if (liveFeedEventType === 'pago_masivo') clientSyncPayload.totalDebt = 0;
+          if (liveFeedEventType === 'pago_masivo' || liveFeedEventType === 'pago_migrado') clientSyncPayload.totalDebt = 0;
         }
 
         const bgWrites = [
           supabase.from('clients').update(clientSyncPayload).eq('cedula', cedulaStr)
         ];
-        if (resolvedRouteId && window.BulaPayDB && typeof window.BulaPayDB.updateRouteCollected === 'function') {
+        if (!isMigrated && resolvedRouteId && window.BulaPayDB && typeof window.BulaPayDB.updateRouteCollected === 'function') {
           bgWrites.push(window.BulaPayDB.updateRouteCollected(resolvedRouteId, amountPaid));
         }
         await Promise.allSettled(bgWrites);
@@ -2894,7 +2949,7 @@ const agentModule = {
     }
   },
 
-  async processMassPayment() {
+  async processMassPayment({ isMigrated = false } = {}) {
     if (this._isProcessingMassPayment) {
       console.warn('⚠️ Pago Masivo ya en curso. Ignorando invocación duplicada.');
       return;
@@ -2918,20 +2973,51 @@ const agentModule = {
     }
     uniqueInstallments.sort((a, b) => Number(a.number) - Number(b.number));
 
-    if (uniqueInstallments.length < 2) {
+    if (!isMigrated && uniqueInstallments.length < 2) {
       this._isProcessingMassPayment = false;
       alert('Operación denegada: El Pago Masivo requiere seleccionar 2 o más cuotas. Para pagos individuales, espere a mañana.');
       return;
+    }
+
+    // Confirmación explícita antes de registrar un Pago Migrado (no suma dinero a la caja de hoy)
+    if (isMigrated) {
+      const confirmMsg = '¿Confirmas registrar estas cuotas como Pago Migrado? Actualizará el cartón al día pero NO sumará dinero a la caja de hoy.';
+      let confirmed = false;
+      if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+        const swalRes = await Swal.fire({
+          title: '📦 Confirmar Pago Migrado',
+          text: confirmMsg,
+          icon: 'question',
+          showCancelButton: true,
+          confirmButtonText: 'Sí, registrar Pago Migrado',
+          cancelButtonText: 'Cancelar',
+          confirmButtonColor: '#334155',
+          cancelButtonColor: '#64748b',
+          background: '#0b132b',
+          color: '#ffffff'
+        });
+        confirmed = Boolean(swalRes && swalRes.isConfirmed);
+      } else {
+        confirmed = window.confirm(confirmMsg);
+      }
+      if (!confirmed) {
+        this._isProcessingMassPayment = false;
+        return;
+      }
     }
 
     const currentUser = window.BulaPayDB.getCurrentUser() || { name: 'Juan Pérez' };
     const todayStr = this.getLocalDateString();
 
     try {
-      // Deshabilitar botón inmediatamente para prevenir doble clic
+      // Deshabilitar botones inmediatamente para prevenir doble clic
       if (this.btnProcessMassPayment) {
         this.btnProcessMassPayment.disabled = true;
-        this.btnProcessMassPayment.innerText = '⏳ Guardando...';
+        if (!isMigrated) this.btnProcessMassPayment.innerText = '⏳ Guardando...';
+      }
+      if (this.btnProcessMigratedPayment) {
+        this.btnProcessMigratedPayment.disabled = true;
+        if (isMigrated) this.btnProcessMigratedPayment.innerText = '⏳ Migrando...';
       }
 
       const supabase = await (window.BulaPayDB?.initSupabase
@@ -3039,7 +3125,7 @@ const agentModule = {
         this.currentClient,
         uniqueInstallments.map(c => ({ installmentNumber: Number(c.number), amount: Math.round(Number(c.amount || 0)), isPartial: false })),
         opDateStr,
-        { isFinalPayment: false, isMass: true }
+        { isFinalPayment: false, isMass: true, isMigrated }
       );
 
       // Reprogramar fechas de cuotas pendientes tras Pago Masivo de cuotas adelantadas (arrancando desde el día siguiente hábil)
@@ -3103,7 +3189,7 @@ const agentModule = {
         const cuotaNum = Number(cuota.number);
         const cuotaAmt = Math.round(Number(cuota.amount || 0));
         return {
-          id: `pay_${cuotaNum}_${nowMs}_${idx}_${Math.floor(Math.random() * 10000)}`,
+          id: `${isMigrated ? 'pay_mig_' : 'pay_'}${cuotaNum}_${nowMs}_${idx}_${Math.floor(Math.random() * 10000)}`,
           clientCedula: cedulaStr,
           carton_id: cartonId,
           credit_id: cartonId,
@@ -3113,8 +3199,9 @@ const agentModule = {
           date: opDateStr,
           agentName: resolvedAgentName,
           agent_id: resolvedMassAgentId,
-          status: 'Pagado Masivo',
+          status: isMigrated ? 'Pagado [Pago Migrado]' : 'Pagado Masivo',
           is_mass_payment: true,
+          es_pago_migrado: isMigrated,
           liquidado: false,
           signature: batchSignature,
           supervisor_id: resolvedSupId,
@@ -3195,9 +3282,7 @@ const agentModule = {
       this.isMassPaymentMode = false;
       this.selectedInstallments = [];
       if (this.massPaymentSwitch) this.massPaymentSwitch.checked = false;
-      if (this.btnProcessMassPayment) {
-        this.btnProcessMassPayment.style.display = 'none';
-      }
+      this.updateMassPaymentButtonsUI();
 
       // Actualizar saldos y cuadrículas en memoria inmediatamente (0ms)
       if (this.paymentCardClientOutstanding) {
@@ -3233,9 +3318,12 @@ const agentModule = {
         amount: montoTotalMasivo,
         date: opDateStr,
         agentName: resolvedAgentName,
-        status: 'Pagado Masivo',
+        status: isMigrated ? 'Pagado [Pago Migrado]' : 'Pagado Masivo',
+        es_pago_migrado: isMigrated,
         signature: batchSignature,
-        installmentNumber: `Masivo (${uniqueInstallments.length} cuotas)`
+        installmentNumber: isMigrated
+          ? `[Pago Migrado] (${uniqueInstallments.length} ${uniqueInstallments.length === 1 ? 'cuota' : 'cuotas'})`
+          : `Masivo (${uniqueInstallments.length} cuotas)`
       };
       if (typeof window.showBulaPayReceipt === 'function') {
         window.showBulaPayReceipt(receiptPayment, updatedClient);
@@ -3245,7 +3333,9 @@ const agentModule = {
         this.showSuccessLiquidationModal(updatedClient);
       } else {
         this.updateCobroViewState(updatedClient, updatedDailyStatus);
-        this.showMandatorySmsPrompt(updatedClient, 'payment');
+        if (!isMigrated) {
+          this.showMandatorySmsPrompt(updatedClient, 'payment');
+        }
       }
 
       // Sincronización secundaria y refresco global (lista de clientes, ruta y caja) en SEGUNDO PLANO
@@ -3263,7 +3353,7 @@ const agentModule = {
         amountPaid: montoTotalMasivo,
         nowIso,
         paymentEventDetail: receiptPayment,
-        liveFeedEventType: 'pago_masivo',
+        liveFeedEventType: isMigrated ? 'pago_migrado' : 'pago_masivo',
         installmentsCount: uniqueInstallments.length,
         updatedClient,
         refreshClientInfo: !isFinalPayment,
@@ -3272,7 +3362,8 @@ const agentModule = {
         notifyLiquidation: true,
         liquidationAmount: updatedClient.totalDebt || saldoActualDelCredito || montoTotalMasivo,
         numeroCarton: updatedClient.numero_carton || null,
-        clientName: updatedClient.name || cedulaStr
+        clientName: updatedClient.name || cedulaStr,
+        isMigrated
       });
 
     } catch (err) {
@@ -3283,6 +3374,10 @@ const agentModule = {
       if (this.btnProcessMassPayment) {
         this.btnProcessMassPayment.disabled = false;
         this.btnProcessMassPayment.innerText = 'Procesar Pago Masivo';
+      }
+      if (this.btnProcessMigratedPayment) {
+        this.btnProcessMigratedPayment.disabled = false;
+        this.btnProcessMigratedPayment.innerText = '📦 Pago Migrado';
       }
     }
   },
@@ -5360,13 +5455,7 @@ const agentModule = {
         this.selectedInstallments.push({ number: status.dayNumber, amount: amountToPay, date: status.dateStr });
       }
 
-      if (this.selectedInstallments.length > 0) {
-        this.btnProcessMassPayment.style.display = 'block';
-        const total = this.selectedInstallments.reduce((sum, item) => sum + item.amount, 0);
-        this.btnProcessMassPayment.innerText = `Procesar Pago Masivo (${this.selectedInstallments.length}) - Total: $${total.toLocaleString('es-CO')}`;
-      } else {
-        this.btnProcessMassPayment.style.display = 'none';
-      }
+      this.updateMassPaymentButtonsUI();
 
       const selectedIds = this.selectedInstallments.map(i => i.number);
       if (Array.isArray(this._lastCobroDailyStatus) && this._lastCobroDailyStatus.length > 0) {
@@ -7721,6 +7810,9 @@ const agentModule = {
       const clientMap = new Map(allClients.map(c => [String(c.cedula), c]));
       const todayPaymentsMap = new Set();
       allPayments.forEach(p => {
+        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) {
+          return;
+        }
         // Filtro estricto por agent_id / route_id para evitar heredar cobros cruzados de otros agentes por cédula
         const pAgentId = String(p.agent_id || p.agentId || p.agent_username || p.agentUsername || '').trim();
         const pRouteId = p.routeId || p.route_id;
@@ -7943,6 +8035,9 @@ const agentModule = {
       const clientMap = new Map(allClients.map(c => [String(c.cedula), c]));
       const todayPaymentsMap = new Set();
       allPayments.forEach(p => {
+        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) {
+          return;
+        }
         // Filtro estricto por agent_id / route_id para evitar heredar cobros cruzados de otros agentes por cédula
         const pAgentId = String(p.agent_id || p.agentId || p.agent_username || p.agentUsername || '').trim();
         const pRouteId = p.routeId || p.route_id;

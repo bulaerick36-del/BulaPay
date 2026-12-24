@@ -760,15 +760,16 @@ const customerModule = {
       if (isPaid) {
         renderedPaidSlots++;
         const payment = paymentBySlot.get(i) || realPayments[0] || null;
+        const isMigratedSlot = Boolean(slot.isMigrated || (payment && window.BulaPayDB?.isMigratedPayment?.(payment)));
         const paidDateShort = this.formatShortMonthDay((payment && payment.date) || slot.dateStr || '');
         const paidAmtDisplay = payment && Number(payment.amount) > 0 && Number(payment.amount) <= installmentAmount
           ? Math.round(Number(payment.amount))
           : installmentAmount;
         slotCard.classList.add('paid');
         slotCard.innerHTML = `
-          <span class="slot-top">${numPadded}<span class="slot-mark">✓</span></span>
+          <span class="slot-top">${numPadded}<span class="slot-mark">${isMigratedSlot ? '📦' : '✓'}</span></span>
           <span class="slot-amt">$${Number(paidAmtDisplay).toLocaleString('es-CO')}</span>
-          <span class="slot-dt">${paidDateShort}</span>
+          <span class="slot-dt">${isMigratedSlot ? '[Pago Migrado]' : paidDateShort}</span>
         `;
       } else if (isPartiallyPaid) {
         const abonoAmount = totalPaid - ((i - 1) * installmentAmount);
