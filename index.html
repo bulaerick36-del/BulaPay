@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9035">
+  <link rel="stylesheet" href="css/style.css?v=9036">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -1134,6 +1134,12 @@
 
           <!-- Contenido de Pantalla -->
           <div class="phone-screen-content">
+
+            <!-- Banner discreto de Modo Migración 24h (solo visible cuando migracion_expira_en > NOW()) -->
+            <div id="agent-migration-mode-banner" class="agent-migration-banner" style="display: none;" role="status" aria-live="polite">
+              <span class="agent-migration-banner-icon" aria-hidden="true">⏳</span>
+              <span id="agent-migration-mode-text">Modo Migración Activo: los pagos masivos no afectan caja (termina en 24h 0m)</span>
+            </div>
             
             <div class="agent-title-bar">
               <div id="agent-profile-trigger" class="agent-profile-identity">
@@ -1327,15 +1333,10 @@
                   </div>
 
                   <div style="display: flex; gap: 0.5rem; width: 100%; flex-wrap: wrap;">
-                    <!-- Botones de Pago Masivo (Cobro Real vs Pago Migrado) -->
-                    <div id="mass-payment-actions-row" class="mass-payment-actions-row" style="display: none;">
-                      <button type="button" id="btn-process-mass-payment" class="btn btn-primary mass-pay-btn-real">
-                        Procesar Pago Masivo (0)
-                      </button>
-                      <button type="button" id="btn-process-migrated-payment" class="btn mass-pay-btn-migrated">
-                        📦 Pago Migrado
-                      </button>
-                    </div>
+                    <!-- Botón Procesar Pago Masivo -->
+                    <button id="btn-process-mass-payment" class="btn btn-primary" style="display: none; width: 100%; margin-bottom: 0.5rem; padding: 1rem; font-size: 0.95rem; font-weight: 800; background: linear-gradient(90deg, var(--primary), var(--accent)); box-shadow: 0 4px 15px rgba(0,0,0,0.3);">
+                      Procesar Pago Masivo (0)
+                    </button>
                     <button type="button" class="btn btn-secondary" id="btn-cobro-back" onclick="if (window.agentModule && typeof window.agentModule.returnFromCartonView === 'function') { window.agentModule.returnFromCartonView(); } else { const cState = document.getElementById('cobro-carton-state'); const iState = document.getElementById('cobro-input-state'); if (cState) cState.style.setProperty('display', 'none', 'important'); if (iState) iState.style.setProperty('display', 'block', 'important'); }" style="flex: 1; min-width: 45%; padding: 0.8rem; font-size: 1rem; font-weight: 700; background-color: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); border-radius: 10px; cursor: pointer;">
                       ⬅️ Volver
                     </button>
@@ -2396,11 +2397,11 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="js/checkout.js?v=11054"></script>
-  <script src="js/db.js?v=11087"></script>
+  <script src="js/db.js?v=11088"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11084"></script>
-  <script src="js/agent_v6.js?v=11083"></script>
+  <script src="js/supervisor.js?v=11085"></script>
+  <script src="js/agent_v6.js?v=11084"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
   <script src="js/superadmin.js?v=11086"></script>

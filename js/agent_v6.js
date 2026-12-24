@@ -349,9 +349,7 @@ const agentModule = {
     this.paymentCardClientOutstanding = document.getElementById('payment-card-client-outstanding');
     this.btnPaymentCardNoPago = document.getElementById('btn-payment-card-nopago');
     this.massPaymentSwitch = document.getElementById('mass-payment-switch');
-    this.massPaymentActionsRow = document.getElementById('mass-payment-actions-row');
     this.btnProcessMassPayment = document.getElementById('btn-process-mass-payment');
-    this.btnProcessMigratedPayment = document.getElementById('btn-process-migrated-payment');
 
     // Detalles Cliente
     this.riskHeader = document.getElementById('client-traffic-light');
@@ -1044,17 +1042,7 @@ const agentModule = {
           e.preventDefault();
           e.stopPropagation();
         }
-        await this.processMassPayment({ isMigrated: false });
-      };
-    }
-
-    if (this.btnProcessMigratedPayment) {
-      this.btnProcessMigratedPayment.onclick = async (e) => {
-        if (e) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-        await this.processMassPayment({ isMigrated: true });
+        await this.processMassPayment();
       };
     }
 
@@ -2033,24 +2021,52 @@ const agentModule = {
     const total = count > 0
       ? this.selectedInstallments.reduce((sum, item) => sum + Math.round(Number(item.amount || 0)), 0)
       : 0;
-    const row = this.massPaymentActionsRow || document.getElementById('mass-payment-actions-row');
     const btnReal = this.btnProcessMassPayment || document.getElementById('btn-process-mass-payment');
-    const btnMigrated = this.btnProcessMigratedPayment || document.getElementById('btn-process-migrated-payment');
 
-    if (count > 0) {
-      if (row) row.style.display = 'flex';
-      if (btnReal) {
-        btnReal.style.display = 'inline-flex';
-        btnReal.innerText = `Procesar Pago (${count}) - $${total.toLocaleString('es-CO')}`;
+    if (count > 0 && btnReal) {
+      btnReal.style.display = 'block';
+      btnReal.innerText = `Procesar Pago Masivo (${count}) - Total: $${total.toLocaleString('es-CO')}`;
+    } else if (btnReal) {
+      btnReal.style.display = 'none';
+    }
+  },
+
+  updateMigrationBannerUI(routeObj = null) {
+    const bannerEl = document.getElementById('agent-migration-mode-banner');
+    const textEl = document.getElementById('agent-migration-mode-text');
+    const targetRoute = routeObj || this._activeMigrationRoute || null;
+
+    if (routeObj) {
+      this._activeMigrationRoute = routeObj;
+    }
+
+    const remainingMs = (targetRoute && window.BulaPayDB && typeof window.BulaPayDB.getRouteMigrationRemainingMs === 'function')
+      ? window.BulaPayDB.getRouteMigrationRemainingMs(targetRoute, new Date())
+      : 0;
+
+    if (remainingMs > 0) {
+      const totalMins = Math.max(1, Math.ceil(remainingMs / 60000));
+      const hours = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      if (textEl) {
+        textEl.textContent = `Modo Migración Activo: los pagos masivos no afectan caja (termina en ${hours}h ${mins}m)`;
       }
-      if (btnMigrated) {
-        btnMigrated.style.display = 'inline-flex';
-        btnMigrated.innerText = `📦 Pago Migrado (${count})`;
+      if (bannerEl) bannerEl.style.display = 'flex';
+
+      if (!this._migrationBannerTimer) {
+        this._migrationBannerTimer = setInterval(() => {
+          this.updateMigrationBannerUI(this._activeMigrationRoute);
+        }, 60000);
       }
     } else {
-      if (row) row.style.display = 'none';
-      if (btnReal) btnReal.style.display = 'none';
-      if (btnMigrated) btnMigrated.style.display = 'none';
+      if (bannerEl) bannerEl.style.display = 'none';
+      if (this._migrationBannerTimer) {
+        clearInterval(this._migrationBannerTimer);
+        this._migrationBannerTimer = null;
+      }
+      if (targetRoute && this._activeMigrationRoute && String(targetRoute.id) === String(this._activeMigrationRoute.id)) {
+        this._activeMigrationRoute = null;
+      }
     }
   },
 
@@ -2949,7 +2965,7 @@ const agentModule = {
     }
   },
 
-  async processMassPayment({ isMigrated = false } = {}) {
+  async processMassPayment() {
     if (this._isProcessingMassPayment) {
       console.warn('⚠️ Pago Masivo ya en curso. Ignorando invocación duplicada.');
       return;
@@ -2973,51 +2989,14 @@ const agentModule = {
     }
     uniqueInstallments.sort((a, b) => Number(a.number) - Number(b.number));
 
-    if (!isMigrated && uniqueInstallments.length < 2) {
-      this._isProcessingMassPayment = false;
-      alert('Operación denegada: El Pago Masivo requiere seleccionar 2 o más cuotas. Para pagos individuales, espere a mañana.');
-      return;
-    }
-
-    // Confirmación explícita antes de registrar un Pago Migrado (no suma dinero a la caja de hoy)
-    if (isMigrated) {
-      const confirmMsg = '¿Confirmas registrar estas cuotas como Pago Migrado? Actualizará el cartón al día pero NO sumará dinero a la caja de hoy.';
-      let confirmed = false;
-      if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
-        const swalRes = await Swal.fire({
-          title: '📦 Confirmar Pago Migrado',
-          text: confirmMsg,
-          icon: 'question',
-          showCancelButton: true,
-          confirmButtonText: 'Sí, registrar Pago Migrado',
-          cancelButtonText: 'Cancelar',
-          confirmButtonColor: '#334155',
-          cancelButtonColor: '#64748b',
-          background: '#0b132b',
-          color: '#ffffff'
-        });
-        confirmed = Boolean(swalRes && swalRes.isConfirmed);
-      } else {
-        confirmed = window.confirm(confirmMsg);
-      }
-      if (!confirmed) {
-        this._isProcessingMassPayment = false;
-        return;
-      }
-    }
-
     const currentUser = window.BulaPayDB.getCurrentUser() || { name: 'Juan Pérez' };
     const todayStr = this.getLocalDateString();
 
     try {
-      // Deshabilitar botones inmediatamente para prevenir doble clic
+      // Deshabilitar botón inmediatamente para prevenir doble clic
       if (this.btnProcessMassPayment) {
         this.btnProcessMassPayment.disabled = true;
-        if (!isMigrated) this.btnProcessMassPayment.innerText = '⏳ Guardando...';
-      }
-      if (this.btnProcessMigratedPayment) {
-        this.btnProcessMigratedPayment.disabled = true;
-        if (isMigrated) this.btnProcessMigratedPayment.innerText = '⏳ Migrando...';
+        this.btnProcessMassPayment.innerText = '⏳ Guardando...';
       }
 
       const supabase = await (window.BulaPayDB?.initSupabase
@@ -3032,15 +3011,32 @@ const agentModule = {
                      ((this.currentClient?.cartonId && isValidUuid(this.currentClient.cartonId)) ? String(this.currentClient.cartonId).trim() :
                      (isValidUuid(this.currentClient?.id) ? String(this.currentClient.id).trim() : null));
 
-      // Validación de ruta + lectura única del cartón en PARALELO (1 solo viaje a Supabase)
-      const [routeClosed, fetchedCarton] = await Promise.all([
+      // Validación de ruta, ventana automática de migración 24h y lectura del cartón en PARALELO
+      const [routeClosed, fetchedCarton, agentRouteForMigration] = await Promise.all([
         this.isRouteClosed(),
         cartonId
           ? supabase.from('cartones').select('*').eq('id', cartonId).maybeSingle().then(r => r?.data || null, () => null)
           : (this.currentClient?.cedula && window.BulaPayDB?.getActiveCartonByClient
               ? window.BulaPayDB.getActiveCartonByClient(this.currentClient.cedula)
-              : Promise.resolve(null))
+              : Promise.resolve(null)),
+        (window.BulaPayDB && typeof window.BulaPayDB.getRouteForCurrentUser === 'function')
+          ? window.BulaPayDB.getRouteForCurrentUser(true).catch(() => this._activeMigrationRoute || null)
+          : Promise.resolve(this._activeMigrationRoute || null)
       ]);
+
+      // Regla automática de 24h: si migracion_expira_en > NOW(), todo Pago Masivo se marca es_pago_migrado = true
+      const isMigrated = Boolean(
+        agentRouteForMigration &&
+        window.BulaPayDB &&
+        typeof window.BulaPayDB.isRouteInMigrationWindow === 'function' &&
+        window.BulaPayDB.isRouteInMigrationWindow(agentRouteForMigration, new Date())
+      );
+      this.updateMigrationBannerUI(agentRouteForMigration);
+
+      if (!isMigrated && uniqueInstallments.length < 2) {
+        alert('Operación denegada: El Pago Masivo requiere seleccionar 2 o más cuotas. Para pagos individuales, espere a mañana.');
+        return;
+      }
 
       if (routeClosed) {
         alert('Operación denegada: La ruta se encuentra cerrada.');
@@ -3374,10 +3370,6 @@ const agentModule = {
       if (this.btnProcessMassPayment) {
         this.btnProcessMassPayment.disabled = false;
         this.btnProcessMassPayment.innerText = 'Procesar Pago Masivo';
-      }
-      if (this.btnProcessMigratedPayment) {
-        this.btnProcessMigratedPayment.disabled = false;
-        this.btnProcessMigratedPayment.innerText = '📦 Pago Migrado';
       }
     }
   },
@@ -7707,6 +7699,7 @@ const agentModule = {
 
       if (currentUser.role === 'Agente Independiente') {
         agentRouteElement.textContent = 'Cobrador Independiente';
+        this.updateMigrationBannerUI(null);
         return;
       }
 
@@ -7714,6 +7707,9 @@ const agentModule = {
       const { saldoCajaReal, capitalAsignadoRemanente, recaudoDisponibleHoy, route } = await this.getSaldoCajaRealAgente(null, currentUser, { forceRefresh });
       if (reqSeq !== this._headerCapitalSeq) return;
       const myRoute = route;
+
+      // Actualizar banner discreto de Modo Migración 24h (o desactivarlo automáticamente si ya expiró)
+      this.updateMigrationBannerUI(myRoute);
 
       if (!myRoute) {
         agentRouteElement.innerHTML = `<span style="color: #f59e0b; font-weight: 600;">⚠️ Sin ruta asignada por supervisor</span>`;
@@ -8456,6 +8452,13 @@ const agentModule = {
 
   destroy() {
     this.stopLocationMonitoring();
+    if (this._migrationBannerTimer) {
+      clearInterval(this._migrationBannerTimer);
+      this._migrationBannerTimer = null;
+    }
+    this._activeMigrationRoute = null;
+    const bannerEl = document.getElementById('agent-migration-mode-banner');
+    if (bannerEl) bannerEl.style.display = 'none';
     this.currentClient = null;
     this.activeCarton = null;
     this.currentCashReportData = null;

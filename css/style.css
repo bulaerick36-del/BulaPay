@@ -7570,51 +7570,28 @@ body:has(#drawer-main-menu.active) {
   line-height: 1.4;
 }
 
-/* Botones de Pago Masivo: Procesar Pago (real) vs Pago Migrado (referencia sin caja) */
-.mass-payment-actions-row {
+/* Banner discreto de Modo Migración 24h en #agent */
+.agent-migration-banner {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   width: 100%;
-  margin-bottom: 0.5rem;
   box-sizing: border-box;
-}
-
-.mass-payment-actions-row .mass-pay-btn-real {
-  flex: 1 1 56%;
-  width: auto !important;
-  min-height: 46px;
-  padding: 0.85rem 0.9rem;
-  font-size: 0.9rem;
-  font-weight: 800;
-  background: linear-gradient(90deg, var(--primary), var(--accent));
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+  margin-bottom: 10px;
+  padding: 8px 11px;
   border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
-.mass-payment-actions-row .mass-pay-btn-migrated {
-  flex: 1 1 38%;
-  width: auto !important;
-  min-height: 46px;
-  padding: 0.85rem 0.9rem;
-  font-size: 0.88rem;
-  font-weight: 700;
-  background: linear-gradient(135deg, #475569 0%, #334155 100%);
-  color: #f8fafc;
-  border: 1px solid #64748b;
-  border-radius: 10px;
-  box-shadow: 0 3px 10px rgba(51, 65, 85, 0.22);
-  cursor: pointer;
-  transition: filter 0.15s ease, transform 0.15s ease;
-}
-
-.mass-payment-actions-row .mass-pay-btn-migrated:hover {
-  filter: brightness(1.08);
-}
-
-.mass-payment-actions-row .mass-pay-btn-migrated:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
+.agent-migration-banner-icon {
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
 .migrated-payment-tag {

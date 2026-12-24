@@ -1044,6 +1044,10 @@ const supervisorModule = {
           const combinedNames = agentsData.map(a => a.name).join(', ');
           const combinedUsernames = agentsData.map(a => a.username).join(', ');
 
+          const migracionExpiraEn = isMigratedRoute
+            ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+            : null;
+
           const newRoute = {
             id: routeId,
             name: routeName,
@@ -1052,6 +1056,7 @@ const supervisorModule = {
             capital: isMigratedRoute ? 0 : capitalBase,
             es_ruta_migrada: isMigratedRoute,
             capital_migrado_referencia: isMigratedRoute ? capitalBase : 0,
+            migracion_expira_en: migracionExpiraEn,
             collected: 0,
             status: 'En Ruta',
             date: new Date().toISOString().split('T')[0]
@@ -1079,7 +1084,55 @@ const supervisorModule = {
             }
 
             if (isMigratedRoute) {
-              alert(`✅ Ruta migrada "${routeName}" registrada con éxito.\n📦 Capital de referencia: $${capitalBase.toLocaleString('es-CO')} (no sumado a caja operativa).\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+              const migrationGuideLink = '[LINK_A_LA_GUIA]';
+              const migrationTitle = '🚀 ¡Ruta en modo migración por 24 horas!';
+              const migrationText = `A partir de ahora, los agentes asignados tienen 24 horas para registrar los cartones existentes y ponerlos al día con Pago Masivo (esos pagos masivos NO se reflejarán en la caja del día durante este periodo).\n\nAquí puedes ver la guía paso a paso de cómo hacerlo: ${migrationGuideLink}\n\nGracias por confiar en BulaPay.`;
+
+              // Enviar notificación automática a la campanita de cada agente asignado
+              if (window.BulaPayDB && typeof window.BulaPayDB.saveNotificacion === 'function') {
+                await Promise.allSettled(
+                  agentsData.map(agent =>
+                    window.BulaPayDB.saveNotificacion({
+                      titulo: migrationTitle,
+                      mensaje: migrationText,
+                      categoria: 'MIGRACION_RUTA',
+                      tipo_mensaje: 'alerta',
+                      target_username: agent.username,
+                      username: agent.username
+                    })
+                  )
+                );
+              }
+
+              // Mostrar modal de confirmación claro al supervisor
+              if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+                const guideHtml = /^https?:\/\//i.test(migrationGuideLink)
+                  ? `<a href="${migrationGuideLink}" target="_blank" rel="noopener noreferrer" style="color: #34d399; font-weight: 700; text-decoration: underline;">${migrationGuideLink}</a>`
+                  : `<strong style="color: #34d399;">${migrationGuideLink}</strong>`;
+                await Swal.fire({
+                  title: migrationTitle,
+                  html: `
+                    <div style="text-align: left; font-size: 0.92rem; line-height: 1.55; color: #e2e8f0;">
+                      <p style="margin: 0 0 0.75rem 0;">
+                        A partir de ahora, los agentes asignados a <strong>${routeName}</strong> tienen <strong>24 horas</strong> para registrar los cartones existentes y ponerlos al día con <strong>Pago Masivo</strong> (esos pagos masivos <strong>NO</strong> se reflejarán en la caja del día durante este periodo).
+                      </p>
+                      <p style="margin: 0 0 0.75rem 0;">
+                        Aquí puedes ver la guía paso a paso de cómo hacerlo: ${guideHtml}
+                      </p>
+                      <p style="margin: 0; color: #94a3b8; font-weight: 600;">
+                        Gracias por confiar en <strong style="color: #ffffff;">BulaPay</strong>.
+                      </p>
+                    </div>
+                  `,
+                  icon: 'success',
+                  confirmButtonText: 'Entendido',
+                  background: '#0b132b',
+                  color: '#ffffff',
+                  confirmButtonColor: '#10b981'
+                });
+              } else {
+                alert(`${migrationTitle}\n\n${migrationText}`);
+              }
             } else {
               alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
             }

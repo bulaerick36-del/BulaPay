@@ -3482,16 +3482,19 @@ const db = {
     }
     route.has_extension = false;
 
-    // Migración de Ruta: capital de referencia no entra al capital operativo ni a capital_injections
+    // Migración de Ruta: ventana automática de 24h y capital de referencia fuera de caja operativa
     const isMigratedRoute = route.es_ruta_migrada === true || route.es_ruta_migrada === 'true';
     const refCapital = Math.max(0, Number(route.capital_migrado_referencia || (isMigratedRoute ? route.capital : 0) || 0));
     route.es_ruta_migrada = isMigratedRoute;
     route.capital_migrado_referencia = isMigratedRoute ? refCapital : 0;
+    route.migracion_expira_en = isMigratedRoute
+      ? (route.migracion_expira_en || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString())
+      : null;
     if (isMigratedRoute) {
       route.capital = 0;
     }
 
-    const optionalRouteCols = ['es_ruta_migrada', 'capital_migrado_referencia'];
+    const optionalRouteCols = ['es_ruta_migrada', 'capital_migrado_referencia', 'migracion_expira_en'];
     let routePayload = { ...route };
     let data = null;
     let error = null;
@@ -3565,6 +3568,22 @@ const db = {
     if (p.es_pago_migrado === true || p.es_pago_migrado === 'true') return true;
     const st = String(p.status || '').trim().toLowerCase();
     return st.includes('migrado');
+  },
+
+  isRouteInMigrationWindow(route, nowDate = new Date()) {
+    if (!route) return false;
+    const isFlagged = route.es_ruta_migrada === true || route.es_ruta_migrada === 'true';
+    if (!isFlagged || !route.migracion_expira_en) return false;
+    const expMs = new Date(route.migracion_expira_en).getTime();
+    const nowMs = (nowDate instanceof Date ? nowDate : new Date(nowDate)).getTime();
+    return !isNaN(expMs) && !isNaN(nowMs) && expMs > nowMs;
+  },
+
+  getRouteMigrationRemainingMs(route, nowDate = new Date()) {
+    if (!this.isRouteInMigrationWindow(route, nowDate)) return 0;
+    const expMs = new Date(route.migracion_expira_en).getTime();
+    const nowMs = (nowDate instanceof Date ? nowDate : new Date(nowDate)).getTime();
+    return Math.max(0, expMs - nowMs);
   },
 
   async updateRouteCapital(routeId, capitalAdd) {
