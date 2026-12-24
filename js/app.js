@@ -854,7 +854,8 @@ window.applyDynamicTheme = function() {
     roleLabel = 'Agente Independiente';
   }
 
-  // Configurar las variables CSS a nivel del elemento raíz (documentElement)
+  // Configurar las variables CSS y atributo de tema visual según el rol
+  document.documentElement.setAttribute('data-credi-role', role);
   document.documentElement.style.setProperty('--primary', primaryColor);
   document.documentElement.style.setProperty('--primary-hover', primaryHover);
   document.documentElement.style.setProperty('--accent', accentColor);

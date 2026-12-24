@@ -6971,3 +6971,191 @@ header {
     margin-bottom: 14px;
   }
 }
+
+/* ==========================================================================
+   PANEL #agent (AGENTE INDEPENDIENTE Y AGENTE DE RUTA) - MOBILE-FIRST UI/UX
+   ========================================================================== */
+:root {
+  --agent-role-border-color: #3b82f6;
+}
+
+:root[data-credi-role="independent"],
+:root[style*="#eab308"] {
+  --agent-role-border-color: #eab308;
+}
+
+:root[data-credi-role="route"],
+:root[style*="#2563eb"] {
+  --agent-role-border-color: #3b82f6;
+}
+
+/* 1. Contenedor principal sin desbordamiento horizontal */
+#view-agent,
+#view-agent .mobile-simulator-wrapper,
+#view-agent .mobile-simulator-layout,
+#view-agent .phone-screen-content {
+  overflow-x: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Cabecera interna del panel en 2 filas limpias */
+#view-agent .agent-title-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+#view-agent .agent-profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+#view-agent .agent-profile-avatar {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+#view-agent .agent-profile-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+#view-agent #agent-welcome-name {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  line-height: 1.28;
+  color: var(--text-primary);
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+#view-agent #agent-active-route {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+#view-agent .agent-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
+  box-sizing: border-box;
+}
+
+#view-agent #btn-agent-route-tracking.agent-tracking-badge {
+  width: auto;
+  max-width: 100%;
+  padding: 6px 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.2;
+  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: var(--transition-smooth);
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+#view-agent #btn-agent-route-tracking.agent-tracking-badge span {
+  font-size: inherit;
+  color: inherit;
+}
+
+#view-agent #btn-agent-pagar-suscripcion.agent-pagar-btn {
+  width: auto;
+  max-width: 100%;
+  padding: 6px 12px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.2;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3);
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+/* 2. Borde profesional por rol en móvil (< 640px) */
+@media (max-width: 639px) {
+  main:has(#view-agent.active) {
+    padding: 4px 0 calc(90px + env(safe-area-inset-bottom, 0px));
+    overflow-x: hidden;
+  }
+
+  #view-agent .mobile-simulator-wrapper {
+    padding: 0;
+  }
+
+  #view-agent .mobile-simulator-layout {
+    width: auto;
+    max-width: calc(100% - 16px);
+    min-height: auto;
+    margin: 8px;
+    border: 2.5px solid var(--agent-role-border-color, #3b82f6);
+    border-radius: 16px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+    overflow: hidden;
+  }
+
+  #view-agent .phone-status-bar {
+    height: auto;
+    min-height: 28px;
+    padding: 6px 14px;
+  }
+
+  #view-agent .phone-screen-content {
+    padding: 14px 12px 18px;
+  }
+
+  #view-agent .agent-tab-btn {
+    padding: 10px 6px;
+    font-size: 0.82rem;
+    min-width: 0;
+  }
+}
+
+/* Marco tipo teléfono en escritorio (>= 640px) con contorno de rol */
+@media (min-width: 640px) {
+  #view-agent .mobile-simulator-layout {
+    max-width: 440px;
+    margin: 0 auto;
+    border-radius: 36px;
+    border: 12px solid #1f2937;
+    box-shadow: 0 0 0 2.5px var(--agent-role-border-color, #3b82f6), 0 25px 50px -12px rgba(0, 0, 0, 0.15);
+    height: 720px;
+    min-height: auto;
+    overflow: hidden;
+  }
+}
