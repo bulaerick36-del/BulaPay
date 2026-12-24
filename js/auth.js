@@ -365,7 +365,18 @@ const authModule = {
               console.warn('Aviso registrando canje de referido:', eRef);
             }
           }
-          if (typeof window.BulaPayDB.sendWelcomeReferralNotification === 'function') {
+          let onRegisterSentOrPaused = false;
+          if (typeof window.BulaPayDB.triggerOnRegisterPermanentNotification === 'function') {
+            try {
+              const onRegRes = await window.BulaPayDB.triggerOnRegisterPermanentNotification(finalRegisteredUser);
+              if (onRegRes && (onRegRes.sent || onRegRes.paused)) {
+                onRegisterSentOrPaused = true;
+              }
+            } catch (eRegNotif) {
+              console.warn('Aviso disparando recordatorio al_registrarse:', eRegNotif);
+            }
+          }
+          if (!onRegisterSentOrPaused && typeof window.BulaPayDB.sendWelcomeReferralNotification === 'function') {
             try {
               await window.BulaPayDB.sendWelcomeReferralNotification(finalRegisteredUser);
             } catch (eWel) {

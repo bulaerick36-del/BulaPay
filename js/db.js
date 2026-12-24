@@ -13054,14 +13054,14 @@ return {
         const supabase = await initSupabase();
         if (supabase) {
           // Limpieza automática en segundo plano de comunicados con más de 48 horas en Supabase
-          // (preservando tickets de soporte y notificaciones privadas permanentes de referidos)
+          // (preservando tickets de soporte y notificaciones privadas permanentes de referidos/registro)
           try {
             const cutoffIso = new Date(nowMs - FortyEightHoursMs).toISOString();
             const { error: delErr } = await supabase
               .from('bulapay_notificaciones')
               .delete()
               .lt('created_at', cutoffIso)
-              .not('categoria', 'in', `(${this.SUPPORT_NOTIF_CATEGORY},REFERRAL_BIENVENIDA,REFERRAL_DESCUENTO)`);
+              .not('categoria', 'in', `(${this.SUPPORT_NOTIF_CATEGORY},REFERRAL_BIENVENIDA,REFERRAL_DESCUENTO,REGISTRO_BIENVENIDA)`);
             if (delErr) console.warn("Aviso al limpiar comunicados con más de 48h:", delErr.message);
           } catch(eClean) {}
 
@@ -13097,7 +13097,8 @@ return {
                 const catUpperCheck = String(n.categoria || '').trim().toUpperCase();
                 const isPermanentReferralNotif =
                   catUpperCheck === 'REFERRAL_BIENVENIDA' ||
-                  catUpperCheck === 'REFERRAL_DESCUENTO';
+                  catUpperCheck === 'REFERRAL_DESCUENTO' ||
+                  catUpperCheck === 'REGISTRO_BIENVENIDA';
 
                 // REQUISITO ESTRICTO: Filtrar comunicados con más de 48 horas de antigüedad
                 // (Excluyendo notificaciones privadas permanentes de referidos)
@@ -13754,16 +13755,29 @@ return {
     ];
   },
 
+  isRegistroProgramacionCobro(p) {
+    if (!p) return false;
+    return (
+      String(p.id || '').trim().toLowerCase() === 'prog_al_registrarse' ||
+      String(p.tipo || p.target_roles || '').trim().toLowerCase() === 'al_registrarse' ||
+      String(p.dias_previos || '').trim().toLowerCase() === 'al_registrarse' ||
+      Number(p.dias_previos) === -1
+    );
+  },
+
   async saveProgramacionCobro(cobroData) {
-    const id = cobroData.id || ('prog_' + cobroData.dias_previos + 'd_' + Date.now());
+    const isOnRegister = this.isRegistroProgramacionCobro(cobroData);
+    const id = isOnRegister
+      ? 'prog_al_registrarse'
+      : (cobroData.id || ('prog_' + cobroData.dias_previos + 'd_' + Date.now()));
     const payload = {
       id: id,
-      dias_previos: parseInt(cobroData.dias_previos) || 1,
-      titulo: String(cobroData.titulo || 'Mensaje de Cobro').trim(),
+      dias_previos: isOnRegister ? -1 : (parseInt(cobroData.dias_previos) || 1),
+      titulo: String(cobroData.titulo || (isOnRegister ? '🎉 Bienvenido a BulaPay' : 'Mensaje de Cobro')).trim(),
       mensaje: String(cobroData.mensaje || '').trim(),
       activo: cobroData.activo !== false,
-      prioridad: cobroData.prioridad || 'Alta',
-      target_roles: cobroData.target_roles || 'todos',
+      prioridad: isOnRegister ? 'Permanente' : (cobroData.prioridad || 'Alta'),
+      target_roles: isOnRegister ? 'al_registrarse' : (cobroData.target_roles || 'todos'),
       updated_at: new Date().toISOString()
     };
 
@@ -13781,13 +13795,56 @@ return {
 
     try {
       const current = await this.getProgramacionCobros();
-      const idx = current.findIndex(c => c.id === id || c.dias_previos === payload.dias_previos);
+      const idx = current.findIndex(c => c.id === id || (isOnRegister ? this.isRegistroProgramacionCobro(c) : (!this.isRegistroProgramacionCobro(c) && c.dias_previos === payload.dias_previos)));
       if (idx >= 0) current[idx] = { ...current[idx], ...payload };
       else current.push(payload);
       localStorage.setItem('credi_programacion_cobros', JSON.stringify(current));
     } catch(e) {}
 
     return payload;
+  },
+
+  async getActiveRegistroReminder() {
+    try {
+      const progs = await this.getProgramacionCobros();
+      const regla = (progs || []).find(p => this.isRegistroProgramacionCobro(p)) || null;
+      if (!regla) return { exists: false, active: false, regla: null };
+      const isActive = regla.activo !== false;
+      return { exists: true, active: isActive, regla };
+    } catch (err) {
+      console.warn('Aviso consultando recordatorio al_registrarse:', err);
+      return { exists: false, active: false, regla: null };
+    }
+  },
+
+  async triggerOnRegisterPermanentNotification(newUser) {
+    if (!newUser || !newUser.username) return { sent: false, exists: false, paused: false };
+    const eligibleRole = this.getReferralEligibleRoleKey ? this.getReferralEligibleRoleKey(newUser) : null;
+    if (!eligibleRole) return { sent: false, exists: false, paused: false };
+
+    const { exists, active, regla } = await this.getActiveRegistroReminder();
+    if (!exists || !regla) {
+      return { sent: false, exists: false, paused: false };
+    }
+    if (!active) {
+      return { sent: false, exists: true, paused: true };
+    }
+
+    const titulo = String(regla.titulo || '').trim();
+    const mensaje = String(regla.mensaje || '').trim();
+    if (!titulo || !mensaje) {
+      return { sent: false, exists: true, paused: false };
+    }
+
+    await this.saveNotificacion({
+      titulo,
+      mensaje,
+      categoria: 'REGISTRO_BIENVENIDA',
+      target_username: newUser.username,
+      username: newUser.username
+    });
+
+    return { sent: true, exists: true, paused: false, regla };
   },
 
   async deleteProgramacionCobro(cobroId) {
@@ -13853,10 +13910,10 @@ return {
         return;
       }
 
-      // Evaluar la cadena progresiva de 0, 1, 2, 3, 4 y 5 días
+      // Evaluar la cadena progresiva de 0, 1, 2, 3, 4 y 5 días (excluyendo la regla 'al_registrarse')
       if (diasRestantes >= 0 && diasRestantes <= 5) {
         const progs = await this.getProgramacionCobros();
-        let regla = (progs || []).find(p => p.dias_previos === diasRestantes && p.activo !== false);
+        let regla = (progs || []).find(p => !this.isRegistroProgramacionCobro(p) && p.dias_previos === diasRestantes && p.activo !== false);
 
         if (!regla) {
           if (diasRestantes === 0) {

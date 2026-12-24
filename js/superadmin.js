@@ -3930,19 +3930,40 @@ const superadminModule = {
       }
     } catch(e) {}
 
+    const isOnRegisterItem = (p) => {
+      if (window.BulaPayDB && typeof window.BulaPayDB.isRegistroProgramacionCobro === 'function') {
+        return window.BulaPayDB.isRegistroProgramacionCobro(p);
+      }
+      return Boolean(p && (p.id === 'prog_al_registrarse' || String(p.target_roles || '').toLowerCase() === 'al_registrarse' || Number(p.dias_previos) === -1));
+    };
+
     let rowsHtml = '';
     if (Array.isArray(progs) && progs.length > 0) {
-      progs.sort((a, b) => (b.dias_previos || 0) - (a.dias_previos || 0));
+      // Ordenar: primero 'al_registrarse' (si existe) y luego 5 -> 4 -> 3 -> 2 -> 1 días
+      progs.sort((a, b) => {
+        const aReg = isOnRegisterItem(a) ? 1 : 0;
+        const bReg = isOnRegisterItem(b) ? 1 : 0;
+        if (aReg !== bReg) return bReg - aReg;
+        return (Number(b.dias_previos) || 0) - (Number(a.dias_previos) || 0);
+      });
       progs.forEach(p => {
-        const badgeColor = p.dias_previos <= 1 ? 'rgba(239, 68, 68, 0.25)' : (p.dias_previos <= 3 ? 'rgba(245, 158, 11, 0.25)' : 'rgba(59, 130, 246, 0.25)');
-        const textColor = p.dias_previos <= 1 ? '#fca5a5' : (p.dias_previos <= 3 ? '#fcd34d' : '#93c5fd');
+        const isReg = isOnRegisterItem(p);
+        const badgeColor = isReg
+          ? 'rgba(16, 185, 129, 0.25)'
+          : (p.dias_previos <= 1 ? 'rgba(239, 68, 68, 0.25)' : (p.dias_previos <= 3 ? 'rgba(245, 158, 11, 0.25)' : 'rgba(59, 130, 246, 0.25)'));
+        const textColor = isReg
+          ? '#34d399'
+          : (p.dias_previos <= 1 ? '#fca5a5' : (p.dias_previos <= 3 ? '#fcd34d' : '#93c5fd'));
+        const badgeLabel = isReg
+          ? '🎉 AL REGISTRARSE — Permanente'
+          : `📅 Faltan ${p.dias_previos} Días ${p.dias_previos === 1 ? '(Último Día)' : ''}`;
 
         rowsHtml += `
-          <div style="background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 0.9rem; margin-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+          <div style="background: rgba(15, 23, 42, 0.8); border: 1px solid ${isReg ? 'rgba(16, 185, 129, 0.35)' : 'rgba(255, 255, 255, 0.12)'}; border-radius: 12px; padding: 0.9rem; margin-bottom: 0.75rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
             <div style="flex: 1; min-width: 260px;">
-              <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem;">
+              <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; flex-wrap: wrap;">
                 <span style="background: ${badgeColor}; color: ${textColor}; padding: 0.2rem 0.6rem; border-radius: 6px; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">
-                  📅 Faltan ${p.dias_previos} Días ${p.dias_previos === 1 ? '(Último Día)' : ''}
+                  ${badgeLabel}
                 </span>
                 <span style="font-size: 0.72rem; color: ${p.activo !== false ? '#34d399' : '#94a3b8'}; font-weight: 700;">
                   ${p.activo !== false ? '🟢 Programado Activo' : '⚪ Pausado'}
@@ -4002,7 +4023,8 @@ const superadminModule = {
             <div>
               <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #94a3b8; margin-bottom: 0.3rem;">Días Previos al Corte:</label>
               <select id="cobro-dias-previos" style="width: 100%; padding: 0.55rem; font-size: 0.85rem; border-radius: 8px; background: #1e293b; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); outline: none;">
-                <option value="5">5 Días Antes</option>
+                <option value="al_registrarse">Al registrarse (Mensaje Permanente)</option>
+                <option value="5" selected>5 Días Antes</option>
                 <option value="4">4 Días Antes</option>
                 <option value="3">3 Días Antes (Advertencia)</option>
                 <option value="2">2 Días Antes (Urgente)</option>
@@ -4054,14 +4076,30 @@ const superadminModule = {
     }
 
     try {
-      await window.BulaPayDB.saveProgramacionCobro({
-        id: `prog_${dias}d`,
-        dias_previos: parseInt(dias),
-        titulo: titulo,
-        mensaje: mensaje,
-        activo: true
-      });
-      alert('✅ Mensaje de cobro programado guardado correctamente.');
+      const isOnRegister = String(dias || '').trim().toLowerCase() === 'al_registrarse';
+      await window.BulaPayDB.saveProgramacionCobro(
+        isOnRegister
+          ? {
+              id: 'prog_al_registrarse',
+              dias_previos: 'al_registrarse',
+              target_roles: 'al_registrarse',
+              prioridad: 'Permanente',
+              titulo: titulo,
+              mensaje: mensaje,
+              activo: true
+            }
+          : {
+              id: `prog_${dias}d`,
+              dias_previos: parseInt(dias),
+              titulo: titulo,
+              mensaje: mensaje,
+              activo: true
+            }
+      );
+      alert(isOnRegister
+        ? '✅ Recordatorio "Al registrarse (Mensaje Permanente)" guardado correctamente.'
+        : '✅ Mensaje de cobro programado guardado correctamente.'
+      );
       await this.renderProgramarCobroModalContent();
     } catch(err) {
       console.error("Error al guardar mensaje de cobro:", err);
