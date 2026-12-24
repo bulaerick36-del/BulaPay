@@ -5713,8 +5713,8 @@ header {
 }
 
 .drawer-content {
-  padding-top: calc(1.5rem + env(safe-area-inset-top, 0px)) !important;
-  padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px)) !important;
+  padding-top: calc(1.25rem + env(safe-area-inset-top, 0px)) !important;
+  padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)) !important;
   box-sizing: border-box;
 }
 
@@ -7158,4 +7158,107 @@ header {
     min-height: auto;
     overflow: hidden;
   }
+}
+
+/* ==========================================================================
+   MENÚ LATERAL DESPLEGABLE (#drawer-main-menu) - MOBILE-FIRST UI/UX
+   ========================================================================== */
+body.drawer-open,
+body:has(#drawer-main-menu.active) {
+  overflow: hidden !important;
+}
+
+#drawer-main-menu.drawer-overlay {
+  height: 100dvh;
+  overscroll-behavior: contain;
+  cursor: pointer;
+}
+
+#drawer-main-menu .drawer-content {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-top: calc(1.25rem + env(safe-area-inset-top, 0px)) !important;
+  padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)) !important;
+  box-sizing: border-box;
+  cursor: default;
+}
+
+#drawer-main-menu .drawer-header {
+  padding-bottom: 0.9rem;
+  margin-bottom: 1rem;
+  flex-shrink: 0;
+}
+
+/* 1. Botón de cerrar (✕) claro y visible sobre fondo blanco */
+#drawer-main-menu .btn-drawer-close {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 50% !important;
+  background: #f1f5f9 !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #334155 !important;
+  font-size: 1.05rem !important;
+  font-weight: 700 !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  transition: all 0.2s ease !important;
+}
+
+#drawer-main-menu .btn-drawer-close:hover,
+#drawer-main-menu .btn-drawer-close:active {
+  background: rgba(239, 68, 68, 0.14) !important;
+  border-color: rgba(239, 68, 68, 0.45) !important;
+  color: #dc2626 !important;
+  transform: scale(1.05) !important;
+}
+
+/* 2. Botón Cerrar Sesión arriba (visible solo con sesión iniciada) */
+#drawer-main-menu #drawer-btn-logout.drawer-btn-logout {
+  width: 100% !important;
+  text-align: center !important;
+  background: rgba(239, 68, 68, 0.08) !important;
+  color: #dc2626 !important;
+  border: 1.5px solid rgba(239, 68, 68, 0.38) !important;
+  border-radius: 10px !important;
+  padding: 0.72rem 1rem !important;
+  font-size: 0.9rem !important;
+  font-weight: 700 !important;
+  margin-top: 0 !important;
+  margin-bottom: 1.1rem !important;
+  cursor: pointer !important;
+  display: none !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 0.55rem !important;
+  flex-shrink: 0 !important;
+  transition: all 0.2s ease !important;
+}
+
+#drawer-main-menu #drawer-btn-logout.drawer-btn-logout.is-session-active {
+  display: flex !important;
+}
+
+#drawer-main-menu #drawer-btn-logout.drawer-btn-logout .drawer-logout-icon {
+  flex-shrink: 0;
+  stroke: #dc2626;
+}
+
+#drawer-main-menu #drawer-btn-logout.drawer-btn-logout:hover,
+#drawer-main-menu #drawer-btn-logout.drawer-btn-logout:active {
+  background: rgba(239, 68, 68, 0.16) !important;
+  border-color: rgba(220, 38, 38, 0.6) !important;
+  color: #b91c1c !important;
+}
+
+#drawer-main-menu #drawer-btn-logout.drawer-btn-logout:hover .drawer-logout-icon {
+  stroke: #b91c1c;
+  transform: translateX(2px);
 }
