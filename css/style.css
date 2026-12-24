@@ -7110,7 +7110,7 @@ header {
 /* 2. Borde profesional por rol en móvil (< 640px) */
 @media (max-width: 639px) {
   main:has(#view-agent.active) {
-    padding: 4px 0 calc(90px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 0 env(safe-area-inset-bottom, 0px);
     overflow-x: hidden;
   }
 
@@ -7119,10 +7119,12 @@ header {
   }
 
   #view-agent .mobile-simulator-layout {
+    display: flex;
+    flex-direction: column;
     width: auto;
     max-width: calc(100% - 16px);
-    min-height: auto;
-    margin: 8px;
+    min-height: calc(100dvh - 84px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    margin: 8px 8px 10px;
     border: 2.5px solid var(--agent-role-border-color, #3b82f6);
     border-radius: 16px;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
@@ -7133,10 +7135,12 @@ header {
     height: auto;
     min-height: 28px;
     padding: 6px 14px;
+    flex-shrink: 0;
   }
 
   #view-agent .phone-screen-content {
-    padding: 14px 12px 18px;
+    flex: 1;
+    padding: 14px 12px calc(20px + env(safe-area-inset-bottom, 0px));
   }
 
   #view-agent .agent-tab-btn {
