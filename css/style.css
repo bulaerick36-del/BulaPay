@@ -8199,3 +8199,28 @@ body:has(#drawer-main-menu.active) {
     font-size: 0.74rem;
   }
 }
+
+/* Paso 2 de 7 (Modo Práctica): elevar "TICKET DE COBRO" sobre el Spotlight (z-index > 10400) y debajo de Bula (110000) */
+#cobro-invoice-modal.bula-sandbox-invoice-above {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 10500 !important;
+  pointer-events: auto !important;
+}
+
+#cobro-invoice-modal.bula-sandbox-invoice-above #btn-invoice-confirm.bula-master-modal-highlight {
+  position: relative !important;
+  z-index: 10510 !important;
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 7px #10b981, 0 0 28px rgba(16, 185, 129, 0.75) !important;
+  animation: bulaSpotlightPulse 1.75s ease-in-out infinite !important;
+}
+
+@media (max-width: 820px) {
+  #cobro-invoice-modal.bula-sandbox-invoice-above {
+    align-items: flex-end !important;
+    padding-bottom: max(18px, env(safe-area-inset-bottom, 18px)) !important;
+    padding-top: 165px !important;
+    box-sizing: border-box !important;
+    overflow-y: auto !important;
+  }
+}

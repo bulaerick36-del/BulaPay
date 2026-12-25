@@ -901,6 +901,9 @@ const agentModule = {
       this.btnInvoiceCancel.addEventListener('click', () => {
         if (this.isLoadingPayment) return;
         this.cobroInvoiceModal.style.display = 'none';
+        if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onInvoiceModalClosed === 'function') {
+          window.bulaAgentSandboxTour.onInvoiceModalClosed();
+        }
       });
     }
 
@@ -5763,6 +5766,9 @@ const agentModule = {
       this.invoiceNewBalance.textContent = `$${newBalance.toLocaleString('es-CO')}`;
       
       this.cobroInvoiceModal.style.display = 'flex';
+      if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onInvoiceModalOpened === 'function') {
+        window.bulaAgentSandboxTour.onInvoiceModalOpened();
+      }
     }
   },
 

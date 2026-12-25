@@ -698,6 +698,8 @@ const bulaAgentSandboxTour = {
     this._highlightedEls = [];
     const viewAgent = document.getElementById('view-agent');
     if (viewAgent) viewAgent.classList.remove('bula-agent-spotlight-on');
+    const invoiceModal = document.getElementById('cobro-invoice-modal');
+    if (invoiceModal) invoiceModal.classList.remove('bula-sandbox-invoice-above');
   },
 
   hideUI() {
@@ -973,6 +975,72 @@ const bulaAgentSandboxTour = {
       return;
     }
 
+    // PASO 2.4: Modal "TICKET DE COBRO" abierto -> elevar ticket sobre Spotlight, resaltar "Pagar" y mover Bula sin tapar datos
+    if (stepId === '2.4') {
+      const invoiceModal = document.getElementById('cobro-invoice-modal');
+      const btnPay = document.getElementById('btn-invoice-confirm');
+      this._renderStep({
+        stepId: '2.4',
+        pill: 'Paso 2 de 7',
+        htmlMessage: '¡Ahora pulsa <strong>Pagar</strong> para completar el cobro de prueba!',
+        targets: [btnPay],
+        primaryTarget: btnPay,
+        useBackdrop: false,
+        inModal: true,
+        preferTop: true,
+        hidePointer: true
+      });
+
+      if (invoiceModal) {
+        invoiceModal.classList.add('bula-sandbox-invoice-above');
+      }
+
+      // Posicionar Bula a un lado del ticket en escritorio o arriba sin tapar Monto, Nuevo Saldo ni Pagar en móvil
+      const positionNearTicket = () => {
+        const widget = document.getElementById('bula-sandbox-tour-widget');
+        if (!widget || (widget.dataset && widget.dataset.userMoved === 'true')) return;
+        const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+        const w = widget.offsetWidth || Math.min(360, vw - 20);
+        const h = widget.offsetHeight || 145;
+        const ticketCard = invoiceModal ? invoiceModal.firstElementChild : null;
+
+        if (vw >= 820 && ticketCard && typeof ticketCard.getBoundingClientRect === 'function') {
+          const cardRect = ticketCard.getBoundingClientRect();
+          const rightSpace = vw - cardRect.right - 20;
+          let leftPos = rightSpace >= w
+            ? cardRect.right + 16
+            : Math.max(8, cardRect.left - w - 16);
+          const topPos = Math.max(16, Math.round(cardRect.top + (cardRect.height / 2) - (h / 2)));
+          const clamped = this._clampCoords(widget, leftPos, topPos);
+          widget.style.left = `${clamped.left}px`;
+          widget.style.top = `${clamped.top}px`;
+        } else {
+          const clamped = this._clampCoords(widget, Math.round((vw - w) / 2), 10);
+          widget.style.left = `${clamped.left}px`;
+          widget.style.top = `${clamped.top}px`;
+        }
+        widget.style.right = 'auto';
+        widget.style.bottom = 'auto';
+        widget.style.margin = '0';
+        widget.style.transform = 'none';
+        this._syncToggleIcon(widget);
+      };
+
+      positionNearTicket();
+      if (this._repositionHandler) {
+        window.removeEventListener('resize', this._repositionHandler);
+        window.removeEventListener('scroll', this._repositionHandler, true);
+      }
+      this._repositionHandler = () => {
+        if (this.active && this.currentStep === '2.4') positionNearTicket();
+      };
+      window.addEventListener('resize', this._repositionHandler);
+      window.addEventListener('scroll', this._repositionHandler, true);
+      setTimeout(() => this._repositionHandler && this._repositionHandler(), 120);
+      return;
+    }
+
     // PASO 3.1: Abrir cartón completo (botón azul Registrar Pago)
     if (stepId === '3.1') {
       const btnCarton = document.getElementById('btn-cobro-carton');
@@ -1157,9 +1225,23 @@ const bulaAgentSandboxTour = {
     }
   },
 
-  onSandboxQuickPaymentDone() {
+  onInvoiceModalOpened() {
     if (!this.active) return;
     if (this.currentStep === '2.3') {
+      setTimeout(() => this.active && this.currentStep === '2.3' && this.goToStep('2.4'), 40);
+    }
+  },
+
+  onInvoiceModalClosed() {
+    if (!this.active) return;
+    if (this.currentStep === '2.4') {
+      setTimeout(() => this.active && this.currentStep === '2.4' && this.goToStep('2.3'), 40);
+    }
+  },
+
+  onSandboxQuickPaymentDone() {
+    if (!this.active) return;
+    if (this.currentStep === '2.3' || this.currentStep === '2.4') {
       setTimeout(() => this.active && this.goToStep('3.1'), 220);
     }
   },
