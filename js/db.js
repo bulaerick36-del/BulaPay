@@ -3510,9 +3510,9 @@ const db = {
       error = res.error;
       if (!error) break;
       const errMsg = String(error.message || '').toLowerCase();
-      const missingCol = optionalRouteCols.find(
-        col => (col in routePayload) && (error.code === 'PGRST204' || error.code === '42703' || errMsg.includes(col.toLowerCase()))
-      );
+      const missingCol =
+        optionalRouteCols.find(col => (col in routePayload) && errMsg.includes(col.toLowerCase())) ||
+        optionalRouteCols.find(col => (col in routePayload) && (error.code === 'PGRST204' || error.code === '42703'));
       if (!missingCol) break;
       console.warn(`Columna opcional "${missingCol}" aún no existe en routes; reintentando insert sin ella.`);
       delete routePayload[missingCol];

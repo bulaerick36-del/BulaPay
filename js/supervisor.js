@@ -6972,7 +6972,7 @@ const supervisorModule = {
 
     (payments || []).forEach(p => {
       if (!p) return;
-      if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p, uniqueRoutes)) return;
+      if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p, routes)) return;
       const pId = String(p.id || `${p.clientCedula || p.client_cedula}_${p.amount}_${p.date || p.created_at}`);
       if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return;
 
