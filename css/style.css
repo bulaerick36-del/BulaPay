@@ -7883,6 +7883,86 @@ body:has(#drawer-main-menu.active) {
   border-color: #94a3b8;
 }
 
+.bula-tour-btn-finish {
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bula-tour-btn-finish:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+  border-color: #94a3b8;
+}
+
+/* Paso 5: Spotlight en "Configurar Horario de Rutas" y visibilidad móvil (< 640px) */
+#btn-schedule-config.bula-spotlight-target {
+  background: #ffffff !important;
+  border-color: #10b981 !important;
+  color: #047857 !important;
+}
+
+.bula-tour-widget.bula-tour-step5-mode {
+  z-index: 10600 !important;
+}
+
+.bula-tour-widget.bula-tour-step5-mode .bula-tour-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+@media (max-width: 640px) {
+  .bula-tour-widget.bula-tour-step5-mode {
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-width: 420px;
+    margin: 0 auto;
+    max-height: calc(100dvh - 110px);
+    overflow-y: auto;
+    z-index: 10600 !important;
+  }
+
+  .bula-tour-widget.bula-tour-step5-mode .bula-tour-card {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .bula-tour-widget.bula-tour-step5-mode .bula-tour-avatar {
+    width: 66px;
+    height: 74px;
+  }
+
+  .bula-tour-widget.bula-tour-step5-mode .bula-tour-bubble {
+    padding: 10px 12px;
+  }
+
+  .bula-tour-widget.bula-tour-step5-mode .bula-tour-message {
+    font-size: 0.8rem;
+    line-height: 1.4;
+    margin-bottom: 9px;
+  }
+
+  .bula-tour-widget.bula-tour-step5-mode .bula-tour-actions {
+    justify-content: stretch;
+  }
+
+  .bula-tour-widget.bula-tour-step5-mode .bula-tour-btn-understood,
+  .bula-tour-widget.bula-tour-step5-mode .bula-tour-btn-finish {
+    flex: 1 1 auto;
+    text-align: center;
+    padding: 7px 10px;
+    font-size: 0.76rem;
+  }
+}
+
 /* Paso 3: tarjeta compacta flotante arriba del formulario (sin bloquear los inputs) */
 .bula-tour-step3-slot {
   margin-bottom: 14px;

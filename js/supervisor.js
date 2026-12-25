@@ -822,13 +822,17 @@ const supervisorModule = {
     const step2Slot = document.getElementById('bula-tour-step2-slot');
     const step3Slot = document.getElementById('bula-tour-step3-slot');
     const btnCreate = document.getElementById('btn-route-tab-create');
+    const btnSchedule = document.getElementById('btn-schedule-config');
+    const btnGoSchedule = document.getElementById('btn-bula-tour-go-schedule');
+    const btnFinish = document.getElementById('btn-bula-tour-finish');
+    const btnSkip = document.getElementById('btn-bula-tour-skip');
     const selectorModal = document.getElementById('modal-route-mode-selector');
     const viewSup = document.getElementById('view-supervisor');
 
     if (backdrop) backdrop.style.display = 'none';
     if (widget) {
       widget.style.display = 'none';
-      widget.classList.remove('bula-tour-mode-bottom');
+      widget.classList.remove('bula-tour-mode-bottom', 'bula-tour-step5-mode');
     }
     if (step2Slot) {
       step2Slot.style.display = 'none';
@@ -839,6 +843,10 @@ const supervisorModule = {
       step3Slot.innerHTML = '';
     }
     if (btnCreate) btnCreate.classList.remove('bula-spotlight-target');
+    if (btnSchedule) btnSchedule.classList.remove('bula-spotlight-target');
+    if (btnGoSchedule) btnGoSchedule.style.display = 'none';
+    if (btnFinish) btnFinish.style.display = 'none';
+    if (btnSkip) btnSkip.style.display = '';
     if (selectorModal) selectorModal.classList.remove('bula-tour-step2-active');
     if (viewSup) viewSup.classList.remove('bula-tour-spotlight-on');
 
@@ -847,6 +855,20 @@ const supervisorModule = {
       window.removeEventListener('scroll', this._bulaTourRepositionHandler, true);
       this._bulaTourRepositionHandler = null;
     }
+  },
+
+  goToScheduleFromBulaTour() {
+    this.completeBulaTour();
+    const btnSchedule = document.getElementById('btn-schedule-config');
+    if (btnSchedule && typeof btnSchedule.click === 'function') {
+      btnSchedule.click();
+    } else if (typeof this.openScheduleModal === 'function') {
+      this.openScheduleModal();
+    }
+  },
+
+  finishBulaTourStep5() {
+    this.completeBulaTour();
   },
 
   dismissBulaStep3Bubble() {
@@ -1019,6 +1041,83 @@ const supervisorModule = {
         </div>
       `;
       step3Slot.style.display = 'block';
+      return;
+    }
+
+    // PASO 5: Spotlight en el botón superior "⚙️ Configurar Horario de Rutas"
+    if (stepNumber === 5) {
+      const btnSchedule = document.getElementById('btn-schedule-config');
+      const btnGoSchedule = document.getElementById('btn-bula-tour-go-schedule');
+      const btnFinish = document.getElementById('btn-bula-tour-finish');
+      const btnSkip = document.getElementById('btn-bula-tour-skip');
+      if (!btnSchedule || !widget) return;
+
+      if (viewSup) viewSup.classList.add('bula-tour-spotlight-on');
+      if (backdrop) backdrop.style.display = 'block';
+      btnSchedule.classList.add('bula-spotlight-target');
+
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        btnSchedule.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } catch (_) {}
+
+      if (stepPill) stepPill.textContent = 'Paso 5 de 5';
+      if (msgEl) {
+        msgEl.innerHTML = '¡Listo, ya registraste tu primera ruta! Ahora, para finalizar, ve a la parte de arriba en <strong>Configurar Horario de Rutas</strong> y ajústalo si lo deseas. Ya viene predeterminado de <strong>6:00 a. m. a 6:00 p. m. de lunes a sábado</strong>, pero puedes cambiarlo a tu gusto.';
+      }
+      if (btnUnderstood) btnUnderstood.style.display = 'none';
+      if (btnSkip) btnSkip.style.display = 'none';
+      if (btnGoSchedule) btnGoSchedule.style.display = 'inline-flex';
+      if (btnFinish) btnFinish.style.display = 'inline-flex';
+      if (pointer) pointer.textContent = '👆';
+
+      widget.classList.remove('bula-tour-mode-bottom');
+      widget.classList.add('bula-tour-step5-mode');
+      widget.style.display = 'block';
+
+      const positionStep5 = () => {
+        const rect = btnSchedule.getBoundingClientRect();
+        const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+        const isMobile = vw < 640;
+        const widgetWidth = isMobile ? Math.min(420, vw - 24) : Math.min(390, vw - 24);
+        const widgetHeight = widget.offsetHeight || 245;
+        const safeBottom = isMobile ? 96 : 24;
+
+        let leftPos = isMobile ? Math.max(12, Math.round((vw - widgetWidth) / 2)) : rect.left;
+        if (!isMobile) {
+          if (leftPos + widgetWidth > vw - 12) leftPos = vw - widgetWidth - 12;
+          if (leftPos < 12) leftPos = 12;
+        }
+
+        const preferredTop = rect.bottom > 0 && rect.bottom < vh - 120
+          ? rect.bottom + 10
+          : Math.round(vh * 0.22);
+        const maxTop = Math.max(16, vh - widgetHeight - safeBottom);
+        const topPos = Math.max(16, Math.min(preferredTop, maxTop));
+
+        widget.style.left = `${Math.round(leftPos)}px`;
+        widget.style.top = `${Math.round(topPos)}px`;
+        widget.style.bottom = 'auto';
+        widget.style.transform = 'none';
+
+        if (pointer) {
+          const targetCenterX = rect.left + (rect.width / 2);
+          const pointerLeft = Math.max(22, Math.min(widgetWidth - 46, Math.round(targetCenterX - leftPos - 12)));
+          pointer.style.marginLeft = `${pointerLeft}px`;
+          pointer.style.display = rect.bottom > 0 && rect.bottom < vh - 120 ? 'inline-flex' : 'none';
+        }
+      };
+
+      positionStep5();
+      this._bulaTourRepositionHandler = () => {
+        if (this._bulaTourActive && this._bulaTourStep === 5) {
+          positionStep5();
+        }
+      };
+      window.addEventListener('resize', this._bulaTourRepositionHandler);
+      window.addEventListener('scroll', this._bulaTourRepositionHandler, true);
+      setTimeout(() => this._bulaTourRepositionHandler && this._bulaTourRepositionHandler(), 260);
     }
   },
 
@@ -1519,7 +1618,7 @@ const supervisorModule = {
               }
 
               if (showBulaStep4) {
-                this.completeBulaTour();
+                this._pendingBulaStep5 = true;
               }
             } else {
               const wasInTour = Boolean(this._bulaTourActive);
@@ -1546,7 +1645,7 @@ const supervisorModule = {
                 } else {
                   alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
                 }
-                this.completeBulaTour();
+                this._pendingBulaStep5 = true;
               } else {
                 await alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
               }
@@ -1589,6 +1688,18 @@ const supervisorModule = {
             try {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             } catch (_) {}
+
+            if (this._pendingBulaStep5) {
+              this._pendingBulaStep5 = false;
+              if (!this.isBulaTourCompleted(supervisorUser)) {
+                this._bulaTourActive = true;
+                setTimeout(() => {
+                  if (this._bulaTourActive && !this.isBulaTourCompleted(supervisorUser)) {
+                    this.showBulaTourStep(5);
+                  }
+                }, 320);
+              }
+            }
           } catch (err) {
             console.error(err);
             const errorMsg = err.message || err.details || JSON.stringify(err);
@@ -7752,6 +7863,9 @@ const supervisorModule = {
   },
 
   async openScheduleModal() {
+    if (this._bulaTourActive && this._bulaTourStep === 5) {
+      this.completeBulaTour();
+    }
     const modal = document.getElementById('modal-route-schedule');
     if (!modal) return;
     

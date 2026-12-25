@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9039">
+  <link rel="stylesheet" href="css/style.css?v=9040">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -901,6 +901,8 @@
                 <p id="bula-tour-message" class="bula-tour-message"></p>
                 <div class="bula-tour-actions">
                   <button type="button" id="btn-bula-tour-understood" class="bula-tour-btn-understood" style="display: none;" onclick="if(window.supervisorModule) supervisorModule.dismissBulaStep3Bubble();">Entendido</button>
+                  <button type="button" id="btn-bula-tour-go-schedule" class="bula-tour-btn-understood" style="display: none;" onclick="if(window.supervisorModule) supervisorModule.goToScheduleFromBulaTour();">Ir a configurar</button>
+                  <button type="button" id="btn-bula-tour-finish" class="bula-tour-btn-finish" style="display: none;" onclick="if(window.supervisorModule) supervisorModule.finishBulaTourStep5();">Entendido, finalizar</button>
                   <button type="button" id="btn-bula-tour-skip" class="bula-tour-btn-skip" onclick="if(window.supervisorModule) supervisorModule.skipBulaTour();">Omitir guía</button>
                 </div>
               </div>
@@ -2451,7 +2453,7 @@
   <script src="js/db.js?v=11090"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11089"></script>
+  <script src="js/supervisor.js?v=11090"></script>
   <script src="js/agent_v6.js?v=11087"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
