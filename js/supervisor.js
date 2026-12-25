@@ -7660,7 +7660,7 @@ const supervisorModule = {
           </div>
 
           <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap;">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="supervisorModule.openInjectRouteCapitalModal('${route.id}', '${route.name}')" style="flex: 1; min-width: 110px; padding: 0.4rem; font-size: 0.75rem; border-color: rgba(16, 185, 129, 0.4); color: #34d399; background: rgba(16, 185, 129, 0.1);">🟢 Inyectar Capital</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="supervisorModule.openEditAgentCredentialsModal('${route.id}')" style="flex: 1; min-width: 110px; padding: 0.4rem; font-size: 0.75rem; border-color: rgba(16, 185, 129, 0.4); color: #10b981; background: rgba(16, 185, 129, 0.1);">🔐 Usuario y Contraseña</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="supervisorModule.openEditRouteModal('${route.id}')" style="flex: 1; min-width: 110px; padding: 0.4rem; font-size: 0.75rem; border-color: rgba(0, 245, 212, 0.2); color: var(--accent);">👤 Editar Personal</button>
             <button type="button" class="btn btn-danger btn-sm" onclick="supervisorModule.handleDeleteRoute('${route.id}', '${route.name}')" style="flex: 1; min-width: 90px; padding: 0.4rem; font-size: 0.75rem; background-color: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.3); color: var(--color-rojo);">🗑️ Eliminar</button>
           </div>
@@ -7684,6 +7684,353 @@ const supervisorModule = {
           ❌ Error al cargar las rutas.
         </div>
       `;
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // MODAL: EDITAR USUARIO Y CONTRASEÑA DEL AGENTE DE RUTA
+  // -------------------------------------------------------------------------
+  _escapeCredHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
+  async openEditAgentCredentialsModal(routeId) {
+    if (!routeId) return;
+    try {
+      const [routes, allUsers] = await Promise.all([
+        window.BulaPayDB.getRoutes(),
+        window.BulaPayDB.getUsers(true)
+      ]);
+      const route = (routes || []).find(r => String(r.id) === String(routeId));
+      if (!route) {
+        alert('❌ No se encontró la ruta seleccionada.');
+        return;
+      }
+
+      const seen = new Set();
+      let routeAgents = (allUsers || []).filter(u => {
+        if (!u) return false;
+        const uRoute = u.routeId || u.route_id || u.ruta_id;
+        const roleLower = String(u.role || u.rol || '').trim().toLowerCase();
+        const isAgent = roleLower === 'agente de ruta' || roleLower === 'agente_ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador';
+        const uKey = String(u.username || '').trim().toLowerCase();
+        if (!isAgent || String(uRoute || '') !== String(route.id) || !uKey || seen.has(uKey)) return false;
+        seen.add(uKey);
+        return true;
+      });
+
+      // Fallback por agentUsername / agentName si no estaba vinculado por routeId
+      if (routeAgents.length === 0 && (route.agentUsername || route.agentName)) {
+        const refUserLower = String(route.agentUsername || '').trim().toLowerCase();
+        const refNameLower = String(route.agentName || '').split(',')[0].trim().toLowerCase();
+        const fallbackAgent = (allUsers || []).find(u => {
+          if (!u) return false;
+          const uName = String(u.username || '').trim().toLowerCase();
+          const fullName = String(u.name || '').trim().toLowerCase();
+          return (refUserLower && uName === refUserLower) || (refNameLower && fullName === refNameLower);
+        });
+        if (fallbackAgent) routeAgents = [fallbackAgent];
+      }
+
+      if (routeAgents.length === 0) {
+        if (typeof Swal !== 'undefined') {
+          Swal.fire({
+            icon: 'info',
+            title: 'Sin agente asignado',
+            text: `La ruta "${route.name}" no tiene un agente asignado actualmente. Agrega uno desde "Editar Personal".`,
+            confirmButtonColor: '#10b981'
+          });
+        } else {
+          alert(`⚠️ La ruta "${route.name}" no tiene un agente asignado actualmente.`);
+        }
+        return;
+      }
+
+      this._editCredContext = {
+        route,
+        agents: routeAgents
+      };
+
+      let modal = document.getElementById('modal-edit-agent-credentials');
+      if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'modal-edit-agent-credentials';
+        modal.style.cssText = 'display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); z-index: 100500; align-items: center; justify-content: center; padding: 1rem; box-sizing: border-box;';
+        modal.onclick = (ev) => {
+          if (ev.target === modal) this.closeEditAgentCredentialsModal();
+        };
+        document.body.appendChild(modal);
+      }
+
+      const selectedAgent = routeAgents[0];
+      const safeRouteName = this._escapeCredHtml(route.name || 'Ruta');
+      const agentSelectorHtml = routeAgents.length > 1
+        ? `
+          <div style="margin-bottom: 0.9rem;">
+            <label for="edit-cred-agent-select" style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 0.3rem;">Seleccionar Agente:</label>
+            <select id="edit-cred-agent-select" onchange="supervisorModule.onEditCredAgentChange()" style="width: 100%; padding: 0.6rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; color: #0f172a; font-size: 0.88rem; font-weight: 600; box-sizing: border-box;">
+              ${routeAgents.map((a, i) => `<option value="${i}">${this._escapeCredHtml(a.name || a.username)} (${this._escapeCredHtml(a.username)})</option>`).join('')}
+            </select>
+          </div>
+        `
+        : `
+          <div style="margin-bottom: 0.95rem; padding: 0.65rem 0.85rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
+            <div>
+              <div style="font-size: 0.72rem; color: #047857; font-weight: 700; text-transform: uppercase;">Agente asignado</div>
+              <div id="edit-cred-agent-display-name" style="font-size: 0.94rem; font-weight: 800; color: #0f172a;">${this._escapeCredHtml(selectedAgent.name || selectedAgent.username)}</div>
+            </div>
+            <span style="font-size: 0.72rem; font-weight: 700; color: #065f46; background: #d1fae5; padding: 0.2rem 0.55rem; border-radius: 999px;">${safeRouteName}</span>
+          </div>
+        `;
+
+      modal.innerHTML = `
+        <div role="dialog" aria-modal="true" aria-labelledby="edit-cred-modal-title" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; width: 100%; max-width: 430px; max-height: 90vh; overflow-y: auto; padding: 1.4rem; box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28); color: #0f172a; box-sizing: border-box;">
+          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.75rem; margin-bottom: 1rem;">
+            <h3 id="edit-cred-modal-title" style="margin: 0; font-size: 1.05rem; font-weight: 800; color: #0f172a; display: flex; align-items: center; gap: 0.45rem;">
+              <span>🔐</span> Editar Usuario y Contraseña
+            </h3>
+            <button type="button" onclick="supervisorModule.closeEditAgentCredentialsModal()" aria-label="Cerrar modal" style="background: #f1f5f9; border: none; color: #475569; width: 30px; height: 30px; border-radius: 50%; font-size: 1rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">✕</button>
+          </div>
+
+          <form id="form-edit-agent-credentials" onsubmit="supervisorModule.saveAgentCredentialsForm(event)">
+            ${agentSelectorHtml}
+
+            <input type="hidden" id="edit-cred-old-username" value="${this._escapeCredHtml(selectedAgent.username || '')}">
+            <input type="hidden" id="edit-cred-agent-name" value="${this._escapeCredHtml(selectedAgent.name || selectedAgent.username || '')}">
+
+            <div style="margin-bottom: 0.9rem;">
+              <label for="edit-cred-username" style="display: block; font-size: 0.8rem; font-weight: 700; color: #334155; margin-bottom: 0.3rem;">Usuario (Login):</label>
+              <input type="text" id="edit-cred-username" value="${this._escapeCredHtml(selectedAgent.username || '')}" required autocomplete="off" placeholder="Usuario de acceso del agente" style="width: 100%; padding: 0.62rem 0.8rem; border: 1.5px solid #cbd5e1; border-radius: 10px; background: #ffffff; color: #0f172a; font-size: 0.9rem; font-weight: 600; outline: none; box-sizing: border-box;">
+            </div>
+
+            <div style="margin-bottom: 0.9rem;">
+              <label for="edit-cred-password" style="display: block; font-size: 0.8rem; font-weight: 700; color: #334155; margin-bottom: 0.3rem;">Nueva Contraseña <span style="font-weight: 500; color: #64748b;">(opcional)</span>:</label>
+              <div style="position: relative; display: flex; align-items: center;">
+                <input type="password" id="edit-cred-password" autocomplete="new-password" placeholder="Déjalo en blanco si solo cambias el usuario" style="width: 100%; padding: 0.62rem 2.5rem 0.62rem 0.8rem; border: 1.5px solid #cbd5e1; border-radius: 10px; background: #ffffff; color: #0f172a; font-size: 0.88rem; outline: none; box-sizing: border-box;">
+                <button type="button" onclick="supervisorModule.toggleEditCredPwdVisibility('edit-cred-password', this)" aria-label="Mostrar u ocultar contraseña" style="position: absolute; right: 8px; background: none; border: none; cursor: pointer; font-size: 1rem; padding: 0.2rem; color: #64748b;">👁️</button>
+              </div>
+            </div>
+
+            <div style="margin-bottom: 1rem;">
+              <label for="edit-cred-password-confirm" style="display: block; font-size: 0.8rem; font-weight: 700; color: #334155; margin-bottom: 0.3rem;">Confirmar Nueva Contraseña:</label>
+              <div style="position: relative; display: flex; align-items: center;">
+                <input type="password" id="edit-cred-password-confirm" autocomplete="new-password" placeholder="Repite la nueva contraseña" style="width: 100%; padding: 0.62rem 2.5rem 0.62rem 0.8rem; border: 1.5px solid #cbd5e1; border-radius: 10px; background: #ffffff; color: #0f172a; font-size: 0.88rem; outline: none; box-sizing: border-box;">
+                <button type="button" onclick="supervisorModule.toggleEditCredPwdVisibility('edit-cred-password-confirm', this)" aria-label="Mostrar u ocultar confirmación" style="position: absolute; right: 8px; background: none; border: none; cursor: pointer; font-size: 1rem; padding: 0.2rem; color: #64748b;">👁️</button>
+              </div>
+            </div>
+
+            <div id="edit-cred-error" style="display: none; margin-bottom: 0.9rem; padding: 0.6rem 0.8rem; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 0.8rem; font-weight: 600;"></div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid #e2e8f0; padding-top: 0.9rem;">
+              <button type="button" onclick="supervisorModule.closeEditAgentCredentialsModal()" style="padding: 0.6rem 1.05rem; border-radius: 10px; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569; font-weight: 700; font-size: 0.85rem; cursor: pointer;">Cancelar</button>
+              <button type="submit" id="btn-save-agent-credentials" style="padding: 0.6rem 1.25rem; border-radius: 10px; border: none; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; font-weight: 800; font-size: 0.86rem; cursor: pointer; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);">Guardar Cambios</button>
+            </div>
+          </form>
+        </div>
+      `;
+
+      modal.style.display = 'flex';
+    } catch (err) {
+      console.error('Error abriendo modal de credenciales:', err);
+      alert('❌ No se pudo cargar la información del agente.');
+    }
+  },
+
+  onEditCredAgentChange() {
+    const sel = document.getElementById('edit-cred-agent-select');
+    const ctx = this._editCredContext;
+    if (!sel || !ctx || !Array.isArray(ctx.agents)) return;
+    const idx = parseInt(sel.value, 10) || 0;
+    const agent = ctx.agents[idx];
+    if (!agent) return;
+    const oldEl = document.getElementById('edit-cred-old-username');
+    const nameEl = document.getElementById('edit-cred-agent-name');
+    const userEl = document.getElementById('edit-cred-username');
+    const pwdEl = document.getElementById('edit-cred-password');
+    const confirmEl = document.getElementById('edit-cred-password-confirm');
+    const errEl = document.getElementById('edit-cred-error');
+    if (oldEl) oldEl.value = agent.username || '';
+    if (nameEl) nameEl.value = agent.name || agent.username || '';
+    if (userEl) userEl.value = agent.username || '';
+    if (pwdEl) pwdEl.value = '';
+    if (confirmEl) confirmEl.value = '';
+    if (errEl) errEl.style.display = 'none';
+  },
+
+  toggleEditCredPwdVisibility(inputId, btnEl) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    if (btnEl) btnEl.textContent = showing ? '👁️' : '🙈';
+  },
+
+  closeEditAgentCredentialsModal() {
+    const modal = document.getElementById('modal-edit-agent-credentials');
+    if (modal) modal.style.display = 'none';
+  },
+
+  async _cascadeAgentUsernameRefs(supabase, oldUsername, newUsername) {
+    if (!supabase || !oldUsername || !newUsername || oldUsername === newUsername) return;
+    const updates = [
+      () => supabase.from('agentes_ruta').update({ username: newUsername }).eq('username', oldUsername),
+      () => supabase.from('routes').update({ agentUsername: newUsername }).eq('agentUsername', oldUsername),
+      () => supabase.from('clients').update({ agent_id: newUsername }).eq('agent_id', oldUsername),
+      () => supabase.from('cartones').update({ agente_id: newUsername }).eq('agente_id', oldUsername),
+      () => supabase.from('payments').update({ agent_id: newUsername }).eq('agent_id', oldUsername),
+      () => supabase.from('cierres_jornada').update({ agent_id: newUsername }).eq('agent_id', oldUsername),
+      () => supabase.from('jornadas_archivadas').update({ agent_id: newUsername }).eq('agent_id', oldUsername),
+      () => supabase.from('bulapay_notificaciones').update({ target_username: newUsername }).eq('target_username', oldUsername),
+      () => supabase.from('bulapay_notificaciones').update({ username: newUsername }).eq('username', oldUsername)
+    ];
+    for (const run of updates) {
+      try { await run(); } catch (_) {}
+    }
+  },
+
+  async saveAgentCredentialsForm(e) {
+    if (e) e.preventDefault();
+    const oldUsername = String(document.getElementById('edit-cred-old-username')?.value || '').trim();
+    const agentName = String(document.getElementById('edit-cred-agent-name')?.value || oldUsername).trim();
+    const newUsername = String(document.getElementById('edit-cred-username')?.value || '').trim();
+    const newPassword = String(document.getElementById('edit-cred-password')?.value || '');
+    const confirmPassword = String(document.getElementById('edit-cred-password-confirm')?.value || '');
+    const errEl = document.getElementById('edit-cred-error');
+    const saveBtn = document.getElementById('btn-save-agent-credentials');
+
+    const showErr = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.style.display = 'block';
+      } else {
+        alert(msg);
+      }
+    };
+
+    if (errEl) errEl.style.display = 'none';
+
+    if (!newUsername) {
+      showErr('⚠️ El campo Usuario (Login) no puede estar vacío.');
+      return;
+    }
+    if (/\s/.test(newUsername)) {
+      showErr('⚠️ El usuario no puede contener espacios en blanco.');
+      return;
+    }
+    if ((newPassword || confirmPassword) && newPassword !== confirmPassword) {
+      showErr('⚠️ Las contraseñas no coinciden. Verifica ambos campos.');
+      return;
+    }
+    if (newPassword && newPassword.length < 4) {
+      showErr('⚠️ La nueva contraseña debe tener al menos 4 caracteres.');
+      return;
+    }
+
+    const isUsernameChanged = newUsername !== oldUsername;
+    const isDifferentCaseOrName = newUsername.toLowerCase() !== oldUsername.toLowerCase();
+    if (!isUsernameChanged && !newPassword) {
+      showErr('ℹ️ No realizaste cambios en el usuario ni en la contraseña.');
+      return;
+    }
+
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = '⏳ Guardando...';
+    }
+
+    try {
+      const supabase = await window.BulaPayDB.initSupabase();
+      if (!supabase) {
+        throw new Error('No se pudo conectar con Supabase en este momento.');
+      }
+
+      // 1. Validar que el nuevo usuario no esté repetido en otra cuenta (users / agentes_ruta)
+      if (isDifferentCaseOrName) {
+        const { data: existingUsers, error: checkErr } = await supabase
+          .from('users')
+          .select('username')
+          .ilike('username', newUsername);
+        if (checkErr) throw checkErr;
+
+        const conflict = (existingUsers || []).find(
+          u => u &&
+               String(u.username || '').trim().toLowerCase() === newUsername.toLowerCase() &&
+               String(u.username || '').trim().toLowerCase() !== oldUsername.toLowerCase()
+        );
+        if (conflict) {
+          showErr(`⚠️ El usuario "${newUsername}" ya está registrado en otra cuenta. Elige uno diferente.`);
+          return;
+        }
+      }
+
+      // 2. Actualizar en Supabase (users + cascada a agentes_ruta y tablas relacionadas)
+      const updatePayload = {};
+      if (isUsernameChanged) updatePayload.username = newUsername;
+      if (newPassword) updatePayload.password = newPassword;
+
+      const { error: updError } = await supabase
+        .from('users')
+        .update(updatePayload)
+        .eq('username', oldUsername);
+
+      if (updError) {
+        if (isUsernameChanged && String(updError.code || '') === '23503') {
+          const { data: fullRow, error: readErr } = await supabase
+            .from('users')
+            .select('*')
+            .eq('username', oldUsername)
+            .maybeSingle();
+          if (readErr || !fullRow) throw updError;
+
+          const clonedRow = { ...fullRow, ...updatePayload, username: newUsername };
+          const { error: insErr } = await supabase.from('users').insert([clonedRow]);
+          if (insErr) throw insErr;
+
+          await this._cascadeAgentUsernameRefs(supabase, oldUsername, newUsername);
+          await supabase.from('users').delete().eq('username', oldUsername);
+        } else {
+          throw updError;
+        }
+      } else if (isUsernameChanged) {
+        await this._cascadeAgentUsernameRefs(supabase, oldUsername, newUsername);
+      }
+
+      // 3. Invalidar cachés locales y refrescar Gestión de Rutas
+      if (window.BulaPayDB && typeof window.BulaPayDB.invalidateCache === 'function') {
+        window.BulaPayDB.invalidateCache('users_');
+        window.BulaPayDB.invalidateCache('routes_');
+        window.BulaPayDB.invalidateCache('scope_');
+      }
+      this._cachedUsers = null;
+
+      this.closeEditAgentCredentialsModal();
+
+      const okMsg = `✅ Credenciales actualizadas correctamente para ${agentName}`;
+      if (typeof Swal !== 'undefined') {
+        await Swal.fire({
+          icon: 'success',
+          title: 'Credenciales Actualizadas',
+          text: okMsg,
+          confirmButtonColor: '#10b981'
+        });
+      } else {
+        alert(okMsg);
+      }
+
+      await this.renderManageRoutesList();
+    } catch (err) {
+      console.error('Error actualizando credenciales del agente:', err);
+      showErr(`❌ No se pudieron actualizar las credenciales: ${err && err.message ? err.message : err}`);
+    } finally {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Guardar Cambios';
+      }
     }
   },
 
