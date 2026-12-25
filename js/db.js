@@ -3494,7 +3494,10 @@ const db = {
       route.capital = 0;
     }
 
-    const optionalRouteCols = ['es_ruta_migrada', 'capital_migrado_referencia', 'migracion_expira_en'];
+    // Preferencia de caja: si los descuentos iniciales (papelería/seguro/software) suman a la caja del supervisor o quedan como bono del cobrador
+    route.incluir_descuentos_en_caja = !(route.incluir_descuentos_en_caja === false || route.incluir_descuentos_en_caja === 'false');
+
+    const optionalRouteCols = ['es_ruta_migrada', 'capital_migrado_referencia', 'migracion_expira_en', 'incluir_descuentos_en_caja'];
     let routePayload = { ...route };
     let data = null;
     let error = null;
@@ -5222,6 +5225,9 @@ const db = {
           entradasRenovacion: sumField('entradasRenovacion'),
           liquidacionesMora: sumField('liquidacionesMora'),
           descuentosRetenidos: sumField('descuentosRetenidos'),
+          descuentosRetenidosEnCaja: sumField('descuentosRetenidosEnCaja'),
+          incluirDescuentosEnCaja: perRouteData.every(item => item?.incluirDescuentosEnCaja !== false),
+          tieneDescuentosBonoCobrador: perRouteData.some(item => item?.incluirDescuentosEnCaja === false),
           prestamosNuevos: sumField('prestamosNuevos'),
           totalPrestado: sumField('totalPrestado'),
           desembolsosRenovacion: sumField('desembolsosRenovacion'),
@@ -5526,9 +5532,14 @@ const db = {
     entradasRenovacion = renewalPaymentsTotal;
 
     // Desglose detallado de Recaudos
+    // Regla de ruta: incluir_descuentos_en_caja (default true). Si es false, los descuentos quedan como bono del cobrador
+    // y NO se suman a Total Recaudado Hoy ni a TOTAL EFECTIVO A ENTREGAR.
+    const incluirDescuentosEnCaja = !(route && (route.incluir_descuentos_en_caja === false || route.incluir_descuentos_en_caja === 'false'));
+    const descuentosParaCaja = incluirDescuentosEnCaja ? Math.round(Number(descuentosRetenidos || 0)) : 0;
+
     // Suma exacta del Total Recaudado Hoy:
-    // Cuotas normales + pagos masivos + entradas por renovación + liquidaciones por mora + descuentos retenidos software/papelería
-    const totalRecaudado = (cuotasNormales + pagosMasivos + entradasRenovacion + liquidacionesMora + descuentosRetenidos);
+    // Cuotas normales + pagos masivos + entradas por renovación + liquidaciones por mora + descuentosParaCaja
+    const totalRecaudado = (cuotasNormales + pagosMasivos + entradasRenovacion + liquidacionesMora + descuentosParaCaja);
     const totalDesembolsado = (totalPrestado + desembolsosRenovacion);
 
     // Cartera en calle al inicio de la jornada (antes de los préstamos y cobros de hoy)
@@ -5865,7 +5876,7 @@ const db = {
     // =========================================================================
     const prestadoConRecaudo = Math.max(0, Math.round(Number(prestamosNuevosRecaudoFinal || 0) + Number(desembolsosNetosRenovacionFinal || 0)));
     const recaudoNetoOperativo = Math.max(0, Math.round(Number(recaudoCobranza || 0) - prestadoConRecaudo));
-    const totalEntregar = Math.round(recaudoNetoOperativo + Math.round(Number(descuentosRetenidos || 0)));
+    const totalEntregar = Math.round(recaudoNetoOperativo + descuentosParaCaja);
     recaudoDisponible = recaudoNetoOperativo;
     const dineroEnCalleNuevos = totalDesembolsado;
 return {
@@ -5895,6 +5906,8 @@ return {
       entradasRenovacion: Math.round(entradasRenovacion),
       liquidacionesMora: Math.round(liquidacionesMora),
       descuentosRetenidos: Math.round(descuentosRetenidos),
+      descuentosRetenidosEnCaja: Math.round(descuentosParaCaja),
+      incluirDescuentosEnCaja: incluirDescuentosEnCaja,
       prestamosNuevos: Math.round(totalPrestado),
       totalPrestado: Math.round(totalPrestado),
       desembolsosRenovacion: Math.round(desembolsosRenovacion),
@@ -6149,10 +6162,13 @@ return {
 
   _buildArchivedJornadaSnapshotFromData(data, { routeId = null, agentId = null, tipoCierre = 'manual', inyeccionesCapitalDia = 0, extraDetalles = {} } = {}) {
     const cleanRouteId = (data?.routeId && data.routeId !== 'ALL') ? data.routeId : (routeId && routeId !== 'ALL' ? routeId : null);
+    const incluirDescuentosEnCaja = data?.incluirDescuentosEnCaja !== false;
+    const descuentosRetenidosRaw = Math.round(Number(data?.descuentosRetenidos || 0));
+    const descuentosEnCaja = Math.round(Number(data?.descuentosRetenidosEnCaja !== undefined ? data.descuentosRetenidosEnCaja : (incluirDescuentosEnCaja ? descuentosRetenidosRaw : 0)));
     const recaudoTotal = Math.round(Number(
       data?.totalRecaudado !== undefined
         ? data.totalRecaudado
-        : ((data?.totalCobrado || 0) + (data?.entradasRenovacion || 0) + (data?.descuentosRetenidos || 0) + (data?.liquidacionesMora || 0))
+        : ((data?.totalCobrado || 0) + (data?.entradasRenovacion || 0) + descuentosEnCaja + (data?.liquidacionesMora || 0))
     ));
     const totalPrestado = Math.round(Number(
       data?.totalDesembolsado !== undefined
@@ -6202,6 +6218,8 @@ return {
       desembolsosNetosRenovacion: desembolsosNetosRenovacion,
       descuentos_retenidos: descuentosRetenidos,
       descuentosRetenidos: descuentosRetenidos,
+      descuentos_retenidos_en_caja: descuentosEnCaja,
+      incluir_descuentos_en_caja: incluirDescuentosEnCaja,
       recaudo_total: recaudoTotal,
       total_recaudado: recaudoTotal,
       cuotas_normales: Math.round(Number(data?.cuotasNormales || 0)),

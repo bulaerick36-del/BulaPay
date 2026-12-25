@@ -1583,3 +1583,7 @@ CREATE TRIGGER trg_inherit_supervisor_vigencia
 BEFORE INSERT ON users
 FOR EACH ROW
 EXECUTE FUNCTION inherit_supervisor_vigencia_on_insert();
+
+-- Control por ruta: incluir o excluir descuentos iniciales (papelería/seguro/software) en Cierre de Caja del supervisor
+ALTER TABLE routes
+  ADD COLUMN IF NOT EXISTS incluir_descuentos_en_caja BOOLEAN NOT NULL DEFAULT true;

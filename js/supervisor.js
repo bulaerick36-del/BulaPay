@@ -1361,6 +1361,23 @@ const supervisorModule = {
       }
       if (submitBtnEl) submitBtnEl.textContent = 'Crear Ruta y Agentes';
     }
+    this.updateRouteDiscountsToggleUI();
+  },
+
+  updateRouteDiscountsToggleUI() {
+    const toggleEl = document.getElementById('route-incluir-descuentos');
+    const helpEl = document.getElementById('route-incluir-descuentos-help');
+    const cardEl = document.getElementById('route-discounts-toggle-card');
+    if (!toggleEl) return;
+    const isChecked = Boolean(toggleEl.checked);
+    if (helpEl) {
+      helpEl.textContent = isChecked
+        ? 'Los descuentos por papelería/seguro se sumarán al Total Efectivo a Entregar.'
+        : 'Los descuentos quedarán como bono del cobrador y NO se sumarán a tu caja diaria.';
+    }
+    if (cardEl) {
+      cardEl.classList.toggle('is-off', !isChecked);
+    }
   },
 
   async openCreateRouteWithMode(mode = 'new') {
@@ -1676,6 +1693,8 @@ const supervisorModule = {
           const routeName = document.getElementById('route-name').value.trim();
           const capitalRaw = document.getElementById('route-capital').value.replace(/\D/g, '');
           const capitalBase = parseFloat(capitalRaw) || 0;
+          const incluirDescuentosEl = document.getElementById('route-incluir-descuentos');
+          const incluirDescuentosEnCaja = incluirDescuentosEl ? Boolean(incluirDescuentosEl.checked) : true;
           
           // Obtener todos los agentes definidos en el formulario
           const agentGroups = document.querySelectorAll('#route-agents-list .agent-fields-group');
@@ -1725,6 +1744,7 @@ const supervisorModule = {
             es_ruta_migrada: isMigratedRoute,
             capital_migrado_referencia: isMigratedRoute ? capitalBase : 0,
             migracion_expira_en: migracionExpiraEn,
+            incluir_descuentos_en_caja: incluirDescuentosEnCaja,
             collected: 0,
             status: 'En Ruta',
             date: new Date().toISOString().split('T')[0]
@@ -1856,6 +1876,8 @@ const supervisorModule = {
             
             // Resetear formulario, modo migración, cerrar panel/modal y volver a la vista principal de #supervisor
             this.formCreateRoute.reset();
+            const resetToggleEl = document.getElementById('route-incluir-descuentos');
+            if (resetToggleEl) resetToggleEl.checked = true;
             this.setCreateRouteMode(false);
             const selectorModalEl = document.getElementById('modal-route-mode-selector');
             if (selectorModalEl) selectorModalEl.style.display = 'none';
@@ -3512,20 +3534,24 @@ const supervisorModule = {
     if (reqSeq !== this._cierreCalcSeq) return;
 
     const efectivoInicial = Number(data.capitalAsignadoRemanente !== undefined && data.capitalAsignadoRemanente !== null ? data.capitalAsignadoRemanente : (data.efectivoInicial || 0));
-    const recaudoTotal = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + (data.descuentosRetenidos || 0) + (data.liquidacionesMora || 0)));
+    const incluirDescuentosEnCaja = data.incluirDescuentosEnCaja !== false;
+    const descuentosRetenidos = Number(data.descuentosRetenidos || 0);
+    const descuentosParaCaja = data.descuentosRetenidosEnCaja !== undefined
+      ? Number(data.descuentosRetenidosEnCaja)
+      : (incluirDescuentosEnCaja ? descuentosRetenidos : 0);
+    const recaudoTotal = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + descuentosParaCaja + (data.liquidacionesMora || 0)));
     const prestadoTotal = Number(data.totalDesembolsado !== undefined ? data.totalDesembolsado : ((data.totalPrestado || 0) + (data.desembolsosRenovacion || 0)));
     
-    // Inclusión obligatoria de los rubros de cobro (cuotas individuales + pagos masivos + renovaciones + mora) y descuentos retenidos
+    // Inclusión obligatoria de los rubros de cobro (cuotas individuales + pagos masivos + renovaciones + mora) y descuentos retenidos (si aplica a caja)
     const recaudoCobranza = Number(
       data.recaudoCobranza !== undefined
         ? data.recaudoCobranza
         : (Number(data.totalCobrado !== undefined ? data.totalCobrado : ((data.cuotasNormales || 0) + (data.pagosMasivos || 0))) + Number(data.entradasRenovacion || 0) + Number(data.liquidacionesMora || 0))
     );
     const capitalUtilizado = Number(data.capitalAsignadoUtilizado !== undefined && data.capitalAsignadoUtilizado !== null ? data.capitalAsignadoUtilizado : (recaudoCobranza <= 0 ? prestadoTotal : Math.max(0, prestadoTotal - recaudoCobranza)));
-    const descuentosRetenidos = Number(data.descuentosRetenidos || 0);
     const prestadoConRecaudo = Math.max(0, prestadoTotal - capitalUtilizado);
     const recaudoNetoOperativo = Math.max(0, recaudoCobranza - prestadoConRecaudo);
-    const totalEntregar = data.totalEntregar !== undefined ? Number(data.totalEntregar) : Math.round(recaudoNetoOperativo + descuentosRetenidos);
+    const totalEntregar = data.totalEntregar !== undefined ? Number(data.totalEntregar) : Math.round(recaudoNetoOperativo + descuentosParaCaja);
     const flujoNetoDia = recaudoTotal - prestadoTotal;
 
     if (inicialEl) inicialEl.textContent = `$${efectivoInicial.toLocaleString('es-CO')}`;
@@ -3537,7 +3563,40 @@ const supervisorModule = {
     if (pagosMasivosEl) pagosMasivosEl.textContent = `$${(data.pagosMasivos || 0).toLocaleString('es-CO')}`;
     if (renovInEl) renovInEl.textContent = `$${(data.entradasRenovacion || 0).toLocaleString('es-CO')}`;
     if (liquidacionesMoraEl) liquidacionesMoraEl.textContent = `$${(data.liquidacionesMora || 0).toLocaleString('es-CO')}`;
-    if (retenidosEl) retenidosEl.textContent = `$${(data.descuentosRetenidos || 0).toLocaleString('es-CO')}`;
+
+    const descuentosBadgeEl = document.getElementById('cierre-descuentos-badge');
+    const formulaEntregarEl = document.getElementById('cierre-formula-entregar');
+    const esBonoCobradorTotal = !incluirDescuentosEnCaja && descuentosParaCaja === 0;
+    const esBonoCobradorParcial = !esBonoCobradorTotal && data.tieneDescuentosBonoCobrador === true;
+
+    if (retenidosEl) {
+      if (esBonoCobradorTotal) {
+        retenidosEl.textContent = `$${descuentosRetenidos.toLocaleString('es-CO')}`;
+        retenidosEl.style.color = '#94a3b8';
+      } else if (esBonoCobradorParcial) {
+        retenidosEl.textContent = `$${descuentosParaCaja.toLocaleString('es-CO')} (total $${descuentosRetenidos.toLocaleString('es-CO')})`;
+        retenidosEl.style.color = 'var(--text-primary)';
+      } else {
+        retenidosEl.textContent = `$${descuentosRetenidos.toLocaleString('es-CO')}`;
+        retenidosEl.style.color = 'var(--text-primary)';
+      }
+    }
+    if (descuentosBadgeEl) {
+      if (esBonoCobradorTotal) {
+        descuentosBadgeEl.textContent = '[Bono del cobrador]';
+        descuentosBadgeEl.style.display = 'inline-block';
+      } else if (esBonoCobradorParcial) {
+        descuentosBadgeEl.textContent = '[Parcial: Bono del cobrador]';
+        descuentosBadgeEl.style.display = 'inline-block';
+      } else {
+        descuentosBadgeEl.style.display = 'none';
+      }
+    }
+    if (formulaEntregarEl) {
+      formulaEntregarEl.textContent = esBonoCobradorTotal
+        ? 'Fórmula: Recaudo Neto del Día − Préstamos con Recaudo (Descuentos: Bono del cobrador)'
+        : 'Fórmula: Recaudo Neto del Día + Descuentos Retenidos − Préstamos con Recaudo';
+    }
 
     // Total Prestado y desglose por Fuente de Fondos:
     // 1. Capital Asignado por el Supervisor: Valor nominal total / bruto cubierto con Capital Asignado
@@ -4009,7 +4068,10 @@ const supervisorModule = {
 
     // Caso B: Cierre de Ruta Individual Específica
     const data = await window.BulaPayDB.getCierreCajaDataForRoute(routeId);
-    const recaudo = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + (data.descuentosRetenidos || 0) + (data.liquidacionesMora || 0)));
+    const descuentosParaCaja = data.descuentosRetenidosEnCaja !== undefined
+      ? Number(data.descuentosRetenidosEnCaja)
+      : (data.incluirDescuentosEnCaja === false ? 0 : Number(data.descuentosRetenidos || 0));
+    const recaudo = Number(data.totalRecaudado !== undefined ? data.totalRecaudado : ((data.totalCobrado || 0) + (data.entradasRenovacion || 0) + descuentosParaCaja + (data.liquidacionesMora || 0)));
     const prestado = Number(data.totalDesembolsado !== undefined ? data.totalDesembolsado : (data.totalPrestado + (data.desembolsosRenovacion || 0)));
 
     let confirmRes = false;

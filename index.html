@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9043">
+  <link rel="stylesheet" href="css/style.css?v=9044">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -814,6 +814,20 @@
                 <div class="form-group">
                   <label for="route-margin">Porcentaje (%)</label>
                   <input type="number" id="route-margin" placeholder="Ej. 20" required min="0" value="20">
+                </div>
+              </div>
+
+              <!-- Interruptor: Incluir descuentos iniciales en Cierre de Caja -->
+              <div id="route-discounts-toggle-card" class="route-discounts-toggle-card">
+                <div class="route-discounts-toggle-row">
+                  <div class="route-discounts-toggle-text">
+                    <label for="route-incluir-descuentos" class="route-discounts-toggle-label">¿Incluir descuentos iniciales en tu caja (Cierre de Caja)?</label>
+                    <p id="route-incluir-descuentos-help" class="route-discounts-toggle-help">Los descuentos por papelería/seguro se sumarán al Total Efectivo a Entregar.</p>
+                  </div>
+                  <label class="bulapay-toggle-switch" aria-label="Incluir descuentos iniciales en tu caja">
+                    <input type="checkbox" id="route-incluir-descuentos" checked onchange="if(window.supervisorModule) supervisorModule.updateRouteDiscountsToggleUI()">
+                    <span class="bulapay-toggle-slider"></span>
+                  </label>
                 </div>
               </div>
 
@@ -2456,10 +2470,10 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="js/checkout.js?v=11054"></script>
-  <script src="js/db.js?v=11090"></script>
+  <script src="js/db.js?v=11091"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11094"></script>
+  <script src="js/supervisor.js?v=11095"></script>
   <script src="js/bula_master_tour.js?v=11093"></script>
   <script src="js/agent_v6.js?v=11091"></script>
   <script src="js/bula_agent_sandbox_tour.js?v=11091"></script>
@@ -2722,8 +2736,8 @@
               <span style="color: var(--text-secondary);">↳ Liquidaciones por Mora:</span>
               <strong id="cierre-liquidaciones-mora" style="color: var(--text-primary);">$0</strong>
             </div>
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span style="color: var(--text-secondary);">↳ Descuentos Software / Papelería:</span>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+              <span style="color: var(--text-secondary);">↳ Descuentos Software / Papelería: <span id="cierre-descuentos-badge" style="display: none; margin-left: 0.35rem; font-size: 0.72rem; font-weight: 700; color: #94a3b8; background: rgba(148, 163, 184, 0.16); border: 1px solid rgba(148, 163, 184, 0.3); padding: 0.1rem 0.45rem; border-radius: 999px;">[Bono del cobrador]</span></span>
               <strong id="cierre-descuentos-retenidos" style="color: var(--text-primary);">$0</strong>
             </div>
           </div>
@@ -2770,7 +2784,7 @@
               <span style="font-size: 1.2rem;">🏛️</span>
               <span style="font-size: 1.05rem; font-weight: 800; color: #34d399; text-transform: uppercase; letter-spacing: 0.5px;">TOTAL EFECTIVO A ENTREGAR</span>
             </div>
-            <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 0.2rem;">Fórmula: Recaudo Neto del Día + Descuentos Retenidos − Préstamos con Recaudo</div>
+            <div id="cierre-formula-entregar" style="font-size: 0.75rem; color: #94a3b8; margin-top: 0.2rem;">Fórmula: Recaudo Neto del Día + Descuentos Retenidos − Préstamos con Recaudo</div>
           </div>
           <strong id="cierre-efectivo-entregar" style="color: #34d399; font-size: 1.55rem; font-weight: 900; text-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);">$0</strong>
         </div>
