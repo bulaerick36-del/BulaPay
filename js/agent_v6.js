@@ -518,6 +518,9 @@ const agentModule = {
         if (this._bulaAgentTourActive && this._bulaAgentTourStep === 5) {
           setTimeout(() => this.showBulaAgentTourStep(6), 120);
         }
+        if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onCartonOpened === 'function') {
+          window.bulaAgentSandboxTour.onCartonOpened();
+        }
       });
     }
     const returnFromCarton = () => {
@@ -1798,6 +1801,9 @@ const agentModule = {
       if (this._bulaAgentTourActive && this._bulaAgentTourStep === 3) {
         setTimeout(() => this.showBulaAgentTourStep(4), 140);
       }
+      if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onTabSwitched === 'function') {
+        window.bulaAgentSandboxTour.onTabSwitched('collect');
+      }
     } else {
       if (blockedPanel) blockedPanel.style.display = 'none';
       if (tab === 'history') {
@@ -1809,9 +1815,15 @@ const agentModule = {
         this.historyError.style.display = 'none';
         this.historyPlaceholder.style.display = 'block';
         if (this.inputHistoryCedula) this.inputHistoryCedula.value = '';
+        if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onTabSwitched === 'function') {
+          window.bulaAgentSandboxTour.onTabSwitched('history');
+        }
       } else if (tab === 'register') {
         this.tabRegister.classList.add('active');
         if (this.panelRegister) this.panelRegister.style.setProperty('display', 'block', 'important');
+        if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onTabSwitched === 'function') {
+          window.bulaAgentSandboxTour.onTabSwitched('register');
+        }
         
         // Limpiar Estado Registro
         if (this.formRegisterClient) this.formRegisterClient.reset();
@@ -1841,6 +1853,12 @@ const agentModule = {
   async verificarHistorialCliente(cedula) {
     if (!cedula) {
       alert('⚠️ Por favor ingrese un número de Cédula.');
+      return;
+    }
+
+    // MODO PRÁCTICA (SANDBOX): Cédula 1234567890 solo desde memoria temporal (NUNCA consulta Supabase)
+    if (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(cedula)) {
+      window.bulaAgentSandboxTour.renderSandboxHistory(this);
       return;
     }
 
@@ -2085,6 +2103,10 @@ const agentModule = {
       }
       if (targetRoute && this._activeMigrationRoute && String(targetRoute.id) === String(this._activeMigrationRoute.id)) {
         this._activeMigrationRoute = null;
+      }
+      // Si es una "Nueva Ruta" (es_ruta_migrada === false), activar Tour en Modo Práctica (Sandbox)
+      if (targetRoute && window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.maybeStart === 'function') {
+        window.bulaAgentSandboxTour.maybeStart(targetRoute);
       }
     }
   },
@@ -3546,6 +3568,31 @@ const agentModule = {
     const todayStr = this.getLocalDateString();
 
     try {
+      // MODO PRÁCTICA (SANDBOX): Pago Masivo de la cédula 1234567890 solo en memoria (CERO Supabase / CERO caja real)
+      const isSandboxMass = Boolean(
+        this.currentClient &&
+        (this.currentClient.isSandbox || (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(this.currentClient.cedula)))
+      );
+      if (isSandboxMass && window.bulaAgentSandboxTour) {
+        const updatedRec = window.bulaAgentSandboxTour.recordSandboxPayment(0, uniqueInstallments.map(x => Number(x.number)));
+        this.selectedInstallments = [];
+        if (this.massPaymentSwitch) this.massPaymentSwitch.checked = false;
+        this.isMassPaymentMode = false;
+        this.updateMassPaymentButtonsUI();
+        if (updatedRec) window.bulaAgentSandboxTour.refreshSandboxCartonView(this, updatedRec);
+        if (typeof Swal !== 'undefined') {
+          Swal.fire({
+            icon: 'success',
+            title: '🧪 Pago Masivo de Práctica',
+            text: `Se simularon ${uniqueInstallments.length} cuota(s) en memoria temporal. No afectó tu caja real.`,
+            confirmButtonColor: '#10b981',
+            background: '#0b132b',
+            color: '#ffffff'
+          });
+        }
+        return;
+      }
+
       // Deshabilitar botón inmediatamente para prevenir doble clic
       if (this.btnProcessMassPayment) {
         this.btnProcessMassPayment.disabled = true;
@@ -5210,6 +5257,12 @@ const agentModule = {
       return;
     }
 
+    // MODO PRÁCTICA (SANDBOX): Cédula 1234567890 se lee SOLO desde memoria temporal (con auto-limpieza 5 min)
+    if (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(cedula)) {
+      window.bulaAgentSandboxTour.renderSandboxInCobrar(this);
+      return;
+    }
+
     try {
       const supabase = await window.BulaPayDB.initSupabase();
       const currentUser = window.BulaPayDB.getCurrentUser();
@@ -5650,13 +5703,17 @@ const agentModule = {
   },
 
   async handleInvoiceRequest() {
-    if (await this.isRouteClosed()) {
+    const isSandboxClient = Boolean(
+      this.currentClient &&
+      (this.currentClient.isSandbox || (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(this.currentClient.cedula)))
+    );
+    if (!isSandboxClient && await this.isRouteClosed()) {
       alert('Operación denegada: La ruta se encuentra cerrada. Horario: Lunes a Sábado, 6 AM - 6 PM.');
       return;
     }
     if (!this.currentClient) return;
 
-    if (this.hasPaidRecordToday && !this.hasPendingArrearsOrToday) {
+    if (!isSandboxClient && this.hasPaidRecordToday && !this.hasPendingArrearsOrToday) {
       alert(this.DAILY_LIMIT_BLOCKED_MSG);
       return;
     }
@@ -5706,6 +5763,18 @@ const agentModule = {
       const amount = parseFloat(this.inputCobroAmount.value);
       const currentUser = window.BulaPayDB.getCurrentUser() || { name: 'Juan Pérez' };
       const cedulaStr = String(this.currentClient.cedula || '').trim();
+
+      // MODO PRÁCTICA (SANDBOX): Cobro simulado solo en memoria temporal (NUNCA toca Supabase ni caja real)
+      if (this.currentClient.isSandbox || (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(cedulaStr))) {
+        const updatedRec = window.bulaAgentSandboxTour ? window.bulaAgentSandboxTour.recordSandboxPayment(amount) : null;
+        if (this.cobroInvoiceModal) this.cobroInvoiceModal.style.display = 'none';
+        if (updatedRec && window.bulaAgentSandboxTour) {
+          window.bulaAgentSandboxTour.refreshSandboxCartonView(this, updatedRec);
+          window.bulaAgentSandboxTour.onSandboxQuickPaymentDone();
+        }
+        return;
+      }
+
       const supabase = await window.BulaPayDB.initSupabase();
 
       const isValidUuid = (str) => typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(str).trim());
@@ -6835,15 +6904,6 @@ const agentModule = {
         }
       }
 
-      if (await this.isRouteClosed()) {
-        if (typeof Swal !== 'undefined') {
-          Swal.fire('Ruta Cerrada', 'Operación denegada: La ruta se encuentra cerrada. Horario: Lunes a Sábado, 6 AM - 6 PM.', 'warning');
-        } else {
-          alert('Operación denegada: La ruta se encuentra cerrada. Horario: Lunes a Sábado, 6 AM - 6 PM.');
-        }
-        return;
-      }
-
       const nameEl = document.getElementById('new-client-name');
       const cedulaEl = document.getElementById('new-client-cedula');
       const phoneEl = document.getElementById('new-client-phone');
@@ -6862,6 +6922,44 @@ const agentModule = {
       const cityVal = cityEl ? cityEl.value : '';
       const city = department ? `${department} - ${cityVal}` : cityVal;
       const zone = zoneEl ? zoneEl.value.trim() : '';
+
+      // MODO PRÁCTICA (SANDBOX): Cédula 1234567890 se guarda SOLO en memoria temporal (5 min)
+      // NUNCA escribe en Supabase ni descuenta capital real ni bloquea por horario de ruta.
+      if (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(cedula)) {
+        const capNum = parseFloat(String(capitalEl ? capitalEl.value : '100000').replace(/\D/g, '')) || 100000;
+        const intEl = document.getElementById('new-client-interest-percent');
+        const intNum = intEl ? (parseFloat(intEl.value) || 20) : 20;
+        const debtNum = parseFloat(String(debtEl ? debtEl.value : '').replace(/\D/g, '')) || Math.round(capNum * (1 + intNum / 100));
+        const instCount = parseInt(installmentsEl ? installmentsEl.value : '20', 10) || 20;
+
+        window.bulaAgentSandboxTour.createSandboxClient({
+          name: name || 'Cliente de Práctica',
+          phone: phone || '3000000000',
+          city,
+          zone,
+          capital: capNum,
+          interestPercent: intNum,
+          totalDebt: debtNum,
+          installmentsCount: instCount
+        });
+
+        if (this.formRegisterClient) this.formRegisterClient.reset();
+        if (window.bulaAgentSandboxTour.active) {
+          window.bulaAgentSandboxTour.onSandboxClientRegistered();
+        } else {
+          alert('🧪 Cliente de práctica (1234567890) guardado solo en memoria local por 5 minutos.\n\nNo se descontó nada de tu capital real ni se guardó en Supabase.');
+        }
+        return;
+      }
+
+      if (await this.isRouteClosed()) {
+        if (typeof Swal !== 'undefined') {
+          Swal.fire('Ruta Cerrada', 'Operación denegada: La ruta se encuentra cerrada. Horario: Lunes a Sábado, 6 AM - 6 PM.', 'warning');
+        } else {
+          alert('Operación denegada: La ruta se encuentra cerrada. Horario: Lunes a Sábado, 6 AM - 6 PM.');
+        }
+        return;
+      }
 
       if (!name || !cedula || !phone) {
         if (typeof Swal !== 'undefined') {
@@ -8625,6 +8723,9 @@ const agentModule = {
 
     content.innerHTML = '<p style="text-align: center; color: var(--text-muted); font-size: 0.8rem; padding: 1rem;">Cargando clientes...</p>';
     modal.style.display = 'flex';
+    if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onRouteTrackingOpened === 'function') {
+      window.bulaAgentSandboxTour.onRouteTrackingOpened();
+    }
 
     try {
       const currentUser = window.BulaPayDB.getCurrentUser();
