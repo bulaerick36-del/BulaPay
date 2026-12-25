@@ -7421,7 +7421,19 @@ body:has(#drawer-main-menu.active) {
   align-items: center;
   justify-content: center;
   padding: 16px;
+  padding-bottom: calc(85px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
   box-sizing: border-box;
+}
+
+.route-mode-modal-stack {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  margin: auto 0;
 }
 
 .route-mode-modal-card {
@@ -7642,14 +7654,51 @@ body:has(#drawer-main-menu.active) {
 #modal-route-mode-selector.bula-tour-step2-active {
   background: rgba(0, 0, 0, 0.72) !important;
   align-items: flex-start !important;
-  padding-top: max(18px, env(safe-area-inset-top, 18px)) !important;
+  padding: max(12px, env(safe-area-inset-top, 12px)) 12px calc(92px + env(safe-area-inset-bottom, 0px)) !important;
   overflow-y: auto !important;
 }
 
 #modal-route-mode-selector.bula-tour-step2-active .route-mode-modal-card {
   border: 2px solid #10b981 !important;
-  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.3), 0 22px 48px rgba(0, 0, 0, 0.45) !important;
-  margin-bottom: 190px;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.3), 0 18px 40px rgba(0, 0, 0, 0.45) !important;
+  padding: 15px 16px;
+}
+
+#modal-route-mode-selector.bula-tour-step2-active .route-mode-modal-subtitle {
+  margin-bottom: 10px;
+  font-size: 0.8rem;
+}
+
+#modal-route-mode-selector.bula-tour-step2-active .route-mode-option {
+  padding: 10px 12px;
+}
+
+.bula-tour-step2-slot {
+  margin-top: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  animation: bulaFloatIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bula-tour-step2-slot .bula-tour-pointer {
+  display: block;
+  text-align: center;
+  margin: 0 0 4px 0;
+  font-size: 1.35rem;
+}
+
+.bula-tour-step2-slot .bula-tour-avatar {
+  width: 68px;
+  height: 76px;
+}
+
+.bula-tour-step2-slot .bula-tour-bubble {
+  padding: 10px 12px;
+}
+
+.bula-tour-step2-slot .bula-tour-message {
+  font-size: 0.8rem;
+  margin-bottom: 8px;
 }
 
 .bula-tour-widget {
@@ -7662,10 +7711,14 @@ body:has(#drawer-main-menu.active) {
 }
 
 .bula-tour-widget.bula-tour-mode-bottom {
-  left: 50% !important;
+  left: 12px !important;
+  right: 12px !important;
   top: auto !important;
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
-  transform: translateX(-50%);
+  bottom: calc(85px + env(safe-area-inset-bottom, 0px)) !important;
+  width: auto !important;
+  max-width: 420px;
+  margin: 0 auto;
+  transform: none !important;
 }
 
 @keyframes bulaFloatIn {

@@ -819,6 +819,7 @@ const supervisorModule = {
   hideBulaTourUI() {
     const backdrop = document.getElementById('bula-tour-backdrop');
     const widget = document.getElementById('bula-tour-widget');
+    const step2Slot = document.getElementById('bula-tour-step2-slot');
     const step3Slot = document.getElementById('bula-tour-step3-slot');
     const btnCreate = document.getElementById('btn-route-tab-create');
     const selectorModal = document.getElementById('modal-route-mode-selector');
@@ -828,6 +829,10 @@ const supervisorModule = {
     if (widget) {
       widget.style.display = 'none';
       widget.classList.remove('bula-tour-mode-bottom');
+    }
+    if (step2Slot) {
+      step2Slot.style.display = 'none';
+      step2Slot.innerHTML = '';
     }
     if (step3Slot) {
       step3Slot.style.display = 'none';
@@ -956,25 +961,37 @@ const supervisorModule = {
       return;
     }
 
-    // PASO 2: Spotlight en el selector "Nueva Ruta" vs "Migrar Ruta"
+    // PASO 2: Spotlight en el selector "Nueva Ruta" vs "Migrar Ruta" con Bula 100% visible justo debajo del modal
     if (stepNumber === 2) {
       const selectorModal = document.getElementById('modal-route-mode-selector');
-      if (!selectorModal || !widget) return;
+      const step2Slot = document.getElementById('bula-tour-step2-slot');
+      if (!selectorModal) return;
 
+      if (viewSup) viewSup.classList.add('bula-tour-spotlight-on');
       selectorModal.classList.add('bula-tour-step2-active');
-      if (stepPill) stepPill.textContent = 'Paso 2 de 4';
-      if (msgEl) {
-        msgEl.innerHTML = 'Elige según tu caso: pulsa <strong>Migrar Ruta</strong> si ya tienes datos y clientes en la calle, o <strong>Nueva Ruta</strong> si vas a empezar una ruta desde cero.';
-      }
-      if (btnUnderstood) btnUnderstood.style.display = 'none';
-      if (pointer) {
-        pointer.textContent = '👆';
-        pointer.style.display = 'inline-flex';
-        pointer.style.marginLeft = '45%';
-      }
 
-      widget.classList.add('bula-tour-mode-bottom');
-      widget.style.display = 'block';
+      if (step2Slot) {
+        step2Slot.innerHTML = `
+          <div class="bula-tour-pointer" aria-hidden="true">👆</div>
+          <div class="bula-tour-card">
+            <div class="bula-tour-avatar" aria-hidden="true">${this.getBulaMascotSvg()}</div>
+            <div class="bula-tour-bubble">
+              <div class="bula-tour-bubble-top">
+                <span class="bula-tour-name-badge">🛵 Bula · Guía BulaPay</span>
+                <span class="bula-tour-step-pill">Paso 2 de 4</span>
+              </div>
+              <p class="bula-tour-message">
+                Elige según tu caso: pulsa <strong>Migrar Ruta</strong> si ya tienes datos y clientes en la calle, o <strong>Nueva Ruta</strong> si vas a empezar una ruta desde cero.
+              </p>
+              <div class="bula-tour-actions">
+                <button type="button" class="bula-tour-btn-skip" onclick="if(window.supervisorModule) supervisorModule.skipBulaTour();">Omitir guía</button>
+              </div>
+            </div>
+          </div>
+        `;
+        step2Slot.style.display = 'block';
+        selectorModal.scrollTop = 0;
+      }
       return;
     }
 
@@ -1531,13 +1548,17 @@ const supervisorModule = {
                 }
                 this.completeBulaTour();
               } else {
-                alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+                await alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
               }
             }
             
-            // Resetear formulario, modo migración y dejar solo un agente
+            // Resetear formulario, modo migración, cerrar panel/modal y volver a la vista principal de #supervisor
             this.formCreateRoute.reset();
             this.setCreateRouteMode(false);
+            const selectorModalEl = document.getElementById('modal-route-mode-selector');
+            if (selectorModalEl) selectorModalEl.style.display = 'none';
+            document.body.classList.remove('supervisor-route-input-focused');
+            this._activeCreateRouteField = null;
             document.getElementById('route-agents-list').innerHTML = `
               <div class="agent-fields-group" style="background: rgba(255,255,255,0.01); border: 1px solid var(--border-color); border-radius: 8px; padding: 0.75rem; margin-bottom: 0.75rem;">
                 <h5 style="color: var(--text-secondary); font-size: 0.75rem; margin-bottom: 0.5rem;">Agente Principal</h5>
@@ -1562,8 +1583,12 @@ const supervisorModule = {
               </div>
             `;
 
+            await this.setRouteActionPanel(null);
             await this.renderDashboard();
             await this.initMapRouteFilter();
+            try {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            } catch (_) {}
           } catch (err) {
             console.error(err);
             const errorMsg = err.message || err.details || JSON.stringify(err);

@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9038">
+  <link rel="stylesheet" href="css/style.css?v=9039">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -856,30 +856,34 @@
 
           <!-- Modal Selector: Nueva Ruta vs Migrar Ruta -->
           <div id="modal-route-mode-selector" class="route-mode-modal-overlay" style="display: none;" onclick="if(event.target === this && window.supervisorModule) supervisorModule.closeRouteModeSelectorModal();">
-            <div class="route-mode-modal-card" role="dialog" aria-modal="true" aria-labelledby="route-mode-modal-title" onclick="event.stopPropagation();">
-              <div class="route-mode-modal-header">
-                <h3 id="route-mode-modal-title">¿Cómo deseas crear esta ruta?</h3>
-                <button type="button" class="route-mode-modal-close" onclick="if(window.supervisorModule) supervisorModule.closeRouteModeSelectorModal();" aria-label="Cerrar selector">✕</button>
+            <div class="route-mode-modal-stack" onclick="event.stopPropagation();">
+              <div class="route-mode-modal-card" role="dialog" aria-modal="true" aria-labelledby="route-mode-modal-title">
+                <div class="route-mode-modal-header">
+                  <h3 id="route-mode-modal-title">¿Cómo deseas crear esta ruta?</h3>
+                  <button type="button" class="route-mode-modal-close" onclick="if(window.supervisorModule) supervisorModule.closeRouteModeSelectorModal();" aria-label="Cerrar selector">✕</button>
+                </div>
+                <p class="route-mode-modal-subtitle">Selecciona si vas a iniciar una ruta nueva desde cero o migrar una ruta que ya está operando.</p>
+                <div class="route-mode-options">
+                  <button type="button" id="btn-select-route-new" class="route-mode-option route-mode-option--new" onclick="if(window.supervisorModule) supervisorModule.openCreateRouteWithMode('new');">
+                    <span class="route-mode-option-icon" aria-hidden="true">🚀</span>
+                    <span class="route-mode-option-body">
+                      <strong>Nueva Ruta</strong>
+                      <small>Abre el formulario normal con capital operativo real asignado al agente.</small>
+                    </span>
+                    <span class="route-mode-option-arrow" aria-hidden="true">›</span>
+                  </button>
+                  <button type="button" id="btn-select-route-migrate" class="route-mode-option route-mode-option--migrate" onclick="if(window.supervisorModule) supervisorModule.openCreateRouteWithMode('migrate');">
+                    <span class="route-mode-option-icon" aria-hidden="true">📦</span>
+                    <span class="route-mode-option-body">
+                      <strong>Migrar Ruta</strong>
+                      <small>Registra una ruta existente con capital opcional solo de referencia (no suma a la caja operativa).</small>
+                    </span>
+                    <span class="route-mode-option-arrow" aria-hidden="true">›</span>
+                  </button>
+                </div>
               </div>
-              <p class="route-mode-modal-subtitle">Selecciona si vas a iniciar una ruta nueva desde cero o migrar una ruta que ya está operando.</p>
-              <div class="route-mode-options">
-                <button type="button" id="btn-select-route-new" class="route-mode-option route-mode-option--new" onclick="if(window.supervisorModule) supervisorModule.openCreateRouteWithMode('new');">
-                  <span class="route-mode-option-icon" aria-hidden="true">🚀</span>
-                  <span class="route-mode-option-body">
-                    <strong>Nueva Ruta</strong>
-                    <small>Abre el formulario normal con capital operativo real asignado al agente.</small>
-                  </span>
-                  <span class="route-mode-option-arrow" aria-hidden="true">›</span>
-                </button>
-                <button type="button" id="btn-select-route-migrate" class="route-mode-option route-mode-option--migrate" onclick="if(window.supervisorModule) supervisorModule.openCreateRouteWithMode('migrate');">
-                  <span class="route-mode-option-icon" aria-hidden="true">📦</span>
-                  <span class="route-mode-option-body">
-                    <strong>Migrar Ruta</strong>
-                    <small>Registra una ruta existente con capital opcional solo de referencia (no suma a la caja operativa).</small>
-                  </span>
-                  <span class="route-mode-option-arrow" aria-hidden="true">›</span>
-                </button>
-              </div>
+              <!-- Slot integrado del Paso 2 de Bula (siempre 100% visible justo debajo del modal en móvil) -->
+              <div id="bula-tour-step2-slot" class="bula-tour-step2-slot" style="display: none;"></div>
             </div>
           </div>
 
@@ -2447,7 +2451,7 @@
   <script src="js/db.js?v=11088"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11087"></script>
+  <script src="js/supervisor.js?v=11088"></script>
   <script src="js/agent_v6.js?v=11085"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
