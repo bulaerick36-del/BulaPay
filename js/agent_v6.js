@@ -953,7 +953,13 @@ const agentModule = {
       resultsDiv.style.display = 'none';
       
       try {
-        const client = await window.BulaPayDB.getGlobalClientByCedula(cedula);
+        const cleanGlobalCedula = String(cedula || '').replace(/[\s-]/g, '').trim();
+        let client = null;
+        if (cleanGlobalCedula === '1234567890' && window.bulaAgentSandboxTour) {
+          client = window.bulaAgentSandboxTour.getSandboxClient();
+        } else {
+          client = await window.BulaPayDB.getGlobalClientByCedula(cedula);
+        }
         if (!client) {
           statusDiv.textContent = '❌ Cliente no encontrado.';
           return;
@@ -1030,6 +1036,14 @@ const agentModule = {
               (st, el) => this.handleCartonPayment(st, el),
               []
             );
+          } else if (this.currentClient.isSandbox || String(this.currentClient.cedula || '').trim() === '1234567890') {
+            const sbRec = window.bulaAgentSandboxTour ? window.bulaAgentSandboxTour.getSandboxClient() : null;
+            if (sbRec) {
+              const dailyStatusList = window.bulaAgentSandboxTour.buildSandboxDailyStatusList(sbRec);
+              this._lastCobroPayments = (sbRec.payments || []).slice();
+              this._lastCobroDailyStatus = dailyStatusList;
+              window.BulaPayDB.renderOverdueDaysList(this.cobroOverdueDaysList, dailyStatusList, (st, el) => this.handleCartonPayment(st, el), []);
+            }
           } else {
             window.BulaPayDB.getPaymentsByClient(this.currentClient, this.currentClient?.carton_id || this.currentClient?.id).then(payments => {
               const dailyStatusList = window.BulaPayDB.getDailyPaymentStatus(this.currentClient, payments);
@@ -1851,13 +1865,17 @@ const agentModule = {
   },
 
   async verificarHistorialCliente(cedula) {
-    if (!cedula) {
+    const rawHistCedula = (cedula !== null && cedula !== undefined && String(cedula).trim() !== '')
+      ? String(cedula)
+      : ((this.inputHistoryCedula && this.inputHistoryCedula.value) || (document.getElementById('agent-history-cedula') ? document.getElementById('agent-history-cedula').value : ''));
+    const cedulaClean = String(rawHistCedula || '').replace(/[\s-]/g, '').trim();
+    if (!cedulaClean) {
       alert('⚠️ Por favor ingrese un número de Cédula.');
       return;
     }
 
     // MODO PRÁCTICA (SANDBOX): Cédula 1234567890 solo desde memoria temporal (NUNCA consulta Supabase)
-    if (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(cedula)) {
+    if (cedulaClean === '1234567890' && window.bulaAgentSandboxTour) {
       window.bulaAgentSandboxTour.renderSandboxHistory(this);
       return;
     }
@@ -2673,8 +2691,11 @@ const agentModule = {
       ''
     ).trim();
 
-    // Obtener los pagos reales desde Supabase filtrados por carton_id / credit_id
-    const rawPayments = await window.BulaPayDB.getPaymentsByClient(client, activeCartonIdStr || null);
+    // MODO PRÁCTICA (SANDBOX): Leer pagos solo de memoria temporal para 1234567890 (CERO Supabase)
+    const isSandboxGrid = Boolean(client.isSandbox || String(cedula).replace(/[\s-]/g, '').trim() === '1234567890');
+    const rawPayments = isSandboxGrid
+      ? ((window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.getSandboxClient()?.payments) || [])
+      : await window.BulaPayDB.getPaymentsByClient(client, activeCartonIdStr || null);
     const payments = (rawPayments || []).filter(p => {
       if (p.liquidado === true || p.liquidado === 'true') return false;
       const pId = String(p.id || '').trim();
@@ -5249,16 +5270,19 @@ const agentModule = {
 
   async searchClient(forcedCedula = null, options = {}) {
     const isInternalRefresh = Boolean(options && options.isInternalRefresh);
-    const cedula = (forcedCedula !== null && forcedCedula !== undefined) 
-      ? String(forcedCedula).trim() 
-      : (this.inputSearchCedula ? this.inputSearchCedula.value.trim() : '');
-    if (!cedula) {
+    const liveSearchInput = this.inputSearchCedula || document.getElementById('cobrar-search-input');
+    const rawCedula = (forcedCedula !== null && forcedCedula !== undefined)
+      ? String(forcedCedula)
+      : (liveSearchInput ? liveSearchInput.value : '');
+    const cedula = String(rawCedula || '').trim();
+    const cedulaCleanInput = cedula.replace(/[\s-]/g, '').trim();
+    if (!cedulaCleanInput) {
       alert('⚠️ Por favor ingrese un número de Cédula.');
       return;
     }
 
-    // MODO PRÁCTICA (SANDBOX): Cédula 1234567890 se lee SOLO desde memoria temporal (con auto-limpieza 5 min)
-    if (window.bulaAgentSandboxTour && window.bulaAgentSandboxTour.isSandboxCedula(cedula)) {
+    // MODO PRÁCTICA (SANDBOX): Interceptar '1234567890' ANTES de consultar Supabase
+    if (cedulaCleanInput === '1234567890' && window.bulaAgentSandboxTour) {
       window.bulaAgentSandboxTour.renderSandboxInCobrar(this);
       return;
     }
@@ -6075,6 +6099,23 @@ const agentModule = {
     if (!this.currentClient) return;
 
     const amountToPay = Math.min(Number(this.currentClient.installmentAmount), Number(this.currentClient.outstanding));
+
+    // MODO PRÁCTICA (SANDBOX): Pago individual de cuota en cartón solo en memoria (CERO Supabase)
+    const isSandboxCartonClick = Boolean(
+      this.currentClient.isSandbox ||
+      String(this.currentClient.cedula || '').replace(/[\s-]/g, '').trim() === '1234567890'
+    );
+    if (!this.isMassPaymentMode && isSandboxCartonClick && window.bulaAgentSandboxTour) {
+      if (status && status.hasPaid) return;
+      const dayNum = Number(status && (status.dayNumber || status.number || 0));
+      if (dayNum > 0) {
+        const updatedRec = window.bulaAgentSandboxTour.recordSandboxPayment(amountToPay, [dayNum]);
+        if (updatedRec) {
+          window.bulaAgentSandboxTour.refreshSandboxCartonView(this, updatedRec);
+        }
+      }
+      return;
+    }
 
     // Modo Pago Masivo: selección instantánea en memoria (0ms, sin llamadas a red por clic)
     if (this.isMassPaymentMode) {

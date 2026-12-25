@@ -112,6 +112,7 @@ const bulaAgentSandboxTour = {
     }
     try {
       localStorage.removeItem(this._getSandboxStorageKey());
+      localStorage.removeItem('bula_sandbox_client_1234567890');
       localStorage.removeItem('bula_sandbox_client_default');
     } catch (_) {}
   },
@@ -132,10 +133,16 @@ const bulaAgentSandboxTour = {
       return this._memoryClient;
     }
     try {
-      const raw = localStorage.getItem(this._getSandboxStorageKey());
-      if (raw) {
+      const keysToCheck = [
+        this._getSandboxStorageKey(),
+        'bula_sandbox_client_1234567890',
+        'bula_sandbox_client_default'
+      ];
+      for (const k of keysToCheck) {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.cedula === this.SANDBOX_CEDULA) {
+        if (parsed && String(parsed.cedula || '').trim() === this.SANDBOX_CEDULA) {
           this._memoryClient = parsed;
           return parsed;
         }
@@ -147,7 +154,9 @@ const bulaAgentSandboxTour = {
   _persistSandboxClient(record) {
     this._memoryClient = record;
     try {
-      localStorage.setItem(this._getSandboxStorageKey(), JSON.stringify(record));
+      const serialized = JSON.stringify(record);
+      localStorage.setItem(this._getSandboxStorageKey(), serialized);
+      localStorage.setItem('bula_sandbox_client_1234567890', serialized);
     } catch (_) {}
     if (record && record.expiresAt) {
       this._scheduleExpiryTimer(record.expiresAt);
@@ -299,14 +308,21 @@ const bulaAgentSandboxTour = {
       }
       const dateStr = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
       const paidRec = paidMap.get(i);
+      const isPaid = Boolean(paidRec);
       list.push({
+        dayNumber: i,
         number: i,
         day: i,
+        dateStr: dateStr,
         date: dateStr,
         expectedAmount: instAmount,
         amount: paidRec ? Number(paidRec.amount || instAmount) : instAmount,
-        paid: Boolean(paidRec),
-        status: paidRec ? 'Pagado' : 'Pendiente',
+        hasPaid: isPaid,
+        paid: isPaid,
+        isMigrated: false,
+        isOverdue: false,
+        isFuture: i > 1,
+        status: isPaid ? 'Pagado' : 'Pendiente',
         isToday: i === 1,
         isSandbox: true
       });
@@ -328,10 +344,13 @@ const bulaAgentSandboxTour = {
       return false;
     }
 
-    agentMod.currentClient = { ...rec, isSandbox: true };
+    const sandboxClient = { ...rec, isSandbox: true };
+    agentMod.currentClient = sandboxClient;
     const dailyStatusList = this.buildSandboxDailyStatusList(rec);
-    agentMod._lastCobroPayments = rec.payments.slice();
+    agentMod._lastCobroPayments = (rec.payments || []).slice();
     agentMod._lastCobroDailyStatus = dailyStatusList;
+    agentMod.hasPaidRecordToday = false;
+    agentMod.hasPendingArrearsOrToday = Number(rec.outstanding) > 0;
 
     if (agentMod.searchPlaceholder) agentMod.searchPlaceholder.style.display = 'none';
     if (agentMod.searchError) agentMod.searchError.style.display = 'none';
@@ -350,10 +369,12 @@ const bulaAgentSandboxTour = {
     if (agentMod.inputCobroAmount) {
       agentMod.inputCobroAmount.value = Math.min(Number(rec.installmentAmount), Math.max(0, Number(rec.outstanding)));
     }
-    if (agentMod.btnCobroInvoice) {
-      agentMod.btnCobroInvoice.disabled = Number(rec.outstanding) <= 0;
-      agentMod.btnCobroInvoice.style.opacity = Number(rec.outstanding) <= 0 ? '0.5' : '1';
-      agentMod.btnCobroInvoice.style.cursor = Number(rec.outstanding) <= 0 ? 'not-allowed' : 'pointer';
+
+    // Reutilizar el mismo renderizador de estado de tarjeta que los clientes reales
+    if (typeof agentMod.updateCobroViewState === 'function') {
+      try {
+        agentMod.updateCobroViewState(sandboxClient, dailyStatusList);
+      } catch (_) {}
     }
 
     const hideIds = ['cobro-liquidated-banner', 'cobro-blacklist-banner', 'cobro-overdue-banner'];
@@ -364,16 +385,18 @@ const bulaAgentSandboxTour = {
     const formFields = document.getElementById('cobro-form-fields');
     if (formFields) formFields.style.display = 'block';
 
+    if (agentMod.btnCobroInvoice) {
+      agentMod.btnCobroInvoice.disabled = Number(rec.outstanding) <= 0;
+      agentMod.btnCobroInvoice.style.opacity = Number(rec.outstanding) <= 0 ? '0.5' : '1';
+      agentMod.btnCobroInvoice.style.cursor = Number(rec.outstanding) <= 0 ? 'not-allowed' : 'pointer';
+    }
+
     if (agentMod.cobroOverdueDaysList && window.BulaPayDB && typeof window.BulaPayDB.renderOverdueDaysList === 'function') {
       try {
         window.BulaPayDB.renderOverdueDaysList(
           agentMod.cobroOverdueDaysList,
           dailyStatusList,
-          (status) => {
-            if (!status || status.paid) return;
-            const updated = this.recordSandboxPayment(status.expectedAmount || rec.installmentAmount, [status.number]);
-            if (updated) this.refreshSandboxCartonView(agentMod, updated);
-          }
+          (status, badgeEl) => agentMod.handleCartonPayment(status, badgeEl)
         );
       } catch (e) {
         console.warn('Aviso renderizando cartón sandbox:', e);
@@ -388,10 +411,13 @@ const bulaAgentSandboxTour = {
 
   refreshSandboxCartonView(agentMod, updatedRec) {
     if (!updatedRec) return;
-    agentMod.currentClient = { ...updatedRec, isSandbox: true };
+    const sandboxClient = { ...updatedRec, isSandbox: true };
+    agentMod.currentClient = sandboxClient;
     const dailyStatusList = this.buildSandboxDailyStatusList(updatedRec);
-    agentMod._lastCobroPayments = updatedRec.payments.slice();
+    agentMod._lastCobroPayments = (updatedRec.payments || []).slice();
     agentMod._lastCobroDailyStatus = dailyStatusList;
+    agentMod.hasPaidRecordToday = false;
+    agentMod.hasPendingArrearsOrToday = Number(updatedRec.outstanding) > 0;
 
     if (agentMod.cobroClientOutstanding) {
       agentMod.cobroClientOutstanding.textContent = `$${Number(updatedRec.outstanding).toLocaleString('es-CO')}`;
@@ -399,16 +425,18 @@ const bulaAgentSandboxTour = {
     if (agentMod.inputCobroAmount) {
       agentMod.inputCobroAmount.value = Math.min(Number(updatedRec.installmentAmount), Math.max(0, Number(updatedRec.outstanding)));
     }
+    if (typeof agentMod.updateCobroViewState === 'function') {
+      try {
+        agentMod.updateCobroViewState(sandboxClient, dailyStatusList);
+      } catch (_) {}
+    }
     if (agentMod.cobroOverdueDaysList && window.BulaPayDB && typeof window.BulaPayDB.renderOverdueDaysList === 'function') {
       try {
         window.BulaPayDB.renderOverdueDaysList(
           agentMod.cobroOverdueDaysList,
           dailyStatusList,
-          (status) => {
-            if (!status || status.paid) return;
-            const nxt = this.recordSandboxPayment(status.expectedAmount || updatedRec.installmentAmount, [status.number]);
-            if (nxt) this.refreshSandboxCartonView(agentMod, nxt);
-          }
+          (status, badgeEl) => agentMod.handleCartonPayment(status, badgeEl),
+          (agentMod.selectedInstallments || []).map(x => Number(x.number))
         );
       } catch (_) {}
     }
