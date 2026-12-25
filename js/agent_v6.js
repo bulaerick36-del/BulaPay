@@ -375,6 +375,7 @@ const agentModule = {
     await this.updateRouteTracking();
     this.initGeography();
     this.initCalculator();
+    await this.applyRouteInitialDiscountsVisibility(true);
     await this.populateAgentSelector();
 
     // Geolocalización y monitoreo constante en tiempo real (cada 30 segundos con watchPosition)
@@ -1844,6 +1845,7 @@ const agentModule = {
         
         // Limpiar Estado Registro
         if (this.formRegisterClient) this.formRegisterClient.reset();
+        this.applyRouteInitialDiscountsVisibility(true);
 
         // Conectar indicador de caja en tiempo real con el estado global de la caja
         this.updateRegisterPanelCashIndicator(true);
@@ -7181,7 +7183,13 @@ const agentModule = {
       }
 
       const isRenov = !!this.isRenewalMode;
-      const applyDiscount = document.getElementById('new-client-apply-discount')?.checked;
+      const routeAllowsInitialDiscounts = isIndependentAgent
+        ? true
+        : !(
+            (preFetchedRoute && (preFetchedRoute.incluir_descuentos_en_caja === false || preFetchedRoute.incluir_descuentos_en_caja === 'false')) ||
+            this._routeAllowsInitialDiscounts === false
+          );
+      const applyDiscount = routeAllowsInitialDiscounts && Boolean(document.getElementById('new-client-apply-discount')?.checked);
       const discountAmountInput = document.getElementById('new-client-discount-amount');
       let discountAmount = 0;
       let discountReason = null;
@@ -7191,22 +7199,26 @@ const agentModule = {
 
       if (this.isRenewalMode) {
         // v181: En modo renovación, otrVal (saldo_anterior / rollover_amount) se inyecta exclusivamente en la casilla inferior.
-        // discountAmount toma el monto del descuento general del campo superior (si existe).
+        // discountAmount toma el monto del descuento general del campo superior (si existe y la ruta permite descuentos iniciales).
         otrVal = Math.round(Number(this.currentRenewalOutstanding || 0));
-        discountAmount = (applyDiscount && typeof discountAmountInput !== 'undefined' && discountAmountInput) ? Math.round(parseFloat(discountAmountInput.value.replace(/\./g, '') || '0') || 0) : 0;
+        discountAmount = (routeAllowsInitialDiscounts && applyDiscount && typeof discountAmountInput !== 'undefined' && discountAmountInput)
+          ? Math.round(parseFloat(discountAmountInput.value.replace(/\./g, '') || '0') || 0)
+          : 0;
 
         let reasons = ['Saldo Cartón Anterior (Renovación)'];
-        if (document.getElementById('new-client-discount-reason-seguro')?.checked) {
-          segVal = 4000;
-          reasons.push('Seguro');
-        }
-        if (document.getElementById('new-client-discount-reason-papeleria')?.checked) {
-          papVal = 4000;
-          reasons.push('Papelería / Software');
-        }
-        if (document.getElementById('new-client-discount-reason-otro-concepto')?.checked) {
-          const concText = document.getElementById('new-client-discount-reason-otro-concepto-text')?.value.trim() || 'Otro Motivo';
-          reasons.push(concText);
+        if (routeAllowsInitialDiscounts) {
+          if (document.getElementById('new-client-discount-reason-seguro')?.checked) {
+            segVal = 4000;
+            reasons.push('Seguro');
+          }
+          if (document.getElementById('new-client-discount-reason-papeleria')?.checked) {
+            papVal = 4000;
+            reasons.push('Papelería / Software');
+          }
+          if (document.getElementById('new-client-discount-reason-otro-concepto')?.checked) {
+            const concText = document.getElementById('new-client-discount-reason-otro-concepto-text')?.value.trim() || 'Otro Motivo';
+            reasons.push(concText);
+          }
         }
         discountReason = reasons.join(', ');
       } else if (applyDiscount) {
@@ -7985,6 +7997,104 @@ const agentModule = {
         discountAmountInput.removeAttribute('title');
       }
     }
+    this._syncInitialDiscountSectionDOM(this._routeAllowsInitialDiscounts !== false);
+  },
+
+  _syncInitialDiscountSectionDOM(allowsDiscounts = true) {
+    const allowed = allowsDiscounts !== false;
+    this._routeAllowsInitialDiscounts = allowed;
+
+    const discountCheckbox = document.getElementById('new-client-apply-discount');
+    const discountSection = document.getElementById('new-client-discount-section') || (discountCheckbox ? discountCheckbox.closest('.form-group') : null);
+    const discountPanel = document.getElementById('new-client-discount-panel');
+    const discountAmountInput = document.getElementById('new-client-discount-amount');
+    const cbSeguro = document.getElementById('new-client-discount-reason-seguro');
+    const cbPapeleria = document.getElementById('new-client-discount-reason-papeleria');
+    const cbOtroConcepto = document.getElementById('new-client-discount-reason-otro-concepto');
+    const inputOtroConceptoText = document.getElementById('new-client-discount-reason-otro-concepto-text');
+
+    if (!allowed) {
+      if (discountSection) discountSection.style.display = 'none';
+      if (discountCheckbox) {
+        discountCheckbox.checked = false;
+        discountCheckbox.disabled = true;
+      }
+      if (discountPanel) discountPanel.style.display = 'none';
+      if (discountAmountInput) discountAmountInput.value = '0';
+      if (cbSeguro) cbSeguro.checked = false;
+      if (cbPapeleria) cbPapeleria.checked = false;
+      if (cbOtroConcepto) cbOtroConcepto.checked = false;
+      if (inputOtroConceptoText) {
+        inputOtroConceptoText.value = '';
+        inputOtroConceptoText.style.display = 'none';
+      }
+      const capitalInput = document.getElementById('new-client-capital');
+      if (capitalInput) {
+        capitalInput.dispatchEvent(new Event('input'));
+      }
+    } else {
+      if (discountSection) discountSection.style.display = '';
+      if (discountCheckbox) discountCheckbox.disabled = false;
+      if (discountAmountInput && discountAmountInput.value === '0') {
+        discountAmountInput.value = '';
+      }
+    }
+  },
+
+  async applyRouteInitialDiscountsVisibility(forceRefresh = false) {
+    try {
+      const currentUser = (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function')
+        ? window.BulaPayDB.getCurrentUser()
+        : null;
+      const roleLower = String(currentUser?.role || currentUser?.rol || '').trim().toLowerCase();
+      const isIndependentAgent = roleLower === 'agente independiente' || roleLower === 'agente_independiente';
+
+      if (!currentUser || isIndependentAgent) {
+        this._syncInitialDiscountSectionDOM(true);
+        return true;
+      }
+
+      let myRoute = null;
+      let rId = currentUser.routeId || currentUser.route_id || null;
+
+      if (rId && window.BulaPayDB && typeof window.BulaPayDB.getRouteById === 'function') {
+        try {
+          myRoute = await window.BulaPayDB.getRouteById(rId, forceRefresh);
+        } catch (_) {}
+      }
+      if (!myRoute && window.BulaPayDB && typeof window.BulaPayDB.getRouteForCurrentUser === 'function') {
+        try {
+          myRoute = await window.BulaPayDB.getRouteForCurrentUser(forceRefresh);
+        } catch (_) {}
+      }
+      if (!myRoute && window.BulaPayDB && typeof window.BulaPayDB.getActiveRouteIdForUser === 'function') {
+        try {
+          const activeRouteId = await window.BulaPayDB.getActiveRouteIdForUser(currentUser);
+          if (activeRouteId && typeof window.BulaPayDB.getRouteById === 'function') {
+            myRoute = await window.BulaPayDB.getRouteById(activeRouteId, forceRefresh);
+          }
+        } catch (_) {}
+      }
+      if (!myRoute) {
+        try {
+          const cachedR = localStorage.getItem('bulapay_active_route');
+          if (cachedR) {
+            const parsed = JSON.parse(cachedR);
+            if (parsed && (!rId || String(parsed.id) === String(rId))) {
+              myRoute = parsed;
+            }
+          }
+        } catch (_) {}
+      }
+
+      const allowsDiscounts = !(myRoute && (myRoute.incluir_descuentos_en_caja === false || myRoute.incluir_descuentos_en_caja === 'false'));
+      this._syncInitialDiscountSectionDOM(allowsDiscounts);
+      return allowsDiscounts;
+    } catch (e) {
+      console.warn('Aviso al evaluar incluir_descuentos_en_caja en #agent:', e);
+      this._syncInitialDiscountSectionDOM(true);
+      return true;
+    }
   },
 
   initCalculator() {
@@ -8025,25 +8135,34 @@ const agentModule = {
       installmentValInput.value = installmentVal ? formatNumber(installmentVal) : "";
 
       // Descuento general inicial (Seguro $4.000 + Papelería $4.000 = $8.000)
+      // Si la ruta tiene incluir_descuentos_en_caja === false, forzar descuento inicial en 0 y checkbox desmarcado.
       let generalDiscount = 0;
-      const isSegChecked = !!(cbSeguro && cbSeguro.checked);
-      const isPapChecked = !!(cbPapeleria && cbPapeleria.checked);
-      const isOtroChecked = !!(cbOtroConcepto && cbOtroConcepto.checked);
-      const isApplyChecked = !!(discountCheckbox && discountCheckbox.checked);
+      if (this._routeAllowsInitialDiscounts === false) {
+        if (discountCheckbox) discountCheckbox.checked = false;
+        if (cbSeguro) cbSeguro.checked = false;
+        if (cbPapeleria) cbPapeleria.checked = false;
+        if (cbOtroConcepto) cbOtroConcepto.checked = false;
+        generalDiscount = 0;
+      } else {
+        const isSegChecked = !!(cbSeguro && cbSeguro.checked);
+        const isPapChecked = !!(cbPapeleria && cbPapeleria.checked);
+        const isOtroChecked = !!(cbOtroConcepto && cbOtroConcepto.checked);
+        const isApplyChecked = !!(discountCheckbox && discountCheckbox.checked);
 
-      if (isApplyChecked || isSegChecked || isPapChecked || isOtroChecked) {
-        let segDeduction = isSegChecked ? 4000 : 0;
-        let papDeduction = isPapChecked ? 4000 : 0;
-        let checkboxDiscount = segDeduction + papDeduction;
+        if (isApplyChecked || isSegChecked || isPapChecked || isOtroChecked) {
+          let segDeduction = isSegChecked ? 4000 : 0;
+          let papDeduction = isPapChecked ? 4000 : 0;
+          let checkboxDiscount = segDeduction + papDeduction;
 
-        let manualDiscount = discountAmountInput ? (parseFloat(discountAmountInput.value.replace(/\./g, '')) || 0) : 0;
+          let manualDiscount = discountAmountInput ? (parseFloat(discountAmountInput.value.replace(/\./g, '')) || 0) : 0;
 
-        // Si se especificó un monto manual digitado, prevalece ese total. De lo contrario, la suma de los checkboxes ($8.000 si ambos están marcados).
-        generalDiscount = manualDiscount > 0 ? manualDiscount : checkboxDiscount;
+          // Si se especificó un monto manual digitado, prevalece ese total. De lo contrario, la suma de los checkboxes ($8.000 si ambos están marcados).
+          generalDiscount = manualDiscount > 0 ? manualDiscount : checkboxDiscount;
 
-        // Sincronizar el checkbox general si se marcaron checkboxes individuales
-        if (discountCheckbox && (isSegChecked || isPapChecked || isOtroChecked) && !discountCheckbox.checked) {
-          discountCheckbox.checked = true;
+          // Sincronizar el checkbox general si se marcaron checkboxes individuales
+          if (discountCheckbox && (isSegChecked || isPapChecked || isOtroChecked) && !discountCheckbox.checked) {
+            discountCheckbox.checked = true;
+          }
         }
       }
 
