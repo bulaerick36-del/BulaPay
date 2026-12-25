@@ -528,6 +528,10 @@ const supervisorModule = {
 
     // Tour Guiado Interactivo (Spotlight Onboarding) con "Bula" para supervisores nuevos con 0 rutas
     this.maybeStartBulaOnboardingTour().catch(() => {});
+    // Tutorial Maestro Interactivo de "Bula" post-migración 24h (NOW() >= migracion_expira_en)
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.maybeStart === 'function') {
+      window.bulaMasterTour.maybeStart().catch(() => {});
+    }
   },
 
   showSupervisorFieldAlert(data) {
@@ -2117,6 +2121,10 @@ const supervisorModule = {
     } else if (kpi === 'blacklist') {
       await this.populateKpiBlacklistModal();
     }
+
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpened === 'function') {
+      window.bulaMasterTour.onKpiModalOpened(kpi);
+    }
   },
 
   closeKpiModal(kpi) {
@@ -2609,6 +2617,10 @@ const supervisorModule = {
         this.openAgentAuditView();
       };
     }
+
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onAgentDetailsOpened === 'function') {
+      window.bulaMasterTour.onAgentDetailsOpened(agent.name || cleanUser);
+    }
   },
 
   async openAgentAuditView(preserveLedger = false) {
@@ -2643,6 +2655,10 @@ const supervisorModule = {
     overlay.style.pointerEvents = 'auto';
     overlay.style.zIndex = '99999';
     overlay.classList.add('active');
+
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onAgentPortfolioOpened === 'function') {
+      window.bulaMasterTour.onAgentPortfolioOpened();
+    }
 
     try {
       const cleanKey = String(targetKey).trim().toLowerCase();
@@ -3422,6 +3438,9 @@ const supervisorModule = {
     this.checkAndAutoArchiveExpiredJornadas().catch(() => {});
     await this.calculateCierreCaja();
     await this.renderHistorialCierresSupervisor();
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onCierreCajaOpened === 'function') {
+      window.bulaMasterTour.onCierreCajaOpened();
+    }
   },
 
   closeCierreCajaModal() {

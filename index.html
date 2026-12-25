@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9041">
+  <link rel="stylesheet" href="css/style.css?v=9042">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -732,7 +732,7 @@
         <!-- KPIs Dashboard 2x2 -->
         <div class="dashboard-grid supervisor-kpi-grid">
           <!-- Tarjeta 1: Agentes Activos -->
-          <div class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openKpiModal('agents')">
+          <div id="sup-kpi-card-agents" class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openKpiModal('agents')">
             <div class="sup-kpi-icon sup-kpi-icon-agents">📋</div>
             <div class="kpi-info sup-kpi-info">
               <h4>AGENTES ACTIVOS</h4>
@@ -741,7 +741,7 @@
           </div>
 
           <!-- Tarjeta 2: Capital Asignado -->
-          <div class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openKpiModal('capital')" title="Consultar Capital Asignado">
+          <div id="sup-kpi-card-capital" class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openKpiModal('capital')" title="Consultar Capital Asignado">
             <div class="sup-kpi-icon sup-kpi-icon-capital">💰</div>
             <div class="kpi-info sup-kpi-info">
               <h4>CAPITAL ASIGNADO</h4>
@@ -750,7 +750,7 @@
           </div>
 
           <!-- Tarjeta 3: Cierre de Caja Diario -->
-          <div class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openCierreCajaModal()" title="Arqueo y Cierre de Caja Diario">
+          <div id="sup-kpi-card-cierre" class="card kpi-card kpi-card-clickable sup-kpi-card" onclick="supervisorModule.openCierreCajaModal()" title="Arqueo y Cierre de Caja Diario">
             <div class="sup-kpi-icon sup-kpi-icon-cierre">📈</div>
             <div class="kpi-info sup-kpi-info">
               <h4>CIERRE DE CAJA DIARIO</h4>
@@ -759,7 +759,7 @@
           </div>
 
           <!-- Tarjeta 4: Lista Negra -->
-          <div class="card kpi-card kpi-card-clickable sup-kpi-card sup-kpi-card-blacklist" onclick="supervisorModule.openKpiModal('blacklist')">
+          <div id="sup-kpi-card-blacklist" class="card kpi-card kpi-card-clickable sup-kpi-card sup-kpi-card-blacklist" onclick="supervisorModule.openKpiModal('blacklist')">
             <div class="sup-kpi-icon sup-kpi-icon-blacklist">🚨</div>
             <div class="kpi-info sup-kpi-info">
               <h4>LISTA NEGRA</h4>
@@ -976,7 +976,7 @@
           </section>
 
           <!-- Tarjeta de Progreso en Vivo -->
-          <div class="live-feed-container supervisor-live-feed-card">
+          <div id="supervisor-live-feed-card" class="live-feed-container supervisor-live-feed-card">
             <button type="button" class="supervisor-live-feed-header" onclick="supervisorModule.toggleLiveFeedBody()" aria-expanded="true" aria-controls="live-feed-content">
               <span class="supervisor-live-feed-title">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0f9d76" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
@@ -2459,7 +2459,8 @@
   <script src="js/db.js?v=11090"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11091"></script>
+  <script src="js/supervisor.js?v=11092"></script>
+  <script src="js/bula_master_tour.js?v=11092"></script>
   <script src="js/agent_v6.js?v=11088"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
@@ -2691,7 +2692,7 @@
 
         <!-- 1. TOTAL RECAUDADO HOY (Desplegable) -->
         <div style="background-color: var(--bg-primary); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 10px; overflow: hidden; transition: all 0.2s ease;">
-          <div onclick="supervisorModule.toggleCierreAccordion('recaudo')" style="padding: 0.95rem 1.15rem; display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; background: rgba(16, 185, 129, 0.06);">
+          <div id="cierre-header-recaudo" onclick="supervisorModule.toggleCierreAccordion('recaudo')" style="padding: 0.95rem 1.15rem; display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; background: rgba(16, 185, 129, 0.06);">
             <div style="display: flex; align-items: center; gap: 0.6rem;">
               <span style="font-size: 1.15rem;">💰</span>
               <span style="font-weight: 700; color: #10b981; font-size: 0.95rem;">Total Recaudado Hoy</span>
@@ -2729,7 +2730,7 @@
 
         <!-- 2. TOTAL PRESTADO HOY (Desplegable) -->
         <div style="background-color: var(--bg-primary); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 10px; overflow: hidden; transition: all 0.2s ease;">
-          <div onclick="supervisorModule.toggleCierreAccordion('prestado')" style="padding: 0.95rem 1.15rem; display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; background: rgba(239, 68, 68, 0.06);">
+          <div id="cierre-header-prestado" onclick="supervisorModule.toggleCierreAccordion('prestado')" style="padding: 0.95rem 1.15rem; display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; background: rgba(239, 68, 68, 0.06);">
             <div style="display: flex; align-items: center; gap: 0.6rem;">
               <span style="font-size: 1.15rem;">📤</span>
               <span style="font-weight: 700; color: #f87171; font-size: 0.95rem;">Total Prestado Hoy</span>

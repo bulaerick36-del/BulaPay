@@ -8132,3 +8132,70 @@ body:has(#drawer-main-menu.active) {
   font-size: 0.8rem;
   margin-bottom: 8px;
 }
+
+/* Tutorial Maestro Interactivo de Bula (#supervisor - Post-Migración 24h) */
+.bula-master-tour-backdrop {
+  z-index: 10400 !important;
+}
+
+.bula-master-tour-widget {
+  z-index: 110000 !important;
+  width: min(415px, calc(100vw - 20px));
+}
+
+.bula-master-modal-highlight {
+  position: relative !important;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px #10b981, 0 0 22px rgba(16, 185, 129, 0.55) !important;
+  border-radius: 10px;
+  animation: bulaSpotlightPulse 1.75s ease-in-out infinite !important;
+}
+
+.bula-master-message {
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.bula-master-list {
+  margin: 6px 0 2px 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.78rem;
+  line-height: 1.38;
+}
+
+.bula-master-list li {
+  color: #1e293b;
+}
+
+.bula-master-actions {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+@media (max-width: 640px) {
+  .bula-master-tour-widget {
+    width: calc(100vw - 20px);
+    max-width: 410px;
+  }
+
+  .bula-master-tour-widget .bula-tour-avatar {
+    width: 64px;
+    height: 72px;
+  }
+
+  .bula-master-tour-widget .bula-tour-bubble {
+    padding: 10px 11px;
+  }
+
+  .bula-master-message {
+    font-size: 0.79rem;
+    max-height: 42vh;
+  }
+
+  .bula-master-list {
+    font-size: 0.74rem;
+  }
+}
