@@ -515,6 +515,9 @@ const agentModule = {
           this.cobroInputState.style.setProperty('display', 'none', 'important');
           this.cobroCartonState.style.setProperty('display', 'block', 'important');
         }
+        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 5) {
+          setTimeout(() => this.showBulaAgentTourStep(6), 120);
+        }
       });
     }
     const returnFromCarton = () => {
@@ -1032,6 +1035,11 @@ const agentModule = {
               window.BulaPayDB.renderOverdueDaysList(this.cobroOverdueDaysList, dailyStatusList, (st, el) => this.handleCartonPayment(st, el), []);
             });
           }
+        }
+        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 6 && e.target.checked) {
+          this.showBulaAgentTourStep(7);
+        } else if (this._bulaAgentTourActive && this._bulaAgentTourStep === 7 && !e.target.checked) {
+          this.showBulaAgentTourStep(6);
         }
       });
     }
@@ -1786,6 +1794,10 @@ const agentModule = {
         this.panelCollect.style.display = 'block';
         if (blockedPanel) blockedPanel.style.display = 'none';
       }
+
+      if (this._bulaAgentTourActive && this._bulaAgentTourStep === 3) {
+        setTimeout(() => this.showBulaAgentTourStep(4), 140);
+      }
     } else {
       if (blockedPanel) blockedPanel.style.display = 'none';
       if (tab === 'history') {
@@ -1817,6 +1829,10 @@ const agentModule = {
             console.log('Intentando enviar a Supabase la tabla clients...');
             await this.registerNewClient();
           };
+        }
+
+        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 1) {
+          setTimeout(() => this.showBulaAgentTourStep(2), 140);
         }
       }
     }
@@ -2058,6 +2074,9 @@ const agentModule = {
           this.updateMigrationBannerUI(this._activeMigrationRoute);
         }, 60000);
       }
+
+      // Activar Tour Guiado de 8 pasos de "Bula" la primera vez que entra en Modo Migración 24h
+      this.maybeStartBulaAgentTour(targetRoute);
     } else {
       if (bannerEl) bannerEl.style.display = 'none';
       if (this._migrationBannerTimer) {
@@ -2068,6 +2087,370 @@ const agentModule = {
         this._activeMigrationRoute = null;
       }
     }
+  },
+
+  // =========================================================================
+  // TOUR GUIADO INTERACTIVO (8 PASOS) - MASCOTA "BULA" EN #agent (MIGRACIÓN 24H)
+  // =========================================================================
+  getBulaAgentMascotSvg() {
+    if (typeof window.getBulaMascotSvg === 'function') {
+      return window.getBulaMascotSvg();
+    }
+    if (window.supervisorModule && typeof window.supervisorModule.getBulaMascotSvg === 'function') {
+      return window.supervisorModule.getBulaMascotSvg();
+    }
+    return '<span style="font-size: 2.5rem;">🛵</span>';
+  },
+
+  _getBulaAgentTourStorageKey(user = null) {
+    const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null);
+    const uname = String(u?.username || '').trim().toLowerCase();
+    return uname ? `bula_tour_agente_completado_${uname}` : 'bula_tour_agente_completado';
+  },
+
+  isBulaAgentTourCompleted(user = null) {
+    try {
+      const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null);
+      if (u && (u.bula_tour_agente_completado === true || u.bula_tour_agente_completado === 'true')) {
+        return true;
+      }
+      const userKey = this._getBulaAgentTourStorageKey(u);
+      if (localStorage.getItem(userKey) === 'true') return true;
+      if (localStorage.getItem('bula_tour_agente_completado') === 'true') return true;
+    } catch (_) {}
+    return false;
+  },
+
+  completeBulaAgentTour() {
+    const u = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null;
+    try {
+      localStorage.setItem('bula_tour_agente_completado', 'true');
+      localStorage.setItem(this._getBulaAgentTourStorageKey(u), 'true');
+      if (u && typeof u === 'object') {
+        u.bula_tour_agente_completado = true;
+      }
+    } catch (_) {}
+
+    this._bulaAgentTourActive = false;
+    this._bulaAgentTourScheduled = false;
+    this._bulaAgentTourStep = 0;
+    this.hideBulaAgentTourUI();
+
+    // Sincronización no bloqueante con Supabase (si existe la columna bula_tour_agente_completado)
+    if (u && u.username && window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function') {
+      window.BulaPayDB.initSupabase().then(async (supabase) => {
+        if (!supabase) return;
+        await supabase.from('users').update({ bula_tour_agente_completado: true }).eq('username', u.username);
+      }).catch(() => {});
+    }
+  },
+
+  skipBulaAgentTour() {
+    this.completeBulaAgentTour();
+  },
+
+  hideBulaAgentTourUI() {
+    const backdrop = document.getElementById('bula-agent-tour-backdrop');
+    const widget = document.getElementById('bula-agent-tour-widget');
+    const step2Slot = document.getElementById('bula-agent-step2-slot');
+    const step7Slot = document.getElementById('bula-agent-step7-slot');
+    const viewAgent = document.getElementById('view-agent');
+
+    if (backdrop) backdrop.style.display = 'none';
+    if (widget) {
+      widget.style.display = 'none';
+      widget.classList.remove('bula-tour-mode-bottom');
+    }
+    if (step2Slot) {
+      step2Slot.style.display = 'none';
+      step2Slot.innerHTML = '';
+    }
+    if (step7Slot) {
+      step7Slot.style.display = 'none';
+      step7Slot.innerHTML = '';
+    }
+    if (viewAgent) {
+      viewAgent.classList.remove('bula-agent-spotlight-on');
+      viewAgent.querySelectorAll('.bula-spotlight-target, .bula-spotlight-target--soft').forEach(el => {
+        el.classList.remove('bula-spotlight-target', 'bula-spotlight-target--soft');
+      });
+    }
+
+    if (this._bulaAgentRepositionHandler) {
+      window.removeEventListener('resize', this._bulaAgentRepositionHandler);
+      window.removeEventListener('scroll', this._bulaAgentRepositionHandler, true);
+      this._bulaAgentRepositionHandler = null;
+    }
+  },
+
+  maybeStartBulaAgentTour(routeObj = null) {
+    if (this._bulaAgentTourActive || this._bulaAgentTourScheduled) return;
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !currentUser.username) return;
+
+    const roleLower = String(currentUser.role || '').trim().toLowerCase();
+    const isRouteAgent = roleLower === 'agente de ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador';
+    if (!isRouteAgent) return;
+    if (this.isBulaAgentTourCompleted(currentUser)) return;
+
+    const routeToCheck = routeObj || this._activeMigrationRoute;
+    const isInMigration = Boolean(
+      routeToCheck &&
+      window.BulaPayDB &&
+      typeof window.BulaPayDB.isRouteInMigrationWindow === 'function' &&
+      window.BulaPayDB.isRouteInMigrationWindow(routeToCheck, new Date())
+    );
+    if (!isInMigration) return;
+
+    this._bulaAgentTourScheduled = true;
+    setTimeout(() => {
+      this._bulaAgentTourScheduled = false;
+      const viewAgent = document.getElementById('view-agent');
+      if (!viewAgent || !viewAgent.classList.contains('active')) return;
+      if (this.isBulaAgentTourCompleted(currentUser)) return;
+      this._bulaAgentTourActive = true;
+      this.showBulaAgentTourStep(1);
+    }, 450);
+  },
+
+  _positionBulaAgentWidgetNearTarget(targetEl, forceBottom = false) {
+    const widget = document.getElementById('bula-agent-tour-widget');
+    const pointer = document.getElementById('bula-agent-tour-pointer');
+    if (!widget) return;
+
+    if (forceBottom || !targetEl) {
+      widget.classList.add('bula-tour-mode-bottom');
+      if (pointer) {
+        pointer.textContent = '👆';
+        pointer.style.display = 'inline-flex';
+        pointer.style.marginLeft = '44%';
+      }
+      return;
+    }
+
+    widget.classList.remove('bula-tour-mode-bottom');
+    const rect = targetEl.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const widgetWidth = Math.min(390, vw - 24);
+
+    let leftPos = rect.left;
+    if (leftPos + widgetWidth > vw - 12) leftPos = vw - widgetWidth - 12;
+    if (leftPos < 12) leftPos = 12;
+
+    const preferredTop = rect.bottom + 10;
+    const maxTop = Math.max(16, vh - 215);
+    const topPos = Math.min(preferredTop, maxTop);
+
+    widget.style.left = `${Math.round(leftPos)}px`;
+    widget.style.top = `${Math.round(topPos)}px`;
+    widget.style.bottom = 'auto';
+    widget.style.transform = 'none';
+
+    if (pointer) {
+      const targetCenterX = rect.left + (rect.width / 2);
+      const pointerLeft = Math.max(20, Math.min(widgetWidth - 46, Math.round(targetCenterX - leftPos - 12)));
+      pointer.textContent = '👆';
+      pointer.style.marginLeft = `${pointerLeft}px`;
+      pointer.style.display = 'inline-flex';
+    }
+  },
+
+  showBulaAgentTourStep(stepNumber) {
+    if (!this._bulaAgentTourActive) return;
+    this._bulaAgentTourStep = stepNumber;
+    this.hideBulaAgentTourUI();
+
+    const backdrop = document.getElementById('bula-agent-tour-backdrop');
+    const widget = document.getElementById('bula-agent-tour-widget');
+    const avatarEl = document.getElementById('bula-agent-tour-avatar');
+    const stepPill = document.getElementById('bula-agent-tour-step-pill');
+    const msgEl = document.getElementById('bula-agent-tour-message');
+    const viewAgent = document.getElementById('view-agent');
+
+    const mountFloatingSpotlight = (targets, primaryTarget, pillText, htmlMsg, forceBottom = false) => {
+      if (!widget || !primaryTarget) return;
+      if (avatarEl) avatarEl.innerHTML = this.getBulaAgentMascotSvg();
+      if (viewAgent) viewAgent.classList.add('bula-agent-spotlight-on');
+      if (backdrop) backdrop.style.display = 'block';
+
+      targets.forEach((entry) => {
+        if (entry && entry.el) {
+          entry.el.classList.add(entry.soft ? 'bula-spotlight-target--soft' : 'bula-spotlight-target');
+        }
+      });
+
+      try {
+        primaryTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (_) {}
+
+      if (stepPill) stepPill.textContent = pillText;
+      if (msgEl) msgEl.innerHTML = htmlMsg;
+
+      widget.style.display = 'block';
+      this._positionBulaAgentWidgetNearTarget(primaryTarget, forceBottom);
+
+      this._bulaAgentRepositionHandler = () => {
+        if (this._bulaAgentTourActive && this._bulaAgentTourStep === stepNumber) {
+          this._positionBulaAgentWidgetNearTarget(primaryTarget, forceBottom);
+        }
+      };
+      window.addEventListener('resize', this._bulaAgentRepositionHandler);
+      window.addEventListener('scroll', this._bulaAgentRepositionHandler, true);
+      setTimeout(() => this._bulaAgentRepositionHandler && this._bulaAgentRepositionHandler(), 260);
+    };
+
+    // PASO 1: Bienvenida e ir a "Registrar Cliente"
+    if (stepNumber === 1) {
+      const tabReg = document.getElementById('tab-agent-register');
+      mountFloatingSpotlight(
+        [{ el: tabReg, soft: true }],
+        tabReg,
+        'Paso 1 de 8',
+        '¡Hola, felicitaciones! Te voy a guiar para migrar tus clientes paso a paso. Para empezar, ve a <strong>Registrar Cliente</strong>.'
+      );
+      return;
+    }
+
+    // PASO 2: Tarjeta compacta flotante arriba del formulario (sin tapar inputs)
+    if (stepNumber === 2) {
+      const step2Slot = document.getElementById('bula-agent-step2-slot');
+      if (!step2Slot) return;
+      step2Slot.innerHTML = `
+        <div class="bula-tour-card">
+          <div class="bula-tour-avatar" aria-hidden="true">${this.getBulaAgentMascotSvg()}</div>
+          <div class="bula-tour-bubble">
+            <div class="bula-tour-bubble-top">
+              <span class="bula-tour-name-badge">🛵 Bula · Guía de Migración</span>
+              <span class="bula-tour-step-pill">Paso 2 de 8</span>
+            </div>
+            <p class="bula-tour-message">Llena los datos de tu primer cliente y guarda el registro para continuar.</p>
+            <div class="bula-tour-actions">
+              <button type="button" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir guía</button>
+            </div>
+          </div>
+        </div>
+      `;
+      step2Slot.style.display = 'block';
+      try { step2Slot.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+      return;
+    }
+
+    // PASO 3: Explicar las 3 pestañas e ir a "Cobrar Cuota"
+    if (stepNumber === 3) {
+      const tabsBar = document.querySelector('#view-agent .agent-tabs');
+      mountFloatingSpotlight(
+        [{ el: tabsBar, soft: true }],
+        tabsBar,
+        'Paso 3 de 8',
+        'Ya tienes listo el registro. Aquí arriba tienes 3 botones: <strong>Registrar Cliente</strong> para agregar nuevos, <strong>Verificar Historial</strong> para revisar el comportamiento del cliente y <strong>Cobrar Cuota</strong> para trabajar. En este caso, pincha en <strong>Cobrar Cuota</strong>.'
+      );
+      return;
+    }
+
+    // PASO 4: Buscar cédula + truco de Cierre de Caja Diario
+    if (stepNumber === 4) {
+      const searchBox = document.querySelector('#panel-agent-collect .search-box');
+      const trackingBtn = document.getElementById('btn-agent-route-tracking');
+      mountFloatingSpotlight(
+        [
+          { el: trackingBtn, soft: false },
+          { el: searchBox, soft: true }
+        ],
+        searchBox,
+        'Paso 4 de 8',
+        'Escribe el número de cédula del cliente. Si no lo recuerdas, pincha arriba en <strong>Cierre de Caja Diario</strong>: allí verás los clientes de tu ruta, presiona el nombre del cliente, copia su número, pégalo aquí y dale a <strong>Buscar</strong>.'
+      );
+      return;
+    }
+
+    // PASO 5: Explicar "Cobrar Cuota" vs "Registrar Pago"
+    if (stepNumber === 5) {
+      const actionsWrap = document.getElementById('cobro-primary-action-buttons');
+      mountFloatingSpotlight(
+        [{ el: actionsWrap, soft: true }],
+        actionsWrap,
+        'Paso 5 de 8',
+        'Aquí tienes dos botones: en tu día a día pinchas <strong>Cobrar Cuota</strong> para andar rápido, y <strong>Registrar Pago</strong> cuando quieras hacerlo con más calma y ver el cartón completo. En este caso, presiona <strong>Registrar Pago</strong>.',
+        true
+      );
+      return;
+    }
+
+    // PASO 6: Abrir "Pago Masivo" en el cartón
+    if (stepNumber === 6) {
+      const massToggle = document.getElementById('agent-mass-payment-toggle') || document.querySelector('#cobro-carton-state .mass-payment-toggle');
+      const cartonDays = document.getElementById('carton-inner-wrapper');
+      mountFloatingSpotlight(
+        [
+          { el: massToggle, soft: false },
+          { el: cartonDays, soft: true }
+        ],
+        massToggle,
+        'Paso 6 de 8',
+        '¡Excelente, este es el cartón! Dale a <strong>Pago Masivo</strong> para ponerlo al día con las cuotas que ya pagó antes de entrar a BulaPay.',
+        true
+      );
+      return;
+    }
+
+    // PASO 7: Aviso flotante sin tapar selectores de cuotas ni "Procesar Pago"
+    if (stepNumber === 7) {
+      const step7Slot = document.getElementById('bula-agent-step7-slot');
+      if (!step7Slot) return;
+      step7Slot.innerHTML = `
+        <div class="bula-tour-card">
+          <div class="bula-tour-avatar" aria-hidden="true">${this.getBulaAgentMascotSvg()}</div>
+          <div class="bula-tour-bubble">
+            <div class="bula-tour-bubble-top">
+              <span class="bula-tour-name-badge">🛵 Bula · Guía de Migración</span>
+              <span class="bula-tour-step-pill">Paso 7 de 8</span>
+            </div>
+            <p class="bula-tour-message">
+              Selecciona las cuotas que ya te pagó el cliente (por ejemplo, si ya te pagó 10, marca esas 10) y luego dale a <strong>Procesar Pago</strong>. Recuerda: durante estas 24 horas no afectará la caja de hoy.
+            </p>
+            <div class="bula-tour-actions">
+              <button type="button" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir guía</button>
+            </div>
+          </div>
+        </div>
+      `;
+      step7Slot.style.display = 'block';
+      try { step7Slot.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+      return;
+    }
+
+    // PASO 8: Celebración final
+    if (stepNumber === 8) {
+      this.showBulaAgentTourStep8Celebration();
+    }
+  },
+
+  async showBulaAgentTourStep8Celebration() {
+    this.hideBulaAgentTourUI();
+    const finalMsg = '🎉 ¡Felicidades! Aprendiste a operar en BulaPay. Ahora continúa migrando el resto de tus clientes.';
+    if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+      await Swal.fire({
+        title: '✅ Pago Exitoso',
+        html: `
+          <div class="bula-step4-modal-wrap">
+            <div class="bula-step4-mascot-row">
+              <div class="bula-step4-mascot-avatar" aria-hidden="true">${this.getBulaAgentMascotSvg()}</div>
+              <p class="bula-step4-mascot-quote">${finalMsg}</p>
+            </div>
+          </div>
+        `,
+        confirmButtonText: '¡A seguir migrando!',
+        background: '#0b132b',
+        color: '#ffffff',
+        confirmButtonColor: '#10b981'
+      });
+    } else {
+      alert(`Pago Exitoso\n\n${finalMsg}`);
+    }
+    this.completeBulaAgentTour();
   },
 
   closePaymentCard() {
@@ -3327,9 +3710,14 @@ const agentModule = {
 
       if (isFinalPayment) {
         this.showSuccessLiquidationModal(updatedClient);
+        if (this._bulaAgentTourActive) {
+          this.showBulaAgentTourStep(8);
+        }
       } else {
         this.updateCobroViewState(updatedClient, updatedDailyStatus);
-        if (!isMigrated) {
+        if (this._bulaAgentTourActive) {
+          this.showBulaAgentTourStep(8);
+        } else if (!isMigrated) {
           this.showMandatorySmsPrompt(updatedClient, 'payment');
         }
       }
@@ -5047,10 +5435,16 @@ const agentModule = {
           this.cobroInputState.style.setProperty('display', 'none', 'important');
           this.cobroCartonState.style.setProperty('display', 'block', 'important');
         }
+        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4) {
+          setTimeout(() => this.showBulaAgentTourStep(6), 160);
+        }
       } else {
         if (this.cobroInputState && this.cobroCartonState) {
           this.cobroInputState.style.setProperty('display', 'block', 'important');
           this.cobroCartonState.style.setProperty('display', 'none', 'important');
+        }
+        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4) {
+          setTimeout(() => this.showBulaAgentTourStep(5), 160);
         }
       }
 
@@ -6976,6 +7370,9 @@ const agentModule = {
             this.formRegisterClient.reset();
           }
         }
+        if (type === 'register' && this._bulaAgentTourActive && this._bulaAgentTourStep === 2) {
+          setTimeout(() => this.showBulaAgentTourStep(3), 180);
+        }
       });
     } else {
       if (await window.showCrediConfirm(`El registro se ha guardado exitosamente en el sistema. ¿Desea enviar el comprobante digital al cliente?`, "BulaPay")) {
@@ -6983,6 +7380,9 @@ const agentModule = {
       }
       if (this.formRegisterClient) {
         this.formRegisterClient.reset();
+      }
+      if (type === 'register' && this._bulaAgentTourActive && this._bulaAgentTourStep === 2) {
+        setTimeout(() => this.showBulaAgentTourStep(3), 180);
       }
     }
   },
@@ -8008,6 +8408,10 @@ const agentModule = {
   // Modal de cartón vencido deshabilitado y reemplazado por letrero integrado nativo (v87)
 
   async openRouteTrackingModal() {
+    if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4) {
+      this._bulaAgentTourPausedForTracking = true;
+      this.hideBulaAgentTourUI();
+    }
     const modal = document.getElementById('agent-route-tracking-modal');
     if (!modal) return;
     
@@ -8228,6 +8632,16 @@ const agentModule = {
   closeRouteTrackingModal() {
     const modal = document.getElementById('agent-route-tracking-modal');
     if (modal) modal.style.display = 'none';
+    if (this._bulaAgentTourPausedForTracking) {
+      this._bulaAgentTourPausedForTracking = false;
+      if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4) {
+        setTimeout(() => {
+          if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4 && !this.currentClient) {
+            this.showBulaAgentTourStep(4);
+          }
+        }, 160);
+      }
+    }
   },
 
   toggleCashReportAccordion(section) {
@@ -8457,6 +8871,11 @@ const agentModule = {
       this._migrationBannerTimer = null;
     }
     this._activeMigrationRoute = null;
+    this._bulaAgentTourActive = false;
+    this._bulaAgentTourScheduled = false;
+    this._bulaAgentTourStep = 0;
+    this._bulaAgentTourPausedForTracking = false;
+    this.hideBulaAgentTourUI();
     const bannerEl = document.getElementById('agent-migration-mode-banner');
     if (bannerEl) bannerEl.style.display = 'none';
     this.currentClient = null;

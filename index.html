@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9037">
+  <link rel="stylesheet" href="css/style.css?v=9038">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -1141,6 +1141,25 @@
 
     <!-- 3. INTERFAZ DEL AGENTE/COBRADOR (VISTA MÓVIL OPTIMIZADA) -->
     <section id="view-agent" class="view-section">
+      <!-- Tour Guiado Interactivo de 8 Pasos con "Bula" para Agentes en Modo Migración 24h -->
+      <div id="bula-agent-tour-backdrop" class="bula-tour-backdrop" style="display: none;" aria-hidden="true"></div>
+      <div id="bula-agent-tour-widget" class="bula-tour-widget" style="display: none;" role="dialog" aria-live="polite" aria-label="Guía interactiva de migración BulaPay">
+        <div id="bula-agent-tour-pointer" class="bula-tour-pointer" aria-hidden="true">👆</div>
+        <div class="bula-tour-card">
+          <div id="bula-agent-tour-avatar" class="bula-tour-avatar" aria-hidden="true"></div>
+          <div class="bula-tour-bubble">
+            <div class="bula-tour-bubble-top">
+              <span class="bula-tour-name-badge">🛵 Bula · Guía de Migración</span>
+              <span id="bula-agent-tour-step-pill" class="bula-tour-step-pill">Paso 1 de 8</span>
+            </div>
+            <p id="bula-agent-tour-message" class="bula-tour-message"></p>
+            <div class="bula-tour-actions">
+              <button type="button" id="btn-bula-agent-tour-skip" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir guía</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="mobile-simulator-wrapper">
         <div class="mobile-simulator-layout">
           
@@ -1298,7 +1317,7 @@
                       <input type="number" id="input-cobro-amount" placeholder="Ej. 10000" style="padding: 1rem; font-size: 1.5rem; font-weight: 900; width: 100%; border: 2px solid var(--border-color); border-radius: 10px; background-color: var(--bg-secondary); color: var(--text-primary); text-align: center; outline: none; transition: var(--transition-smooth);">
                     </div>
                     
-                    <div style="display: flex; gap: 0.5rem; flex-direction: column;">
+                    <div id="cobro-primary-action-buttons" style="display: flex; gap: 0.5rem; flex-direction: column;">
                       <button type="button" class="btn btn-secondary" id="btn-cobro-invoice" style="width: 100%; padding: 1rem; font-size: 1.15rem; font-weight: 800; background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; border: none; border-radius: 10px; box-shadow: 0 4px 10px rgba(16, 185, 129, 0.3); cursor: pointer; transition: transform 0.1s;">
                         Confirmar Pago
                       </button>
@@ -1342,10 +1361,13 @@
                   </div>
 
                   <!-- Toggle Pago Masivo -->
-                  <div class="mass-payment-toggle" style="margin-bottom: 1.5rem; display: flex; align-items: center; gap: 0.5rem; justify-content: flex-end; background: var(--bg-secondary); padding: 0.75rem; border-radius: 8px; border: 1px solid var(--border-color);">
+                  <div class="mass-payment-toggle" id="agent-mass-payment-toggle" style="margin-bottom: 1.5rem; display: flex; align-items: center; gap: 0.5rem; justify-content: flex-end; background: var(--bg-secondary); padding: 0.75rem; border-radius: 8px; border: 1px solid var(--border-color);">
                     <label for="mass-payment-switch" style="font-size: 0.85rem; font-weight: bold; color: var(--text-secondary); margin: 0; cursor: pointer; flex-grow: 1;">Pago Masivo (Selección Múltiple)</label>
                     <input type="checkbox" id="mass-payment-switch" style="width: 20px; height: 20px; margin: 0; accent-color: var(--primary); cursor: pointer;">
                   </div>
+
+                  <!-- Aviso flotante del Paso 7 del Tour de Bula (sin tapar cuotas ni Procesar Pago) -->
+                  <div id="bula-agent-step7-slot" class="bula-tour-step3-slot" style="display: none;"></div>
 
                   <!-- Wrapper para proteger el estado principal de las modificaciones de db.js -->
                   <div id="carton-inner-wrapper" style="width: 100%;">
@@ -1426,6 +1448,9 @@
 
             <!-- PESTAÑA REGISTRAR NUEVO CLIENTE -->
             <div id="panel-agent-register" style="display: none;">
+              <!-- Tarjeta compacta del Paso 2 del Tour de Bula (sin tapar el formulario) -->
+              <div id="bula-agent-step2-slot" class="bula-tour-step3-slot" style="display: none;"></div>
+
               <!-- Indicador de Capital Disponible en Caja Conectado Directamente con Mi Negocio -->
               <div id="register-client-cash-indicator" style="display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 1rem; background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(6, 78, 59, 0.2)); border: 1.5px solid rgba(16, 185, 129, 0.35); border-radius: 10px; margin-bottom: 1.25rem;">
                 <span style="font-size: 0.85rem; color: #cbd5e1; display: flex; align-items: center; gap: 0.4rem;">
@@ -2422,8 +2447,8 @@
   <script src="js/db.js?v=11088"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11086"></script>
-  <script src="js/agent_v6.js?v=11084"></script>
+  <script src="js/supervisor.js?v=11087"></script>
+  <script src="js/agent_v6.js?v=11085"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
   <script src="js/superadmin.js?v=11086"></script>

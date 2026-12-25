@@ -9770,6 +9770,7 @@ const supervisorModule = {
 };
 
 window.supervisorModule = supervisorModule;
+window.getBulaMascotSvg = () => supervisorModule.getBulaMascotSvg();
 window.LiquidatedCardsModal = {
   open: (username, routeId) => supervisorModule.openLiquidatedCardsModal(username, routeId),
   openArchivo: (username, routeId) => supervisorModule.openArchivoLiquidacionModal(username, routeId),

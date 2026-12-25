@@ -7905,3 +7905,35 @@ body:has(#drawer-main-menu.active) {
     text-align: center;
   }
 }
+
+/* Tour Spotlight de Bula en #agent (Modo Migración 24h) */
+#view-agent.bula-agent-spotlight-on {
+  animation: none !important;
+  transform: none !important;
+}
+
+#view-agent.bula-agent-spotlight-on .mobile-simulator-layout,
+#view-agent.bula-agent-spotlight-on .phone-screen-content {
+  overflow: visible !important;
+}
+
+.bula-spotlight-target--soft {
+  position: relative !important;
+  z-index: 10450 !important;
+  background-color: #ffffff;
+  border-radius: 10px;
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px #10b981, 0 0 24px rgba(16, 185, 129, 0.55) !important;
+}
+
+#view-agent .bula-tour-step3-slot {
+  margin-bottom: 12px;
+}
+
+#view-agent .bula-tour-step3-slot .bula-tour-bubble {
+  padding: 10px 12px;
+}
+
+#view-agent .bula-tour-step3-slot .bula-tour-message {
+  font-size: 0.8rem;
+  margin-bottom: 8px;
+}
