@@ -6937,6 +6937,7 @@ const agentModule = {
       let recaudoAUsar = 0;
       let nuevoRemanente = 0;
       let recaudoDisponibleHoy = 0;
+      let isRouteMigratingNow = false;
       const montoValidar = montoRenovacion;
 
       if (!isIndependentAgent) {
@@ -6968,12 +6969,16 @@ const agentModule = {
 
         // Consulta directa, numérica y en tiempo real del saldo de caja (reutiliza fondosInfoPre si acaba de ser consultado)
         let capitalAsignadoRemanente = 0;
+        let resolvedRouteObj = myRoute || this._activeMigrationRoute || null;
         if (preFetchedFondosInfo && effectiveRouteId && String(preFetchedFondosInfo.routeId || effectiveRouteId) === String(effectiveRouteId)) {
           fondosInfo = preFetchedFondosInfo;
           capitalAsignadoRemanente = Math.max(0, Math.round(Number(preFetchedFondosInfo.capitalAsignadoRemanente) || 0));
           recaudoDisponibleHoy = Math.max(0, Math.round(Number(preFetchedFondosInfo.recaudoDisponibleHoy) || 0));
         } else {
           const fondosDetallados = await this.getSaldoCajaRealAgente(effectiveRouteId, currentUser, { forceRefresh: true });
+          if (fondosDetallados && fondosDetallados.route) {
+            resolvedRouteObj = fondosDetallados.route;
+          }
           if (!effectiveRouteId) {
             effectiveRouteId = (fondosDetallados.route && fondosDetallados.route.id)
               || (fondosDetallados.fondosInfo && fondosDetallados.fondosInfo.routeId)
@@ -6993,13 +6998,32 @@ const agentModule = {
           }
         }
 
+        // Verificar si la ruta está dentro de la ventana de 24h de Modo Migración
+        isRouteMigratingNow = Boolean(
+          resolvedRouteObj &&
+          (resolvedRouteObj.es_ruta_migrada === true || resolvedRouteObj.es_ruta_migrada === 'true') &&
+          resolvedRouteObj.migracion_expira_en &&
+          new Date(resolvedRouteObj.migracion_expira_en) > new Date()
+        );
+        if (resolvedRouteObj) {
+          this.updateMigrationBannerUI(resolvedRouteObj);
+        }
+
         // Regla BulaPay: Mientras exista capital asignado (>0), NO sumar el recaudo del día al Capital Disponible.
         // Solo cuando el capital asignado llega a $0 pasa a utilizar/mostrar el recaudo del día.
         const capitalDisponibleTotal = capitalAsignadoRemanente > 0 ? capitalAsignadoRemanente : recaudoDisponibleHoy;
         nuevoRemanente = capitalAsignadoRemanente;
 
+        // En Modo Migración (24h): omitir validación de "Fondos insuficientes" y NO descontar de caja operativa
+        if (isRouteMigratingNow) {
+          capitalAsignadoAUsar = 0;
+          recaudoAUsar = 0;
+          usoCapitalAutorizado = false;
+          nuevoRemanente = capitalAsignadoRemanente;
+          console.log(`[BulaPay] Modo Migración (24h) activo: omitiendo bloqueo de Fondos insuficientes para crédito migrado de $${montoValidar.toLocaleString('es-CO')}.`);
+        }
         // Si el monto de la operación es $0
-        if (montoValidar <= 0) {
+        else if (montoValidar <= 0) {
           console.log(`[BulaPay] Préstamo / Renovación sin requerimiento de desembolso en caja: $0`);
         }
         // VALIDACIÓN UNIFICADA (Agente de Ruta): prioridad 1) capital_asignado_restante, 2) recaudo_del_dia_en_mano.
@@ -7126,6 +7150,7 @@ const agentModule = {
         supervisor_id: supervisorId,
         isRenewal: !!this.isRenewalMode,
         is_renewal: !!this.isRenewalMode,
+        es_credito_migrado: Boolean(isRouteMigratingNow),
         status: this.isRenewalMode ? 'ACTIVO POR RENOVACION' : 'Activo'
       };
 

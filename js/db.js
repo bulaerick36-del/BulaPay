@@ -3570,6 +3570,11 @@ const db = {
     return st.includes('migrado');
   },
 
+  isMigratedCredit(c) {
+    if (!c) return false;
+    return c.es_credito_migrado === true || c.es_credito_migrado === 'true';
+  },
+
   isRouteInMigrationWindow(route, nowDate = new Date()) {
     if (!route) return false;
     const isFlagged = route.es_ruta_migrada === true || route.es_ruta_migrada === 'true';
@@ -5336,9 +5341,10 @@ const db = {
     const totalCobrado = (cuotasNormales + pagosMasivos);
 
     // 4. Créditos creados estrictamente en la jornada operativa [06:00:00 AM hoy, 05:59:59.999 AM mañana)
-    // Filtramos todos los cartones/créditos de la jornada que pertenecen a la ruta
+    // Filtramos todos los cartones/créditos reales de la jornada (excluyendo créditos migrados)
     const shiftCartones = (allCartones || []).filter(c => {
       if (!c) return false;
+      if (this.isMigratedCredit(c)) return false;
       if (!scope.isMaster && !this.recordBelongsToScope(c, scope)) return false;
       const cRoute = String(c.route_id || c.routeId || '').trim().toLowerCase();
       const cAgent = String(c.agent_id || c.agentId || '').trim().toLowerCase();
@@ -5355,9 +5361,10 @@ const db = {
     const shiftCartonIds = new Set(shiftCartones.map(c => String(c.id || '').toLowerCase()).filter(Boolean));
     const shiftCartonClientIds = new Set(shiftCartones.map(c => String(c.cliente_id || '').toLowerCase()).filter(Boolean));
 
-    // Incluir clientes de hoy que no estén duplicados en cartones
+    // Incluir clientes de hoy que no estén duplicados en cartones (excluyendo créditos migrados)
     const shiftClients = routeClients.filter(c => {
       if (!c) return false;
+      if (this.isMigratedCredit(c)) return false;
       const cId = String(c.id || '').toLowerCase();
       const cCed = String(c.cedula || '').toLowerCase();
       if (shiftCartonIds.has(cId) || (shiftCartonClientIds.has(cCed) && shiftCartones.length > 0)) {
@@ -7003,6 +7010,7 @@ return {
     }
 
     // 1. REGLA UNIFICADA CLIENTE: Buscar por cédula en tabla 'clients'. Si no existe, crear registro en 'clients' (se crea una sola vez). Si existe, actualizar ficha.
+    const isMigratedCreditFlag = Boolean(client.es_credito_migrado === true || client.es_credito_migrado === 'true');
     const clientPayload = {
       cedula: cedulaStr,
       name: String(client.name || '').trim(),
@@ -7013,7 +7021,8 @@ return {
       risk: client.risk || 'Verde',
       routeId: routeId,
       agent_id: agentId,
-      supervisor_id: supervisorId
+      supervisor_id: supervisorId,
+      es_credito_migrado: isMigratedCreditFlag
     };
 
     // Limpiar undefined
@@ -7123,6 +7132,7 @@ return {
       route_id: routeId,
       agent_id: agentId,
       supervisor_id: supervisorId,
+      es_credito_migrado: isMigratedCreditFlag,
       created_at: nowIso
     };
 
@@ -7689,6 +7699,7 @@ return {
             route_id: routeId,
             agent_id: agentId,
             supervisor_id: supervisorId,
+            es_credito_migrado: Boolean(payload.es_credito_migrado === true || payload.es_credito_migrado === 'true'),
             created_at: nowIso
           };
 
@@ -7698,9 +7709,12 @@ return {
             .select();
 
           if (cartonErr) {
-            console.warn("⚠️ Reintentando inserción de nuevo cartón sin rollover_amount/status...", cartonErr);
+            console.warn("⚠️ Reintentando inserción de nuevo cartón sin rollover_amount/status/es_credito_migrado...", cartonErr);
             delete cartonPayload.rollover_amount;
             delete cartonPayload.status;
+            if (String(cartonErr.message || '').toLowerCase().includes('es_credito_migrado') || cartonErr.code === 'PGRST204') {
+              delete cartonPayload.es_credito_migrado;
+            }
             const { data: retryData, error: retryErr } = await supabase
               .from('cartones')
               .insert([cartonPayload])
@@ -11446,8 +11460,9 @@ return {
       const totalCollected = Math.round(todaysPayments.reduce((acc, p) => acc + Math.round(Number(p.amount) || 0), 0));
       const massPaymentsTotal = Math.round(todaysPayments.reduce((acc, p) => (p.is_mass_payment || String(p.status || '').includes('Masivo')) ? acc + Math.round(Number(p.amount) || 0) : acc, 0));
       
-      // Prestado en la jornada operativa (Desembolso Neto Real entregado de caja)
+      // Prestado en la jornada operativa (Desembolso Neto Real entregado de caja, excluyendo créditos migrados)
       const todaysClients = clients.filter(c => {
+         if (this.isMigratedCredit(c)) return false;
          const isDateValid = isDateInShift(c.created_at, false) || isDateInShift(c.fecha_apertura, false) || isDateInShift(c.date, false);
          if (!isDateValid) return false;
          
@@ -11491,6 +11506,7 @@ return {
         const { data: cartonesData } = await q;
         if (cartonesData && cartonesData.length > 0) {
           secondaryCartonesToday = cartonesData.filter(c => {
+            if (this.isMigratedCredit(c)) return false;
             const rawEstado = String(c.estado || c.status || '').trim().toLowerCase();
             if (rawEstado.includes('cancelad') || rawEstado.includes('rechazad')) return false;
             return isDateInShift(c.fecha_apertura, false) || isDateInShift(c.fecha_inicio, false) || isDateInShift(c.created_at, false);
