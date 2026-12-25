@@ -7606,3 +7606,302 @@ body:has(#drawer-main-menu.active) {
   letter-spacing: 0.01em;
   line-height: 1.25;
 }
+
+/* ==========================================================================
+   TOUR GUIADO INTERACTIVO (SPOTLIGHT ONBOARDING) - MASCOTA "BULA" (#supervisor)
+   ========================================================================== */
+#view-supervisor.bula-tour-spotlight-on {
+  animation: none !important;
+  transform: none !important;
+}
+
+.bula-tour-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  z-index: 10400;
+  transition: opacity 0.25s ease;
+}
+
+.bula-spotlight-target {
+  position: relative !important;
+  z-index: 10450 !important;
+  box-shadow: 0 0 0 3px #ffffff, 0 0 0 7px #10b981, 0 0 28px rgba(16, 185, 129, 0.65) !important;
+  animation: bulaSpotlightPulse 1.75s ease-in-out infinite !important;
+}
+
+@keyframes bulaSpotlightPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px #ffffff, 0 0 0 7px #10b981, 0 0 24px rgba(16, 185, 129, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 3px #ffffff, 0 0 0 11px rgba(16, 185, 129, 0.85), 0 0 36px rgba(16, 185, 129, 0.85);
+  }
+}
+
+#modal-route-mode-selector.bula-tour-step2-active {
+  background: rgba(0, 0, 0, 0.72) !important;
+  align-items: flex-start !important;
+  padding-top: max(18px, env(safe-area-inset-top, 18px)) !important;
+  overflow-y: auto !important;
+}
+
+#modal-route-mode-selector.bula-tour-step2-active .route-mode-modal-card {
+  border: 2px solid #10b981 !important;
+  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.3), 0 22px 48px rgba(0, 0, 0, 0.45) !important;
+  margin-bottom: 190px;
+}
+
+.bula-tour-widget {
+  position: fixed;
+  z-index: 10600;
+  width: min(390px, calc(100vw - 24px));
+  box-sizing: border-box;
+  pointer-events: auto;
+  animation: bulaFloatIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bula-tour-widget.bula-tour-mode-bottom {
+  left: 50% !important;
+  top: auto !important;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+  transform: translateX(-50%);
+}
+
+@keyframes bulaFloatIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.bula-tour-pointer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.55rem;
+  line-height: 1;
+  margin-bottom: 4px;
+  margin-left: 28px;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+  animation: bulaPointBounce 1.1s ease-in-out infinite;
+}
+
+@keyframes bulaPointBounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.bula-tour-card {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.bula-tour-avatar {
+  width: 82px;
+  height: 92px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 8px 14px rgba(15, 23, 42, 0.35));
+  animation: bulaMascotBob 2.6s ease-in-out infinite;
+}
+
+@keyframes bulaMascotBob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.bula-tour-bubble {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: #ffffff;
+  border: 2px solid #10b981;
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.32);
+  color: #0f172a;
+  box-sizing: border-box;
+}
+
+.bula-tour-bubble::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  bottom: 20px;
+  width: 14px;
+  height: 14px;
+  background: #ffffff;
+  border-left: 2px solid #10b981;
+  border-bottom: 2px solid #10b981;
+  transform: rotate(45deg);
+}
+
+.bula-tour-bubble-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.bula-tour-name-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #047857;
+  letter-spacing: 0.01em;
+}
+
+.bula-tour-step-pill {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #065f46;
+  background: #d1fae5;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.bula-tour-message {
+  margin: 0 0 10px 0;
+  font-size: 0.84rem;
+  line-height: 1.42;
+  color: #1e293b;
+  font-weight: 500;
+}
+
+.bula-tour-message strong {
+  color: #047857;
+  font-weight: 800;
+}
+
+.bula-tour-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.bula-tour-btn-understood {
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: none;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.bula-tour-btn-understood:hover {
+  background: #059669;
+}
+
+.bula-tour-btn-skip {
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bula-tour-btn-skip:hover {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #94a3b8;
+}
+
+/* Paso 3: tarjeta compacta flotante arriba del formulario (sin bloquear los inputs) */
+.bula-tour-step3-slot {
+  margin-bottom: 14px;
+}
+
+.bula-tour-step3-slot .bula-tour-card {
+  align-items: center;
+}
+
+.bula-tour-step3-slot .bula-tour-avatar {
+  width: 68px;
+  height: 76px;
+}
+
+.bula-tour-step3-slot .bula-tour-bubble {
+  background: #f0fdf4;
+  border-color: #10b981;
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.14);
+}
+
+.bula-tour-step3-slot .bula-tour-bubble::before {
+  background: #f0fdf4;
+  bottom: 24px;
+}
+
+/* Paso 4: Bula integrado en el modal de confirmación de ruta migrada */
+.bula-step4-modal-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+
+.bula-step4-mascot-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1.5px solid rgba(16, 185, 129, 0.45);
+}
+
+.bula-step4-mascot-avatar {
+  width: 76px;
+  height: 86px;
+  flex-shrink: 0;
+}
+
+.bula-step4-mascot-quote {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.48;
+  color: #f8fafc;
+}
+
+.bula-step4-mascot-quote strong {
+  color: #34d399;
+}
+
+@media (max-width: 480px) {
+  .bula-tour-avatar {
+    width: 70px;
+    height: 78px;
+  }
+
+  .bula-tour-message {
+    font-size: 0.8rem;
+  }
+
+  .bula-step4-mascot-row {
+    flex-direction: column;
+    text-align: center;
+  }
+}

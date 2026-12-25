@@ -525,6 +525,9 @@ const supervisorModule = {
         this.renderLiveFeed(true, true).catch(() => {});
       }
     }, 6 * 1000);
+
+    // Tour Guiado Interactivo (Spotlight Onboarding) con "Bula" para supervisores nuevos con 0 rutas
+    this.maybeStartBulaOnboardingTour().catch(() => {});
   },
 
   showSupervisorFieldAlert(data) {
@@ -660,14 +663,362 @@ const supervisorModule = {
     }
   },
 
+  // =========================================================================
+  // TOUR GUIADO INTERACTIVO (SPOTLIGHT ONBOARDING) - MASCOTA OFICIAL "BULA"
+  // =========================================================================
+  getBulaMascotSvg() {
+    this._bulaSvgSeq = (this._bulaSvgSeq || 0) + 1;
+    const uid = `bula_${this._bulaSvgSeq}`;
+    return `
+      <svg viewBox="0 0 120 136" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bula, mascota oficial de BulaPay">
+        <defs>
+          <linearGradient id="${uid}_helmet" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#1e293b"/>
+            <stop offset="100%" stop-color="#0f172a"/>
+          </linearGradient>
+          <linearGradient id="${uid}_buzo" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#10b981"/>
+            <stop offset="100%" stop-color="#047857"/>
+          </linearGradient>
+          <linearGradient id="${uid}_visor" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.92"/>
+            <stop offset="100%" stop-color="#0284c7" stop-opacity="0.82"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Sombra base suave -->
+        <ellipse cx="60" cy="130" rx="34" ry="5" fill="#0f172a" opacity="0.18"/>
+
+        <!-- Buzo manga larga verde BulaPay (torso + mangas) -->
+        <path d="M27 88 C27 76 40 72 60 72 C80 72 93 76 93 88 L96 122 C96 126 91 128 85 128 L35 128 C29 128 24 126 24 122 Z" fill="url(#${uid}_buzo)" stroke="#064e3b" stroke-width="2"/>
+        <!-- Manga izquierda (caída relajada) -->
+        <path d="M29 82 C19 88 15 101 18 112 C20 116 26 116 29 112 L34 95 Z" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+        <rect x="16" y="109" width="13" height="5" rx="2.5" fill="#064e3b"/>
+        <!-- Mano izquierda -->
+        <circle cx="22" cy="117" r="5.5" fill="#f3bc90" stroke="#b47a4f" stroke-width="1.4"/>
+
+        <!-- Manga derecha (brazo levantado saludando/señalando) -->
+        <path d="M90 83 C101 80 109 70 110 59 C110 54 103 52 100 57 L88 73 Z" fill="#10b981" stroke="#064e3b" stroke-width="2"/>
+        <rect x="100" y="55" width="11" height="5" rx="2.5" transform="rotate(14 105 57)" fill="#064e3b"/>
+        <!-- Mano derecha amigable levantada -->
+        <circle cx="107" cy="50" r="6" fill="#f3bc90" stroke="#b47a4f" stroke-width="1.4"/>
+        <path d="M107 44 L108 38" stroke="#f3bc90" stroke-width="3.2" stroke-linecap="round"/>
+
+        <!-- Canguro / Riñonera cruzado en el pecho y cintura -->
+        <path d="M40 74 L86 113" stroke="#1e293b" stroke-width="7.5" stroke-linecap="round"/>
+        <path d="M40 74 L86 113" stroke="#334155" stroke-width="2" stroke-dasharray="4 4" stroke-linecap="round"/>
+        <!-- Cuerpo del canguro -->
+        <rect x="48" y="96" width="38" height="19" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1.8" transform="rotate(-7 67 105)"/>
+        <!-- Cremallera del canguro -->
+        <line x1="53" y1="103" x2="81" y2="100" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="81" cy="100" r="2.2" fill="#fbbf24"/>
+        <!-- Detalle verde BulaPay en el canguro -->
+        <rect x="56" y="107" width="11" height="4" rx="2" fill="#10b981" transform="rotate(-7 61 109)"/>
+
+        <!-- Bufanda clásica de ruta alrededor del cuello -->
+        <path d="M36 69 C45 77 75 77 84 69 C87 74 84 82 77 83 C66 85 54 85 43 83 C36 82 33 74 36 69 Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.8"/>
+        <!-- Pliegues de la bufanda -->
+        <path d="M44 76 C54 79 66 79 76 76" fill="none" stroke="#fde68a" stroke-width="1.8" stroke-linecap="round"/>
+        <!-- Punta colgante de la bufanda -->
+        <path d="M41 79 L35 103 L47 105 L51 81 Z" fill="#fbbf24" stroke="#b45309" stroke-width="1.7" stroke-linejoin="round"/>
+        <line x1="37" y1="98" x2="47" y2="100" stroke="#047857" stroke-width="2.2"/>
+        <line x1="36" y1="103" x2="36" y2="107" stroke="#b45309" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="41" y1="104" x2="41" y2="108" stroke="#b45309" stroke-width="1.5" stroke-linecap="round"/>
+        <line x1="46" y1="105" x2="46" y2="109" stroke="#b45309" stroke-width="1.5" stroke-linecap="round"/>
+
+        <!-- Cuello y cabeza / cara sonriente -->
+        <rect x="52" y="61" width="16" height="12" rx="6" fill="#e5a678"/>
+        <circle cx="60" cy="48" r="22" fill="#f3bc90" stroke="#b47a4f" stroke-width="1.6"/>
+        <!-- Orejas -->
+        <circle cx="38" cy="50" r="4.5" fill="#f3bc90" stroke="#b47a4f" stroke-width="1.4"/>
+        <circle cx="82" cy="50" r="4.5" fill="#f3bc90" stroke="#b47a4f" stroke-width="1.4"/>
+
+        <!-- Casco de motocicleta (cubre parte superior y laterales, dejando rostro despejado) -->
+        <path d="M33 49 C32 25 44 12 60 12 C76 12 88 25 87 49 C85 41 79 34 60 34 C41 34 35 41 33 49 Z" fill="url(#${uid}_helmet)" stroke="#020617" stroke-width="2"/>
+        <!-- Franja verde corporativa en el casco -->
+        <path d="M55 13 C58 12 62 12 65 13 L64 33 L56 33 Z" fill="#10b981"/>
+        <!-- Laterales protectores del casco -->
+        <path d="M33 47 C32 56 36 62 41 63 L43 55 C40 53 39 49 39 45 Z" fill="#1e293b" stroke="#020617" stroke-width="1.5"/>
+        <path d="M87 47 C88 56 84 62 79 63 L77 55 C80 53 81 49 81 45 Z" fill="#1e293b" stroke="#020617" stroke-width="1.5"/>
+
+        <!-- Visera levantada arriba del casco -->
+        <path d="M36 33 C39 17 49 10 60 10 C71 10 81 17 84 33 C76 28 68 26 60 26 C52 26 44 28 36 33 Z" fill="url(#${uid}_visor)" stroke="#0369a1" stroke-width="1.8"/>
+        <!-- Reflejo de luz en la visera -->
+        <path d="M44 23 C49 17 55 15 62 15" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity="0.8"/>
+        <!-- Pivotes laterales de la visera -->
+        <circle cx="37" cy="36" r="3" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>
+        <circle cx="83" cy="36" r="3" fill="#94a3b8" stroke="#0f172a" stroke-width="1.2"/>
+
+        <!-- Expresión facial amigable y sonriente -->
+        <!-- Cejas -->
+        <path d="M47 43 Q51 40 55 42.5" fill="none" stroke="#3b2314" stroke-width="2.1" stroke-linecap="round"/>
+        <path d="M65 42.5 Q69 40 73 43" fill="none" stroke="#3b2314" stroke-width="2.1" stroke-linecap="round"/>
+        <!-- Ojos brillantes -->
+        <circle cx="51.5" cy="49" r="3.4" fill="#0f172a"/>
+        <circle cx="68.5" cy="49" r="3.4" fill="#0f172a"/>
+        <circle cx="52.6" cy="47.8" r="1.2" fill="#ffffff"/>
+        <circle cx="69.6" cy="47.8" r="1.2" fill="#ffffff"/>
+        <!-- Mejillas rosadas -->
+        <ellipse cx="45" cy="54.5" rx="3.8" ry="2.2" fill="#f87171" opacity="0.45"/>
+        <ellipse cx="75" cy="54.5" rx="3.8" ry="2.2" fill="#f87171" opacity="0.45"/>
+        <!-- Nariz pequeña -->
+        <path d="M59.5 52 Q61 54.5 59.5 55.5" fill="none" stroke="#b47a4f" stroke-width="1.6" stroke-linecap="round"/>
+        <!-- Gran sonrisa amigable -->
+        <path d="M51 58.5 Q60 66.5 69 58.5 Z" fill="#ffffff" stroke="#7c2d12" stroke-width="1.6" stroke-linejoin="round"/>
+      </svg>
+    `;
+  },
+
+  _getBulaTourStorageKey(user = null) {
+    const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null);
+    const uname = String(u?.username || '').trim().toLowerCase();
+    return uname ? `bula_tour_completado_${uname}` : 'bula_tour_completado';
+  },
+
+  isBulaTourCompleted(user = null) {
+    try {
+      const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null);
+      if (u && (u.bula_tour_completado === true || u.bula_tour_completado === 'true')) {
+        return true;
+      }
+      const userKey = this._getBulaTourStorageKey(u);
+      if (localStorage.getItem(userKey) === 'true') return true;
+      if (localStorage.getItem('bula_tour_completado') === 'true') return true;
+    } catch (_) {}
+    return false;
+  },
+
+  completeBulaTour() {
+    const u = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null;
+    try {
+      localStorage.setItem('bula_tour_completado', 'true');
+      const userKey = this._getBulaTourStorageKey(u);
+      localStorage.setItem(userKey, 'true');
+      if (u && typeof u === 'object') {
+        u.bula_tour_completado = true;
+      }
+    } catch (_) {}
+
+    this._bulaTourActive = false;
+    this._bulaTourStep = 0;
+    this.hideBulaTourUI();
+
+    // Intento no bloqueante de sincronizar bula_tour_completado = true en Supabase (si existe la columna)
+    if (u && u.username && window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function') {
+      window.BulaPayDB.initSupabase().then(async (supabase) => {
+        if (!supabase) return;
+        await supabase.from('users').update({ bula_tour_completado: true }).eq('username', u.username);
+      }).catch(() => {});
+    }
+  },
+
+  skipBulaTour() {
+    this.completeBulaTour();
+  },
+
+  hideBulaTourUI() {
+    const backdrop = document.getElementById('bula-tour-backdrop');
+    const widget = document.getElementById('bula-tour-widget');
+    const step3Slot = document.getElementById('bula-tour-step3-slot');
+    const btnCreate = document.getElementById('btn-route-tab-create');
+    const selectorModal = document.getElementById('modal-route-mode-selector');
+    const viewSup = document.getElementById('view-supervisor');
+
+    if (backdrop) backdrop.style.display = 'none';
+    if (widget) {
+      widget.style.display = 'none';
+      widget.classList.remove('bula-tour-mode-bottom');
+    }
+    if (step3Slot) {
+      step3Slot.style.display = 'none';
+      step3Slot.innerHTML = '';
+    }
+    if (btnCreate) btnCreate.classList.remove('bula-spotlight-target');
+    if (selectorModal) selectorModal.classList.remove('bula-tour-step2-active');
+    if (viewSup) viewSup.classList.remove('bula-tour-spotlight-on');
+
+    if (this._bulaTourRepositionHandler) {
+      window.removeEventListener('resize', this._bulaTourRepositionHandler);
+      window.removeEventListener('scroll', this._bulaTourRepositionHandler, true);
+      this._bulaTourRepositionHandler = null;
+    }
+  },
+
+  dismissBulaStep3Bubble() {
+    const step3Slot = document.getElementById('bula-tour-step3-slot');
+    if (step3Slot) {
+      step3Slot.style.display = 'none';
+    }
+  },
+
+  async maybeStartBulaOnboardingTour() {
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !currentUser.username) return;
+    if (this.isBulaTourCompleted(currentUser)) return;
+
+    const ownedRoutes = await this.getSupervisorOwnedRoutes(currentUser, false).catch(() => []);
+    if (Array.isArray(ownedRoutes) && ownedRoutes.length > 0) return;
+
+    const btnCreate = document.getElementById('btn-route-tab-create');
+    if (!btnCreate) return;
+
+    this._bulaTourActive = true;
+    setTimeout(() => {
+      if (this._bulaTourActive && !this.isBulaTourCompleted(currentUser)) {
+        this.showBulaTourStep(1);
+      }
+    }, 450);
+  },
+
+  _positionBulaWidgetNearTarget(targetEl) {
+    const widget = document.getElementById('bula-tour-widget');
+    const pointer = document.getElementById('bula-tour-pointer');
+    if (!widget || !targetEl) return;
+
+    const rect = targetEl.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const widgetWidth = Math.min(390, vw - 24);
+
+    let leftPos = rect.left;
+    if (leftPos + widgetWidth > vw - 12) leftPos = vw - widgetWidth - 12;
+    if (leftPos < 12) leftPos = 12;
+
+    const preferredTop = rect.bottom + 10;
+    const maxTop = Math.max(16, vh - 210);
+    const topPos = Math.min(preferredTop, maxTop);
+
+    widget.style.left = `${Math.round(leftPos)}px`;
+    widget.style.top = `${Math.round(topPos)}px`;
+    widget.style.bottom = 'auto';
+    widget.style.transform = 'none';
+
+    if (pointer) {
+      const targetCenterX = rect.left + (rect.width / 2);
+      const pointerLeft = Math.max(22, Math.min(widgetWidth - 46, Math.round(targetCenterX - leftPos - 12)));
+      pointer.style.marginLeft = `${pointerLeft}px`;
+      pointer.style.display = 'inline-flex';
+    }
+  },
+
+  showBulaTourStep(stepNumber) {
+    if (!this._bulaTourActive) return;
+    this._bulaTourStep = stepNumber;
+    this.hideBulaTourUI();
+
+    const backdrop = document.getElementById('bula-tour-backdrop');
+    const widget = document.getElementById('bula-tour-widget');
+    const avatarEl = document.getElementById('bula-tour-avatar');
+    const stepPill = document.getElementById('bula-tour-step-pill');
+    const msgEl = document.getElementById('bula-tour-message');
+    const btnUnderstood = document.getElementById('btn-bula-tour-understood');
+    const pointer = document.getElementById('bula-tour-pointer');
+    const viewSup = document.getElementById('view-supervisor');
+
+    if (avatarEl && !avatarEl.innerHTML.trim()) {
+      avatarEl.innerHTML = this.getBulaMascotSvg();
+    }
+
+    // PASO 1: Spotlight en el botón "+ Crear Ruta"
+    if (stepNumber === 1) {
+      const btnCreate = document.getElementById('btn-route-tab-create');
+      if (!btnCreate || !widget) return;
+
+      if (viewSup) viewSup.classList.add('bula-tour-spotlight-on');
+      if (backdrop) backdrop.style.display = 'block';
+      btnCreate.classList.add('bula-spotlight-target');
+
+      try {
+        btnCreate.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (_) {}
+
+      if (stepPill) stepPill.textContent = 'Paso 1 de 4';
+      if (msgEl) {
+        msgEl.innerHTML = '¡Hola! Te enseño cómo funciona BulaPay. Pincha en <strong>+ Crear Ruta</strong> para empezar.';
+      }
+      if (btnUnderstood) btnUnderstood.style.display = 'none';
+      if (pointer) pointer.textContent = '👆';
+
+      widget.classList.remove('bula-tour-mode-bottom');
+      widget.style.display = 'block';
+      this._positionBulaWidgetNearTarget(btnCreate);
+
+      this._bulaTourRepositionHandler = () => {
+        if (this._bulaTourActive && this._bulaTourStep === 1) {
+          this._positionBulaWidgetNearTarget(btnCreate);
+        }
+      };
+      window.addEventListener('resize', this._bulaTourRepositionHandler);
+      window.addEventListener('scroll', this._bulaTourRepositionHandler, true);
+      setTimeout(() => this._bulaTourRepositionHandler && this._bulaTourRepositionHandler(), 260);
+      return;
+    }
+
+    // PASO 2: Spotlight en el selector "Nueva Ruta" vs "Migrar Ruta"
+    if (stepNumber === 2) {
+      const selectorModal = document.getElementById('modal-route-mode-selector');
+      if (!selectorModal || !widget) return;
+
+      selectorModal.classList.add('bula-tour-step2-active');
+      if (stepPill) stepPill.textContent = 'Paso 2 de 4';
+      if (msgEl) {
+        msgEl.innerHTML = 'Elige según tu caso: pulsa <strong>Migrar Ruta</strong> si ya tienes datos y clientes en la calle, o <strong>Nueva Ruta</strong> si vas a empezar una ruta desde cero.';
+      }
+      if (btnUnderstood) btnUnderstood.style.display = 'none';
+      if (pointer) {
+        pointer.textContent = '👆';
+        pointer.style.display = 'inline-flex';
+        pointer.style.marginLeft = '45%';
+      }
+
+      widget.classList.add('bula-tour-mode-bottom');
+      widget.style.display = 'block';
+      return;
+    }
+
+    // PASO 3: Tarjeta compacta flotante arriba del formulario (sin bloquear los inputs)
+    if (stepNumber === 3) {
+      const step3Slot = document.getElementById('bula-tour-step3-slot');
+      if (!step3Slot) return;
+
+      step3Slot.innerHTML = `
+        <div class="bula-tour-card">
+          <div class="bula-tour-avatar" aria-hidden="true">${this.getBulaMascotSvg()}</div>
+          <div class="bula-tour-bubble">
+            <div class="bula-tour-bubble-top">
+              <span class="bula-tour-name-badge">🛵 Bula · Guía BulaPay</span>
+              <span class="bula-tour-step-pill">Paso 3 de 4</span>
+            </div>
+            <p class="bula-tour-message">
+              Crea tu ruta llenando los datos del agente. Si elegiste <strong>Migrar Ruta</strong>, el capital que ingreses es solo de referencia y no afecta la caja del día.
+            </p>
+            <div class="bula-tour-actions">
+              <button type="button" class="bula-tour-btn-understood" onclick="if(window.supervisorModule) supervisorModule.dismissBulaStep3Bubble();">Entendido</button>
+              <button type="button" class="bula-tour-btn-skip" onclick="if(window.supervisorModule) supervisorModule.skipBulaTour();">Omitir guía</button>
+            </div>
+          </div>
+        </div>
+      `;
+      step3Slot.style.display = 'block';
+    }
+  },
+
   openRouteModeSelectorModal() {
     const modal = document.getElementById('modal-route-mode-selector');
     if (modal) modal.style.display = 'flex';
+    if (this._bulaTourActive && this._bulaTourStep === 1) {
+      this.showBulaTourStep(2);
+    }
   },
 
   closeRouteModeSelectorModal() {
     const modal = document.getElementById('modal-route-mode-selector');
     if (modal) modal.style.display = 'none';
+    if (this._bulaTourActive && this._bulaTourStep === 2) {
+      this.showBulaTourStep(1);
+    }
   },
 
   setCreateRouteMode(isMigrate = false) {
@@ -700,9 +1051,13 @@ const supervisorModule = {
   },
 
   async openCreateRouteWithMode(mode = 'new') {
-    this.closeRouteModeSelectorModal();
+    const modal = document.getElementById('modal-route-mode-selector');
+    if (modal) modal.style.display = 'none';
     this.setCreateRouteMode(mode === 'migrate');
     await this.setRouteActionPanel('create');
+    if (this._bulaTourActive && (this._bulaTourStep === 2 || this._bulaTourStep === 1)) {
+      this.showBulaTourStep(3);
+    }
   },
 
   async setRouteActionPanel(panelName = null) {
@@ -1104,28 +1459,40 @@ const supervisorModule = {
                 );
               }
 
-              // Mostrar modal de confirmación claro al supervisor
+              // Mostrar modal de confirmación claro al supervisor (Paso 4 del tour de Bula si aplica)
+              const showBulaStep4 = Boolean(this._bulaTourActive || !this.isBulaTourCompleted(supervisorUser));
+              if (showBulaStep4) {
+                this.hideBulaTourUI();
+              }
+
               if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
                 const guideHtml = /^https?:\/\//i.test(migrationGuideLink)
                   ? `<a href="${migrationGuideLink}" target="_blank" rel="noopener noreferrer" style="color: #34d399; font-weight: 700; text-decoration: underline;">${migrationGuideLink}</a>`
                   : `<strong style="color: #34d399;">${migrationGuideLink}</strong>`;
+                const bulaStep4Html = `
+                  <div class="bula-step4-mascot-row">
+                    <div class="bula-step4-mascot-avatar" aria-hidden="true">${this.getBulaMascotSvg()}</div>
+                    <p class="bula-step4-mascot-quote">
+                      ¡Excelente! Tus agentes tienen <strong>24 horas</strong> para registrar los cartones existentes y ponerlos al día con <strong>Pago Masivo</strong> (no afectará la caja hoy). ¡Muchos éxitos con <strong>BulaPay</strong>!
+                    </p>
+                  </div>
+                `;
                 await Swal.fire({
                   title: migrationTitle,
                   html: `
-                    <div style="text-align: left; font-size: 0.92rem; line-height: 1.55; color: #e2e8f0;">
-                      <p style="margin: 0 0 0.75rem 0;">
-                        A partir de ahora, los agentes asignados a <strong>${routeName}</strong> tienen <strong>24 horas</strong> para registrar los cartones existentes y ponerlos al día con <strong>Pago Masivo</strong> (esos pagos masivos <strong>NO</strong> se reflejarán en la caja del día durante este periodo).
-                      </p>
-                      <p style="margin: 0 0 0.75rem 0;">
-                        Aquí puedes ver la guía paso a paso de cómo hacerlo: ${guideHtml}
-                      </p>
-                      <p style="margin: 0; color: #94a3b8; font-weight: 600;">
-                        Gracias por confiar en <strong style="color: #ffffff;">BulaPay</strong>.
-                      </p>
+                    <div class="bula-step4-modal-wrap">
+                      ${bulaStep4Html}
+                      <div style="text-align: left; font-size: 0.88rem; line-height: 1.5; color: #cbd5e1;">
+                        <p style="margin: 0 0 0.55rem 0;">
+                          Ruta migrada: <strong style="color: #ffffff;">${routeName}</strong> (${agentsData.length} ${agentsData.length === 1 ? 'agente asignado' : 'agentes asignados'}).
+                        </p>
+                        <p style="margin: 0;">
+                          Aquí puedes ver la guía paso a paso de cómo hacerlo: ${guideHtml}
+                        </p>
+                      </div>
                     </div>
                   `,
-                  icon: 'success',
-                  confirmButtonText: 'Entendido',
+                  confirmButtonText: '¡Entendido, empecemos!',
                   background: '#0b132b',
                   color: '#ffffff',
                   confirmButtonColor: '#10b981'
@@ -1133,8 +1500,39 @@ const supervisorModule = {
               } else {
                 alert(`${migrationTitle}\n\n${migrationText}`);
               }
+
+              if (showBulaStep4) {
+                this.completeBulaTour();
+              }
             } else {
-              alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+              const wasInTour = Boolean(this._bulaTourActive);
+              if (wasInTour) {
+                this.hideBulaTourUI();
+                if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+                  await Swal.fire({
+                    title: '🚀 ¡Primera ruta creada!',
+                    html: `
+                      <div class="bula-step4-modal-wrap">
+                        <div class="bula-step4-mascot-row">
+                          <div class="bula-step4-mascot-avatar" aria-hidden="true">${this.getBulaMascotSvg()}</div>
+                          <p class="bula-step4-mascot-quote">
+                            ¡Excelente! Tu ruta <strong>${routeName}</strong> ya está lista con ${agentsData.length} ${agentsData.length === 1 ? 'agente asignado' : 'agentes asignados'}. ¡Muchos éxitos con <strong>BulaPay</strong>!
+                          </p>
+                        </div>
+                      </div>
+                    `,
+                    confirmButtonText: '¡Entendido, empecemos!',
+                    background: '#0b132b',
+                    color: '#ffffff',
+                    confirmButtonColor: '#10b981'
+                  });
+                } else {
+                  alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+                }
+                this.completeBulaTour();
+              } else {
+                alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
+              }
             }
             
             // Resetear formulario, modo migración y dejar solo un agente
@@ -9322,6 +9720,9 @@ const supervisorModule = {
       this._routeFieldBlurTimer = null;
     }
     this._activeCreateRouteField = null;
+    this._bulaTourActive = false;
+    this._bulaTourStep = 0;
+    this.hideBulaTourUI();
     document.body.classList.remove('supervisor-route-input-focused');
     document.body.classList.remove('supervisor-header-active');
     const headerPagarBtn = document.getElementById('btn-header-supervisor-pagar');

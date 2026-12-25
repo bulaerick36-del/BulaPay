@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9036">
+  <link rel="stylesheet" href="css/style.css?v=9037">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -793,6 +793,8 @@
 
           <!-- Paneles Colapsables de Crear Ruta / Gestionar Rutas (Ocultos por defecto) -->
           <div id="route-tab-content-create" class="card route-collapsible-panel supervisor-panel-card" style="display: none;">
+            <!-- Contenedor del Paso 3 del Tour de Bula (no bloquea los inputs) -->
+            <div id="bula-tour-step3-slot" class="bula-tour-step3-slot" style="display: none;"></div>
             <h3 id="create-route-panel-title">Crear Nueva Ruta Logística</h3>
             <div id="create-route-migrate-badge" class="route-migrate-info-banner" style="display: none;">
               📦 <strong>Modo Migrar Ruta:</strong> El capital ingresado se guardará únicamente como referencia (<code>capital_migrado_referencia</code>) y <strong>no sumará</strong> al efectivo inicial ni a la caja operativa del agente.
@@ -877,6 +879,26 @@
                   </span>
                   <span class="route-mode-option-arrow" aria-hidden="true">›</span>
                 </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tour Guiado Interactivo (Spotlight Onboarding) con la mascota "Bula" -->
+          <div id="bula-tour-backdrop" class="bula-tour-backdrop" style="display: none;" aria-hidden="true"></div>
+          <div id="bula-tour-widget" class="bula-tour-widget" style="display: none;" role="dialog" aria-live="polite" aria-label="Guía interactiva de BulaPay">
+            <div id="bula-tour-pointer" class="bula-tour-pointer" aria-hidden="true">👆</div>
+            <div class="bula-tour-card">
+              <div id="bula-tour-avatar" class="bula-tour-avatar" aria-hidden="true"></div>
+              <div class="bula-tour-bubble">
+                <div class="bula-tour-bubble-top">
+                  <span class="bula-tour-name-badge">🛵 Bula · Guía BulaPay</span>
+                  <span id="bula-tour-step-pill" class="bula-tour-step-pill">Paso 1 de 4</span>
+                </div>
+                <p id="bula-tour-message" class="bula-tour-message"></p>
+                <div class="bula-tour-actions">
+                  <button type="button" id="btn-bula-tour-understood" class="bula-tour-btn-understood" style="display: none;" onclick="if(window.supervisorModule) supervisorModule.dismissBulaStep3Bubble();">Entendido</button>
+                  <button type="button" id="btn-bula-tour-skip" class="bula-tour-btn-skip" onclick="if(window.supervisorModule) supervisorModule.skipBulaTour();">Omitir guía</button>
+                </div>
               </div>
             </div>
           </div>
@@ -2400,7 +2422,7 @@
   <script src="js/db.js?v=11088"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11085"></script>
+  <script src="js/supervisor.js?v=11086"></script>
   <script src="js/agent_v6.js?v=11084"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
