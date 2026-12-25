@@ -2211,6 +2211,8 @@ const supervisorModule = {
     const listContainer = document.getElementById('modal-agents-list-container');
     if (!routeFilterInput || !listContainer) return;
 
+    const renderSeq = (this._filterModalAgentsSeq = (this._filterModalAgentsSeq || 0) + 1);
+
     const filterText = routeFilterInput.value.trim().toLowerCase();
     const isFilterAll = !filterText || 
                         filterText === 'todas' || 
@@ -2335,13 +2337,29 @@ const supervisorModule = {
       });
     }
 
-    listContainer.innerHTML = '';
+    // Deduplicación estricta por ID único de agente/ruta antes de renderizar
+    const dedupedAgents = [];
+    const seenAgentRenderKeys = new Set();
+    for (const a of agents) {
+      if (!a) continue;
+      const aIdKey = String(a.username || a.agent_id || a.id || a.name || '').trim().toLowerCase();
+      const rIdKey = String(a.routeId || a.route_id || a.ruta_id || '').trim().toLowerCase();
+      const uniqueKey = `${aIdKey}::${rIdKey}`;
+      if (!aIdKey || seenAgentRenderKeys.has(uniqueKey)) continue;
+      seenAgentRenderKeys.add(uniqueKey);
+      dedupedAgents.push(a);
+    }
+    agents = dedupedAgents;
+
+    if (renderSeq !== this._filterModalAgentsSeq) return;
+
     if (agents.length === 0) {
       listContainer.innerHTML = `<div style="color: var(--text-secondary); text-align: center; font-size: 0.85rem; padding: 1rem;">No hay agentes asociados a este filtro.</div>`;
       return;
     }
 
-    for (const agent of agents) {
+    // Consultar conteos de liquidaciones pendientes en paralelo ANTES de limpiar y pintar el DOM (evita duplicados por carreras async)
+    const agentsWithMeta = await Promise.all(agents.map(async (agent) => {
       const r = routes.find(rt => 
         (agent.routeId && rt.id === agent.routeId) || 
         (agent.username && rt.agentUsername && String(rt.agentUsername).toLowerCase() === String(agent.username).toLowerCase()) ||
@@ -2354,7 +2372,17 @@ const supervisorModule = {
           unreadCount = await window.BulaPayDB.getAgentUnreadLiquidationsCount(agent.username, effectiveRouteId);
         }
       } catch (_) {}
+      return { agent, r, effectiveRouteId, unreadCount };
+    }));
 
+    // Descartar render obsoleto si se disparó un refresco más reciente mientras se consultaban conteos
+    if (renderSeq !== this._filterModalAgentsSeq) return;
+
+    // Limpiar el contenedor inmediatamente antes de pintar las tarjetas deduplicadas
+    listContainer.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+
+    for (const { agent, r, effectiveRouteId, unreadCount } of agentsWithMeta) {
       // Solo si hay liquidaciones pendientes por revisar se muestra la campana roja (🔔 1, 🔔 2...).
       // Si el conteo es 0, la campana DESAPARECE completamente.
       const bellBadgeHtml = unreadCount > 0
@@ -2413,8 +2441,10 @@ const supervisorModule = {
       }
 
       item.addEventListener('click', () => this.showModalAgentDetail(agent.username));
-      listContainer.appendChild(item);
+      fragment.appendChild(item);
     }
+
+    listContainer.appendChild(fragment);
 
     if (this.selectedAuditAgentUsername) {
       const exists = agents.some(a => String(a.username).toLowerCase() === String(this.selectedAuditAgentUsername).toLowerCase());

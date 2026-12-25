@@ -1937,24 +1937,27 @@ const db = {
     try {
       const supabase = await initSupabase();
       if (supabase && (supId || scope.isMaster)) {
-        const targetSup = supId || scope.username || 'supervisor';
-        const recordsToInsert = cartonIds.map(id => ({
-          titulo: 'Liquidacion Atendida',
-          mensaje: 'liq_atendida:' + String(id).trim().toLowerCase(),
-          categoria: 'Liquidacion_Revisada',
-          username: agentUsername || targetSup,
-          target_username: targetSup,
-          created_at: new Date().toISOString()
-        }));
-        try {
-          let { error: insErr } = await supabase.from('bulapay_notificaciones').insert(recordsToInsert);
-          if (insErr && String(insErr.message || '').toLowerCase().includes('target_username')) {
-            const fallbackRecs = recordsToInsert.map(({ target_username, ...rest }) => rest);
-            insErr = (await supabase.from('bulapay_notificaciones').insert(fallbackRecs)).error;
+        const cleanAgent = agentUsername ? String(agentUsername).trim() : '';
+        // Dirigir LIQUIDACION_REVISADA explícitamente al agente responsable (NUNCA al supervisor)
+        if (cleanAgent) {
+          const recordsToInsert = cartonIds.map(id => ({
+            titulo: 'Liquidacion Atendida',
+            mensaje: 'liq_atendida:' + String(id).trim().toLowerCase(),
+            categoria: 'Liquidacion_Revisada',
+            username: cleanAgent,
+            target_username: cleanAgent,
+            created_at: new Date().toISOString()
+          }));
+          try {
+            let { error: insErr } = await supabase.from('bulapay_notificaciones').insert(recordsToInsert);
+            if (insErr && String(insErr.message || '').toLowerCase().includes('target_username')) {
+              const fallbackRecs = recordsToInsert.map(({ target_username, ...rest }) => rest);
+              insErr = (await supabase.from('bulapay_notificaciones').insert(fallbackRecs)).error;
+            }
+            if (insErr) console.warn("Aviso al insertar liquidaciones atendidas:", insErr.message);
+          } catch (eIns) {
+            console.warn("Excepción al insertar liquidaciones atendidas:", eIns);
           }
-          if (insErr) console.warn("Aviso al insertar liquidaciones atendidas:", insErr.message);
-        } catch (eIns) {
-          console.warn("Excepción al insertar liquidaciones atendidas:", eIns);
         }
 
         for (const id of cartonIds) {
@@ -2080,14 +2083,33 @@ const db = {
       const scope = this.getSupervisorScope();
       if (!scope.isMaster && !scope.supId && !scope.username) return;
       const storageKey = this._getLiquidacionesAtendidasStorageKey();
-      let q = supabase.from('bulapay_notificaciones')
+
+      // Recolectar los usernames permitidos para el supervisor actual (incluyendo sus agentes de ruta)
+      const allowedTargets = new Set();
+      if (scope.supLower) allowedTargets.add(scope.supLower);
+      if (scope.userLower) allowedTargets.add(scope.userLower);
+      if (!scope.isMaster) {
+        try {
+          const [supRoutes, supUsers] = await Promise.all([
+            this.getRoutes().catch(() => []),
+            this.getUsers().catch(() => [])
+          ]);
+          (supRoutes || []).forEach(r => {
+            if (r && r.agentUsername) {
+              String(r.agentUsername).split(/[,;|\s]+/).forEach(u => {
+                if (u.trim()) allowedTargets.add(u.trim().toLowerCase());
+              });
+            }
+          });
+          (supUsers || []).forEach(u => {
+            if (u && u.username) allowedTargets.add(String(u.username).trim().toLowerCase());
+          });
+        } catch (_) {}
+      }
+
+      const { data } = await supabase.from('bulapay_notificaciones')
         .select('mensaje, target_username, username')
         .eq('categoria', 'Liquidacion_Revisada');
-      if (!scope.isMaster && (scope.supId || scope.username)) {
-        const target = scope.supId || scope.username;
-        q = q.or(`target_username.eq.${target},username.eq.${target}`);
-      }
-      const { data } = await q;
       if (Array.isArray(data)) {
         const set = this.getReviewedLiquidationsSetSync();
         let currentStorageList = [];
@@ -2097,9 +2119,9 @@ const db = {
         data.forEach(item => {
           const tUser = String(item.target_username || '').trim().toLowerCase();
           const uUser = String(item.username || '').trim().toLowerCase();
-          if (!scope.isMaster && scope.supLower) {
-            if (tUser && tUser !== scope.supLower && tUser !== scope.userLower) return;
-            if (!tUser && uUser && uUser !== scope.supLower && uUser !== scope.userLower) return;
+          if (!scope.isMaster && allowedTargets.size > 0) {
+            const matchesScope = (tUser && allowedTargets.has(tUser)) || (uUser && allowedTargets.has(uUser));
+            if (!matchesScope) return;
           }
           const msg = String(item.mensaje || '');
           if (msg.startsWith('liq_atendida:')) {
@@ -13434,6 +13456,15 @@ return {
                 if (String(n.mensaje || '').startsWith(this.SUPPORT_TICKET_PREFIX)) return false;
 
                 const catUpperCheck = String(n.categoria || '').trim().toUpperCase();
+                const isLiquidacionRevisada =
+                  catUpperCheck === 'LIQUIDACION_REVISADA' ||
+                  String(n.mensaje || '').trim().toLowerCase().startsWith('liq_atendida:');
+
+                // LIQUIDACION_REVISADA solo debe llegar a la campanita del agente responsable, NUNCA al supervisor
+                if (isLiquidacionRevisada && !isAgentUser) {
+                  return false;
+                }
+
                 const isPermanentReferralNotif =
                   catUpperCheck === 'REFERRAL_BIENVENIDA' ||
                   catUpperCheck === 'REFERRAL_DESCUENTO' ||
