@@ -1372,8 +1372,8 @@ const supervisorModule = {
     const isChecked = Boolean(toggleEl.checked);
     if (helpEl) {
       helpEl.textContent = isChecked
-        ? 'Los descuentos por papelería/seguro se sumarán al Total Efectivo a Entregar.'
-        : 'Los descuentos quedarán como bono del cobrador y NO se sumarán a tu caja diaria.';
+        ? 'Ejemplo: en un crédito de $100.000, si se descuentan 2 cuotas ($8.000) y se entregan $92.000, esos $8.000 se suman a tu Cierre de Caja y el cobrador debe entregártelos.'
+        : 'Descuento opcional: si el agente lo aplica (ej. $8.000 en un crédito de $100.000), NO se suma a tu caja; ese dinero queda como bono para el cobrador.';
     }
     if (cardEl) {
       cardEl.classList.toggle('is-off', !isChecked);
