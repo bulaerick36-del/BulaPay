@@ -832,7 +832,8 @@ const supervisorModule = {
     if (backdrop) backdrop.style.display = 'none';
     if (widget) {
       widget.style.display = 'none';
-      widget.classList.remove('bula-tour-mode-bottom', 'bula-tour-step5-mode');
+      widget.classList.remove('bula-tour-mode-bottom', 'bula-tour-step5-mode', 'bula-tour-pos-top', 'bula-tour-user-moved', 'bula-tour-dragging');
+      if (widget.dataset) widget.dataset.userMoved = '';
     }
     if (step2Slot) {
       step2Slot.style.display = 'none';
@@ -899,35 +900,201 @@ const supervisorModule = {
     }, 450);
   },
 
+  _syncBulaToggleIcon(widget) {
+    const toggleBtn = document.getElementById('btn-bula-tour-pos-toggle');
+    if (!toggleBtn || !widget) return;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const rect = widget.getBoundingClientRect ? widget.getBoundingClientRect() : { top: parseFloat(widget.style.top) || 0, height: widget.offsetHeight || 200 };
+    const topVal = rect.height ? rect.top : (parseFloat(widget.style.top) || 0);
+    const heightVal = rect.height || widget.offsetHeight || 200;
+    const inUpperHalf = (topVal + (heightVal / 2)) < (vh / 2);
+    toggleBtn.textContent = inUpperHalf ? '⬇️' : '⬆️';
+    toggleBtn.title = inUpperHalf ? 'Mover guía abajo' : 'Mover guía arriba';
+  },
+
+  _clampBulaWidgetCoords(widget, leftPos, topPos) {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const w = widget.offsetWidth || Math.min(390, vw - 24);
+    const h = widget.offsetHeight || 210;
+    const minPad = 8;
+    const maxLeft = Math.max(minPad, vw - w - minPad);
+    const maxTop = Math.max(minPad, vh - h - minPad);
+    return {
+      left: Math.round(Math.max(minPad, Math.min(leftPos, maxLeft))),
+      top: Math.round(Math.max(minPad, Math.min(topPos, maxTop)))
+    };
+  },
+
+  _initBulaSupervisorDrag(widget) {
+    if (!widget || widget._bulaDragInitialized) return;
+    widget._bulaDragInitialized = true;
+
+    const getPoint = (ev) => {
+      if (ev.touches && ev.touches[0]) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      if (ev.changedTouches && ev.changedTouches[0]) return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
+      return { x: ev.clientX, y: ev.clientY };
+    };
+
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    const onStart = (ev) => {
+      const target = ev.target;
+      if (target && target.closest && target.closest('button, a, input, select, textarea')) return;
+      const inHandle = target && target.closest && (target.closest('.bula-tour-drag-handle') || target.closest('.bula-tour-avatar'));
+      if (!inHandle) return;
+      if (ev.type === 'mousedown' && ev.button !== 0) return;
+
+      const pt = getPoint(ev);
+      const rect = widget.getBoundingClientRect();
+      dragging = true;
+      offsetX = pt.x - rect.left;
+      offsetY = pt.y - rect.top;
+
+      widget.classList.remove('bula-tour-mode-bottom');
+      widget.classList.add('bula-tour-dragging', 'bula-tour-user-moved');
+      if (widget.dataset) widget.dataset.userMoved = 'true';
+      widget.style.left = `${Math.round(rect.left)}px`;
+      widget.style.top = `${Math.round(rect.top)}px`;
+      widget.style.right = 'auto';
+      widget.style.bottom = 'auto';
+      widget.style.margin = '0';
+      widget.style.transform = 'none';
+
+      if (ev.cancelable) ev.preventDefault();
+    };
+
+    const onMove = (ev) => {
+      if (!dragging) return;
+      const pt = getPoint(ev);
+      const clamped = this._clampBulaWidgetCoords(widget, pt.x - offsetX, pt.y - offsetY);
+      widget.style.left = `${clamped.left}px`;
+      widget.style.top = `${clamped.top}px`;
+      this._syncBulaToggleIcon(widget);
+      if (ev.cancelable) ev.preventDefault();
+    };
+
+    const onEnd = () => {
+      if (!dragging) return;
+      dragging = false;
+      widget.classList.remove('bula-tour-dragging');
+      this._syncBulaToggleIcon(widget);
+    };
+
+    widget.addEventListener('mousedown', onStart);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onEnd);
+    widget.addEventListener('touchstart', onStart, { passive: false });
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+  },
+
+  toggleBulaWidgetPosition() {
+    const widget = document.getElementById('bula-tour-widget');
+    const pointer = document.getElementById('bula-tour-pointer');
+    if (!widget) return;
+
+    this._initBulaSupervisorDrag(widget);
+    const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const rect = widget.getBoundingClientRect();
+    const w = widget.offsetWidth || Math.min(390, vw - 24);
+    const h = widget.offsetHeight || 210;
+    const safeBottom = vw < 640 ? 84 : 16;
+    const currentlyInUpperHalf = (rect.top + (h / 2)) < (vh / 2);
+
+    const targetLeft = rect.width ? rect.left : Math.max(8, Math.round((vw - w) / 2));
+    const targetTop = currentlyInUpperHalf ? (vh - h - safeBottom) : 12;
+    const clamped = this._clampBulaWidgetCoords(widget, targetLeft, targetTop);
+
+    widget.classList.remove('bula-tour-mode-bottom');
+    widget.classList.add('bula-tour-user-moved');
+    widget.classList.toggle('bula-tour-pos-top', !currentlyInUpperHalf);
+    if (widget.dataset) widget.dataset.userMoved = 'true';
+    widget.style.left = `${clamped.left}px`;
+    widget.style.top = `${clamped.top}px`;
+    widget.style.right = 'auto';
+    widget.style.bottom = 'auto';
+    widget.style.margin = '0';
+    widget.style.transform = 'none';
+
+    if (pointer) {
+      pointer.textContent = !currentlyInUpperHalf ? '👇' : '👆';
+    }
+    this._syncBulaToggleIcon(widget);
+  },
+
   _positionBulaWidgetNearTarget(targetEl) {
     const widget = document.getElementById('bula-tour-widget');
     const pointer = document.getElementById('bula-tour-pointer');
     if (!widget || !targetEl) return;
 
+    this._initBulaSupervisorDrag(widget);
+
+    if (widget.dataset && widget.dataset.userMoved === 'true') {
+      const curLeft = parseFloat(widget.style.left);
+      const curTop = parseFloat(widget.style.top);
+      if (!isNaN(curLeft) && !isNaN(curTop)) {
+        const clamped = this._clampBulaWidgetCoords(widget, curLeft, curTop);
+        widget.style.left = `${clamped.left}px`;
+        widget.style.top = `${clamped.top}px`;
+        this._syncBulaToggleIcon(widget);
+      }
+      return;
+    }
+
     const rect = targetEl.getBoundingClientRect();
     const vw = window.innerWidth || document.documentElement.clientWidth || 375;
     const vh = window.innerHeight || document.documentElement.clientHeight || 667;
-    const widgetWidth = Math.min(390, vw - 24);
+    const widgetWidth = widget.offsetWidth || Math.min(390, vw - 24);
+    const widgetHeight = widget.offsetHeight || 205;
+    const safeBottom = vw < 640 ? 84 : 18;
 
     let leftPos = rect.left;
-    if (leftPos + widgetWidth > vw - 12) leftPos = vw - widgetWidth - 12;
-    if (leftPos < 12) leftPos = 12;
+    if (leftPos + widgetWidth > vw - 8) leftPos = vw - widgetWidth - 8;
+    if (leftPos < 8) leftPos = 8;
 
-    const preferredTop = rect.bottom + 10;
-    const maxTop = Math.max(16, vh - 210);
-    const topPos = Math.min(preferredTop, maxTop);
+    const targetCenterY = rect.top + (rect.height / 2);
+    const placeAbove = targetCenterY > (vh * 0.52) || (rect.bottom + 10 + widgetHeight > vh - safeBottom);
 
-    widget.style.left = `${Math.round(leftPos)}px`;
-    widget.style.top = `${Math.round(topPos)}px`;
+    let topPos;
+    if (placeAbove) {
+      widget.classList.add('bula-tour-pos-top');
+      const idealAbove = rect.top - widgetHeight - 12;
+      if (idealAbove >= 8) {
+        topPos = Math.min(idealAbove, Math.max(8, Math.round(vh * 0.14)));
+        if (topPos + widgetHeight > rect.top - 8) {
+          topPos = Math.max(8, rect.top - widgetHeight - 10);
+        }
+      } else {
+        topPos = 8;
+      }
+    } else {
+      widget.classList.remove('bula-tour-pos-top');
+      const preferredTop = rect.bottom + 10;
+      const maxTop = Math.max(8, vh - widgetHeight - safeBottom);
+      topPos = Math.max(8, Math.min(preferredTop, maxTop));
+    }
+
+    const clamped = this._clampBulaWidgetCoords(widget, leftPos, topPos);
+    widget.style.left = `${clamped.left}px`;
+    widget.style.top = `${clamped.top}px`;
+    widget.style.right = 'auto';
     widget.style.bottom = 'auto';
+    widget.style.margin = '0';
     widget.style.transform = 'none';
 
     if (pointer) {
       const targetCenterX = rect.left + (rect.width / 2);
-      const pointerLeft = Math.max(22, Math.min(widgetWidth - 46, Math.round(targetCenterX - leftPos - 12)));
+      const pointerLeft = Math.max(22, Math.min(widgetWidth - 46, Math.round(targetCenterX - clamped.left - 12)));
+      pointer.textContent = placeAbove ? '👇' : '👆';
       pointer.style.marginLeft = `${pointerLeft}px`;
       pointer.style.display = 'inline-flex';
     }
+    this._syncBulaToggleIcon(widget);
   },
 
   showBulaTourStep(stepNumber) {
@@ -1076,6 +1243,19 @@ const supervisorModule = {
       widget.style.display = 'block';
 
       const positionStep5 = () => {
+        this._initBulaSupervisorDrag(widget);
+        if (widget.dataset && widget.dataset.userMoved === 'true') {
+          const curLeft = parseFloat(widget.style.left);
+          const curTop = parseFloat(widget.style.top);
+          if (!isNaN(curLeft) && !isNaN(curTop)) {
+            const clamped = this._clampBulaWidgetCoords(widget, curLeft, curTop);
+            widget.style.left = `${clamped.left}px`;
+            widget.style.top = `${clamped.top}px`;
+            this._syncBulaToggleIcon(widget);
+          }
+          return;
+        }
+
         const rect = btnSchedule.getBoundingClientRect();
         const vw = window.innerWidth || document.documentElement.clientWidth || 375;
         const vh = window.innerHeight || document.documentElement.clientHeight || 667;
@@ -1096,17 +1276,21 @@ const supervisorModule = {
         const maxTop = Math.max(16, vh - widgetHeight - safeBottom);
         const topPos = Math.max(16, Math.min(preferredTop, maxTop));
 
+        widget.classList.remove('bula-tour-pos-top');
         widget.style.left = `${Math.round(leftPos)}px`;
         widget.style.top = `${Math.round(topPos)}px`;
+        widget.style.right = 'auto';
         widget.style.bottom = 'auto';
         widget.style.transform = 'none';
 
         if (pointer) {
           const targetCenterX = rect.left + (rect.width / 2);
           const pointerLeft = Math.max(22, Math.min(widgetWidth - 46, Math.round(targetCenterX - leftPos - 12)));
+          pointer.textContent = '👆';
           pointer.style.marginLeft = `${pointerLeft}px`;
           pointer.style.display = rect.bottom > 0 && rect.bottom < vh - 120 ? 'inline-flex' : 'none';
         }
+        this._syncBulaToggleIcon(widget);
       };
 
       positionStep5();

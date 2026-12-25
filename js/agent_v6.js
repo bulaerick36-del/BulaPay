@@ -2159,7 +2159,8 @@ const agentModule = {
     if (backdrop) backdrop.style.display = 'none';
     if (widget) {
       widget.style.display = 'none';
-      widget.classList.remove('bula-tour-mode-bottom');
+      widget.classList.remove('bula-tour-mode-bottom', 'bula-tour-pos-top', 'bula-tour-user-moved', 'bula-tour-dragging');
+      if (widget.dataset) widget.dataset.userMoved = '';
     }
     if (step2Slot) {
       step2Slot.style.display = 'none';
@@ -2215,18 +2216,162 @@ const agentModule = {
     }, 450);
   },
 
+  _syncBulaAgentToggleIcon(widget) {
+    const toggleBtn = document.getElementById('btn-bula-agent-tour-pos-toggle');
+    if (!toggleBtn || !widget) return;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const rect = widget.getBoundingClientRect ? widget.getBoundingClientRect() : { top: parseFloat(widget.style.top) || 0, height: widget.offsetHeight || 190 };
+    const topVal = rect.height ? rect.top : (parseFloat(widget.style.top) || 0);
+    const heightVal = rect.height || widget.offsetHeight || 190;
+    const inUpperHalf = (topVal + (heightVal / 2)) < (vh / 2);
+    toggleBtn.textContent = inUpperHalf ? '⬇️' : '⬆️';
+    toggleBtn.title = inUpperHalf ? 'Mover guía abajo' : 'Mover guía arriba';
+  },
+
+  _clampBulaAgentWidgetCoords(widget, leftPos, topPos) {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const w = widget.offsetWidth || Math.min(390, vw - 24);
+    const h = widget.offsetHeight || 200;
+    const minPad = 8;
+    const maxLeft = Math.max(minPad, vw - w - minPad);
+    const maxTop = Math.max(minPad, vh - h - minPad);
+    return {
+      left: Math.round(Math.max(minPad, Math.min(leftPos, maxLeft))),
+      top: Math.round(Math.max(minPad, Math.min(topPos, maxTop)))
+    };
+  },
+
+  _initBulaAgentDrag(widget) {
+    if (!widget || widget._bulaDragInitialized) return;
+    widget._bulaDragInitialized = true;
+
+    const getPoint = (ev) => {
+      if (ev.touches && ev.touches[0]) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      if (ev.changedTouches && ev.changedTouches[0]) return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
+      return { x: ev.clientX, y: ev.clientY };
+    };
+
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    const onStart = (ev) => {
+      const target = ev.target;
+      if (target && target.closest && target.closest('button, a, input, select, textarea')) return;
+      const inHandle = target && target.closest && (target.closest('.bula-tour-drag-handle') || target.closest('.bula-tour-avatar'));
+      if (!inHandle) return;
+      if (ev.type === 'mousedown' && ev.button !== 0) return;
+
+      const pt = getPoint(ev);
+      const rect = widget.getBoundingClientRect();
+      dragging = true;
+      offsetX = pt.x - rect.left;
+      offsetY = pt.y - rect.top;
+
+      widget.classList.remove('bula-tour-mode-bottom');
+      widget.classList.add('bula-tour-dragging', 'bula-tour-user-moved');
+      if (widget.dataset) widget.dataset.userMoved = 'true';
+      widget.style.left = `${Math.round(rect.left)}px`;
+      widget.style.top = `${Math.round(rect.top)}px`;
+      widget.style.right = 'auto';
+      widget.style.bottom = 'auto';
+      widget.style.margin = '0';
+      widget.style.transform = 'none';
+
+      if (ev.cancelable) ev.preventDefault();
+    };
+
+    const onMove = (ev) => {
+      if (!dragging) return;
+      const pt = getPoint(ev);
+      const clamped = this._clampBulaAgentWidgetCoords(widget, pt.x - offsetX, pt.y - offsetY);
+      widget.style.left = `${clamped.left}px`;
+      widget.style.top = `${clamped.top}px`;
+      this._syncBulaAgentToggleIcon(widget);
+      if (ev.cancelable) ev.preventDefault();
+    };
+
+    const onEnd = () => {
+      if (!dragging) return;
+      dragging = false;
+      widget.classList.remove('bula-tour-dragging');
+      this._syncBulaAgentToggleIcon(widget);
+    };
+
+    widget.addEventListener('mousedown', onStart);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onEnd);
+    widget.addEventListener('touchstart', onStart, { passive: false });
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+  },
+
+  toggleBulaAgentWidgetPosition() {
+    const widget = document.getElementById('bula-agent-tour-widget');
+    const pointer = document.getElementById('bula-agent-tour-pointer');
+    if (!widget) return;
+
+    this._initBulaAgentDrag(widget);
+    const vw = window.innerWidth || document.documentElement.clientWidth || 375;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 667;
+    const rect = widget.getBoundingClientRect();
+    const w = widget.offsetWidth || Math.min(390, vw - 24);
+    const h = widget.offsetHeight || 200;
+    const safeBottom = vw < 640 ? 84 : 16;
+    const currentlyInUpperHalf = (rect.top + (h / 2)) < (vh / 2);
+
+    const targetLeft = rect.width ? rect.left : Math.max(8, Math.round((vw - w) / 2));
+    const targetTop = currentlyInUpperHalf ? (vh - h - safeBottom) : 12;
+    const clamped = this._clampBulaAgentWidgetCoords(widget, targetLeft, targetTop);
+
+    widget.classList.remove('bula-tour-mode-bottom');
+    widget.classList.add('bula-tour-user-moved');
+    widget.classList.toggle('bula-tour-pos-top', !currentlyInUpperHalf);
+    if (widget.dataset) widget.dataset.userMoved = 'true';
+    widget.style.left = `${clamped.left}px`;
+    widget.style.top = `${clamped.top}px`;
+    widget.style.right = 'auto';
+    widget.style.bottom = 'auto';
+    widget.style.margin = '0';
+    widget.style.transform = 'none';
+
+    if (pointer) {
+      pointer.textContent = !currentlyInUpperHalf ? '👇' : '👆';
+    }
+    this._syncBulaAgentToggleIcon(widget);
+  },
+
   _positionBulaAgentWidgetNearTarget(targetEl, forceBottom = false) {
     const widget = document.getElementById('bula-agent-tour-widget');
     const pointer = document.getElementById('bula-agent-tour-pointer');
     if (!widget) return;
 
+    this._initBulaAgentDrag(widget);
+
+    // Si el usuario movió manualmente el globito, respetar su posición y solo mantenerla dentro de pantalla
+    if (widget.dataset && widget.dataset.userMoved === 'true') {
+      const curLeft = parseFloat(widget.style.left);
+      const curTop = parseFloat(widget.style.top);
+      if (!isNaN(curLeft) && !isNaN(curTop)) {
+        const clamped = this._clampBulaAgentWidgetCoords(widget, curLeft, curTop);
+        widget.style.left = `${clamped.left}px`;
+        widget.style.top = `${clamped.top}px`;
+        this._syncBulaAgentToggleIcon(widget);
+      }
+      return;
+    }
+
     if (forceBottom || !targetEl) {
+      widget.classList.remove('bula-tour-pos-top');
       widget.classList.add('bula-tour-mode-bottom');
       if (pointer) {
         pointer.textContent = '👆';
         pointer.style.display = 'inline-flex';
         pointer.style.marginLeft = '44%';
       }
+      this._syncBulaAgentToggleIcon(widget);
       return;
     }
 
@@ -2234,28 +2379,54 @@ const agentModule = {
     const rect = targetEl.getBoundingClientRect();
     const vw = window.innerWidth || document.documentElement.clientWidth || 375;
     const vh = window.innerHeight || document.documentElement.clientHeight || 667;
-    const widgetWidth = Math.min(390, vw - 24);
+    const widgetWidth = widget.offsetWidth || Math.min(390, vw - 24);
+    const widgetHeight = widget.offsetHeight || 205;
+    const safeBottom = vw < 640 ? 84 : 18;
 
-    let leftPos = rect.left;
-    if (leftPos + widgetWidth > vw - 12) leftPos = vw - widgetWidth - 12;
-    if (leftPos < 12) leftPos = 12;
+    let leftPos = rect.left + ((rect.width - widgetWidth) / 2);
+    if (leftPos + widgetWidth > vw - 8) leftPos = vw - widgetWidth - 8;
+    if (leftPos < 8) leftPos = 8;
 
-    const preferredTop = rect.bottom + 10;
-    const maxTop = Math.max(16, vh - 215);
-    const topPos = Math.min(preferredTop, maxTop);
+    // Si el elemento resaltado está en la mitad inferior o colocar debajo taparía los botones, situar Bula ARRIBA
+    const targetCenterY = rect.top + (rect.height / 2);
+    const placeAbove = targetCenterY > (vh * 0.48) || (rect.bottom + 10 + widgetHeight > vh - safeBottom);
 
-    widget.style.left = `${Math.round(leftPos)}px`;
-    widget.style.top = `${Math.round(topPos)}px`;
+    let topPos;
+    if (placeAbove) {
+      widget.classList.add('bula-tour-pos-top');
+      const idealAbove = rect.top - widgetHeight - 12;
+      if (idealAbove >= 8) {
+        // Mantenerlo en la parte superior o justo encima del elemento sin taparlo
+        topPos = Math.min(idealAbove, Math.max(8, Math.round(vh * 0.14)));
+        if (topPos + widgetHeight > rect.top - 8) {
+          topPos = Math.max(8, rect.top - widgetHeight - 10);
+        }
+      } else {
+        topPos = 8;
+      }
+    } else {
+      widget.classList.remove('bula-tour-pos-top');
+      const preferredTop = rect.bottom + 10;
+      const maxTop = Math.max(8, vh - widgetHeight - safeBottom);
+      topPos = Math.max(8, Math.min(preferredTop, maxTop));
+    }
+
+    const clamped = this._clampBulaAgentWidgetCoords(widget, leftPos, topPos);
+    widget.style.left = `${clamped.left}px`;
+    widget.style.top = `${clamped.top}px`;
+    widget.style.right = 'auto';
     widget.style.bottom = 'auto';
+    widget.style.margin = '0';
     widget.style.transform = 'none';
 
     if (pointer) {
       const targetCenterX = rect.left + (rect.width / 2);
-      const pointerLeft = Math.max(20, Math.min(widgetWidth - 46, Math.round(targetCenterX - leftPos - 12)));
-      pointer.textContent = '👆';
+      const pointerLeft = Math.max(20, Math.min(widgetWidth - 46, Math.round(targetCenterX - clamped.left - 12)));
+      pointer.textContent = placeAbove ? '👇' : '👆';
       pointer.style.marginLeft = `${pointerLeft}px`;
       pointer.style.display = 'inline-flex';
     }
+    this._syncBulaAgentToggleIcon(widget);
   },
 
   showBulaAgentTourStep(stepNumber) {
@@ -2300,6 +2471,7 @@ const agentModule = {
       window.addEventListener('resize', this._bulaAgentRepositionHandler);
       window.addEventListener('scroll', this._bulaAgentRepositionHandler, true);
       setTimeout(() => this._bulaAgentRepositionHandler && this._bulaAgentRepositionHandler(), 260);
+      setTimeout(() => this._bulaAgentRepositionHandler && this._bulaAgentRepositionHandler(), 550);
     };
 
     // PASO 1: Bienvenida e ir a "Registrar Cliente"
@@ -2366,20 +2538,19 @@ const agentModule = {
       return;
     }
 
-    // PASO 5: Explicar "Cobrar Cuota" vs "Registrar Pago"
+    // PASO 5: Explicar "Cobrar Cuota" vs "Registrar Pago" (auto-scroll centrado + Bula arriba sin tapar botones)
     if (stepNumber === 5) {
       const actionsWrap = document.getElementById('cobro-primary-action-buttons');
       mountFloatingSpotlight(
         [{ el: actionsWrap, soft: true }],
         actionsWrap,
         'Paso 5 de 8',
-        'Aquí tienes dos botones: en tu día a día pinchas <strong>Cobrar Cuota</strong> para andar rápido, y <strong>Registrar Pago</strong> cuando quieras hacerlo con más calma y ver el cartón completo. En este caso, presiona <strong>Registrar Pago</strong>.',
-        true
+        'Aquí tienes dos botones: en tu día a día pinchas <strong>Cobrar Cuota</strong> para andar rápido, y <strong>Registrar Pago</strong> cuando quieras hacerlo con más calma y ver el cartón completo. En este caso, presiona <strong>Registrar Pago</strong>.'
       );
       return;
     }
 
-    // PASO 6: Abrir "Pago Masivo" en el cartón
+    // PASO 6: Abrir "Pago Masivo" en el cartón (auto-posicionamiento inteligente sin tapar botones)
     if (stepNumber === 6) {
       const massToggle = document.getElementById('agent-mass-payment-toggle') || document.querySelector('#cobro-carton-state .mass-payment-toggle');
       const cartonDays = document.getElementById('carton-inner-wrapper');
@@ -2390,8 +2561,7 @@ const agentModule = {
         ],
         massToggle,
         'Paso 6 de 8',
-        '¡Excelente, este es el cartón! Dale a <strong>Pago Masivo</strong> para ponerlo al día con las cuotas que ya pagó antes de entrar a BulaPay.',
-        true
+        '¡Excelente, este es el cartón! Dale a <strong>Pago Masivo</strong> para ponerlo al día con las cuotas que ya pagó antes de entrar a BulaPay.'
       );
       return;
     }

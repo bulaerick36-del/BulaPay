@@ -7707,7 +7707,66 @@ body:has(#drawer-main-menu.active) {
   width: min(390px, calc(100vw - 24px));
   box-sizing: border-box;
   pointer-events: auto;
+  touch-action: none;
   animation: bulaFloatIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bula-tour-widget.bula-tour-pos-top {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.bula-tour-widget.bula-tour-pos-top .bula-tour-pointer {
+  margin-bottom: 0;
+  margin-top: 4px;
+}
+
+.bula-tour-widget.bula-tour-dragging {
+  transition: none !important;
+  animation: none !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bula-tour-drag-handle {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.bula-tour-widget.bula-tour-dragging .bula-tour-drag-handle,
+.bula-tour-drag-handle:active {
+  cursor: grabbing;
+}
+
+.bula-tour-top-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.bula-tour-pos-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 0.72rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.bula-tour-pos-toggle:hover {
+  background: #d1fae5;
+  transform: scale(1.06);
 }
 
 .bula-tour-widget.bula-tour-mode-bottom {
@@ -7919,12 +7978,15 @@ body:has(#drawer-main-menu.active) {
 }
 
 @media (max-width: 640px) {
-  .bula-tour-widget.bula-tour-step5-mode {
+  .bula-tour-widget.bula-tour-step5-mode:not(.bula-tour-user-moved) {
     left: 12px !important;
     right: 12px !important;
     width: auto !important;
     max-width: 420px;
     margin: 0 auto;
+  }
+
+  .bula-tour-widget.bula-tour-step5-mode {
     max-height: calc(100dvh - 110px);
     overflow-y: auto;
     z-index: 10600 !important;

@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9040">
+  <link rel="stylesheet" href="css/style.css?v=9041">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -894,9 +894,12 @@
             <div class="bula-tour-card">
               <div id="bula-tour-avatar" class="bula-tour-avatar" aria-hidden="true"></div>
               <div class="bula-tour-bubble">
-                <div class="bula-tour-bubble-top">
-                  <span class="bula-tour-name-badge">🛵 Bula · Guía BulaPay</span>
-                  <span id="bula-tour-step-pill" class="bula-tour-step-pill">Paso 1 de 4</span>
+                <div class="bula-tour-bubble-top bula-tour-drag-handle" title="Arrastra para mover la guía">
+                  <span class="bula-tour-name-badge">⋮⋮ 🛵 Bula · Guía BulaPay</span>
+                  <div class="bula-tour-top-controls">
+                    <span id="bula-tour-step-pill" class="bula-tour-step-pill">Paso 1 de 4</span>
+                    <button type="button" id="btn-bula-tour-pos-toggle" class="bula-tour-pos-toggle" onclick="event.stopPropagation(); if(window.supervisorModule) supervisorModule.toggleBulaWidgetPosition();" title="Mover arriba / abajo" aria-label="Mover guía arriba o abajo">⬆️</button>
+                  </div>
                 </div>
                 <p id="bula-tour-message" class="bula-tour-message"></p>
                 <div class="bula-tour-actions">
@@ -1154,9 +1157,12 @@
         <div class="bula-tour-card">
           <div id="bula-agent-tour-avatar" class="bula-tour-avatar" aria-hidden="true"></div>
           <div class="bula-tour-bubble">
-            <div class="bula-tour-bubble-top">
-              <span class="bula-tour-name-badge">🛵 Bula · Guía de Migración</span>
-              <span id="bula-agent-tour-step-pill" class="bula-tour-step-pill">Paso 1 de 8</span>
+            <div class="bula-tour-bubble-top bula-tour-drag-handle" title="Arrastra para mover la guía">
+              <span class="bula-tour-name-badge">⋮⋮ 🛵 Bula · Guía de Migración</span>
+              <div class="bula-tour-top-controls">
+                <span id="bula-agent-tour-step-pill" class="bula-tour-step-pill">Paso 1 de 8</span>
+                <button type="button" id="btn-bula-agent-tour-pos-toggle" class="bula-tour-pos-toggle" onclick="event.stopPropagation(); if(window.agentModule) agentModule.toggleBulaAgentWidgetPosition();" title="Mover arriba / abajo" aria-label="Mover guía arriba o abajo">⬆️</button>
+              </div>
             </div>
             <p id="bula-agent-tour-message" class="bula-tour-message"></p>
             <div class="bula-tour-actions">
@@ -2453,8 +2459,8 @@
   <script src="js/db.js?v=11090"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
-  <script src="js/supervisor.js?v=11090"></script>
-  <script src="js/agent_v6.js?v=11087"></script>
+  <script src="js/supervisor.js?v=11091"></script>
+  <script src="js/agent_v6.js?v=11088"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
   <script src="js/superadmin.js?v=11086"></script>
