@@ -863,6 +863,10 @@ const supervisorModule = {
   },
 
   goToScheduleFromBulaTour() {
+    if (this._bulaNewRouteMasterCtx) {
+      this._pendingMasterTourAfterScheduleModal = this._bulaNewRouteMasterCtx;
+      this._bulaNewRouteMasterCtx = null;
+    }
     this.completeBulaTour();
     const btnSchedule = document.getElementById('btn-schedule-config');
     if (btnSchedule && typeof btnSchedule.click === 'function') {
@@ -873,7 +877,12 @@ const supervisorModule = {
   },
 
   finishBulaTourStep5() {
+    const newRouteCtx = this._bulaNewRouteMasterCtx || null;
+    this._bulaNewRouteMasterCtx = null;
     this.completeBulaTour();
+    if (newRouteCtx && window.bulaMasterTour && typeof window.bulaMasterTour.startForNewRoute === 'function') {
+      window.bulaMasterTour.startForNewRoute(newRouteCtx);
+    }
   },
 
   dismissBulaStep3Bubble() {
@@ -1806,6 +1815,7 @@ const supervisorModule = {
               }
 
               if (showBulaStep4) {
+                this._bulaNewRouteMasterCtx = null;
                 this._pendingBulaStep5 = true;
               }
             } else {
@@ -1833,6 +1843,11 @@ const supervisorModule = {
                 } else {
                   alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
                 }
+                this._bulaNewRouteMasterCtx = {
+                  mode: 'new',
+                  routeName: routeName,
+                  agentName: (agentsData[0] && (agentsData[0].name || agentsData[0].username)) || 'tu agente'
+                };
                 this._pendingBulaStep5 = true;
               } else {
                 await alert(`✅ Ruta "${routeName}" creada con éxito.\n👤 Se registraron ${agentsData.length} agentes asignados.`);
@@ -8067,6 +8082,10 @@ const supervisorModule = {
 
   async openScheduleModal() {
     if (this._bulaTourActive && this._bulaTourStep === 5) {
+      if (this._bulaNewRouteMasterCtx) {
+        this._pendingMasterTourAfterScheduleModal = this._bulaNewRouteMasterCtx;
+        this._bulaNewRouteMasterCtx = null;
+      }
       this.completeBulaTour();
     }
     const modal = document.getElementById('modal-route-schedule');
@@ -8162,6 +8181,14 @@ const supervisorModule = {
   closeScheduleModal() {
     const modal = document.getElementById('modal-route-schedule');
     if (modal) modal.classList.remove('active');
+
+    if (this._pendingMasterTourAfterScheduleModal) {
+      const routeCtx = this._pendingMasterTourAfterScheduleModal;
+      this._pendingMasterTourAfterScheduleModal = null;
+      if (window.bulaMasterTour && typeof window.bulaMasterTour.startForNewRoute === 'function') {
+        window.bulaMasterTour.startForNewRoute(routeCtx);
+      }
+    }
   },
   
   renderScheduleExtensions(routes) {
