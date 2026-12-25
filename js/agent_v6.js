@@ -2867,7 +2867,8 @@ const agentModule = {
 
   async _insertPaymentsFast(supabase, rowsArray) {
     if (!this._unsupportedPaymentCols) this._unsupportedPaymentCols = new Set();
-    const optionalPayCols = ['es_pago_migrado', 'is_mass_payment', 'liquidado', 'route_id', 'credit_id'];
+    // Orden de degradación seguro: nunca quitar 'es_pago_migrado' si el error es por otra columna
+    const optionalPayCols = ['credit_id', 'route_id', 'liquidado', 'is_mass_payment', 'es_pago_migrado'];
     let payload = rowsArray.map(r => {
       const clone = { ...r };
       this._unsupportedPaymentCols.forEach(col => { delete clone[col]; });
@@ -2882,9 +2883,8 @@ const agentModule = {
       payError = res.error;
       if (!payError) break;
       const errMsg = String(payError.message || '').toLowerCase();
-      const missingCol = optionalPayCols.find(
-        col => (col in payload[0]) && (payError.code === 'PGRST204' || errMsg.includes(col.toLowerCase()))
-      );
+      const missingCol = optionalPayCols.find(col => (col in payload[0]) && errMsg.includes(col.toLowerCase()))
+        || (payError.code === 'PGRST204' ? optionalPayCols.find(col => col in payload[0]) : null);
       if (!missingCol) break;
       this._unsupportedPaymentCols.add(missingCol);
       payload = payload.map(row => {
@@ -3408,13 +3408,20 @@ const agentModule = {
       ]);
 
       // Regla automática de 24h: si migracion_expira_en > NOW(), todo Pago Masivo se marca es_pago_migrado = true
+      let resolvedMigrationRoute = agentRouteForMigration;
+      if ((!resolvedMigrationRoute || resolvedMigrationRoute.es_ruta_migrada === undefined) && window.BulaPayDB && typeof window.BulaPayDB.getRouteById === 'function') {
+        const fallbackRid = this.currentClient?.routeId || this.currentClient?.route_id || fetchedCarton?.route_id || currentUser?.routeId || currentUser?.route_id || null;
+        if (fallbackRid) {
+          resolvedMigrationRoute = await window.BulaPayDB.getRouteById(fallbackRid, true).catch(() => resolvedMigrationRoute);
+        }
+      }
       const isMigrated = Boolean(
-        agentRouteForMigration &&
+        resolvedMigrationRoute &&
         window.BulaPayDB &&
         typeof window.BulaPayDB.isRouteInMigrationWindow === 'function' &&
-        window.BulaPayDB.isRouteInMigrationWindow(agentRouteForMigration, new Date())
+        window.BulaPayDB.isRouteInMigrationWindow(resolvedMigrationRoute, new Date())
       );
-      this.updateMigrationBannerUI(agentRouteForMigration);
+      this.updateMigrationBannerUI(resolvedMigrationRoute);
 
       if (!isMigrated && uniqueInstallments.length < 2) {
         alert('Operación denegada: El Pago Masivo requiere seleccionar 2 o más cuotas. Para pagos individuales, espere a mañana.');
@@ -6998,7 +7005,10 @@ const agentModule = {
           }
         }
 
-        // Verificar si la ruta está dentro de la ventana de 24h de Modo Migración
+        // Verificar si la ruta está dentro de la ventana de 24h de Modo Migración (refrescar si falta metadata)
+        if ((!resolvedRouteObj || resolvedRouteObj.es_ruta_migrada === undefined) && effectiveRouteId && window.BulaPayDB && typeof window.BulaPayDB.getRouteById === 'function') {
+          resolvedRouteObj = await window.BulaPayDB.getRouteById(effectiveRouteId, true).catch(() => resolvedRouteObj);
+        }
         isRouteMigratingNow = Boolean(
           resolvedRouteObj &&
           (resolvedRouteObj.es_ruta_migrada === true || resolvedRouteObj.es_ruta_migrada === 'true') &&
@@ -7164,7 +7174,7 @@ const agentModule = {
       persistCapitalDeductionIfNeeded = async () => {
         if (!capitalDescontadoEnTransaccion) {
           capitalDescontadoEnTransaccion = true;
-          if (!isIndependentAgent && usoCapitalAutorizado && capitalAsignadoAUsar > 0) {
+          if (!isIndependentAgent && !isRouteMigratingNow && usoCapitalAutorizado && capitalAsignadoAUsar > 0) {
             try {
               await window.BulaPayDB.registrarUsoCapitalAsignado({
                 routeId: effectiveRouteId || routeId || null,

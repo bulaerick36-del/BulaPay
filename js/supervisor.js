@@ -3044,6 +3044,7 @@ const supervisorModule = {
     // 3. En Bolsillo (Efectivo) = Capital Base + Total Recaudado - Total Préstamos Realizados
     const paymentsRoute = allPayments.filter(p => {
       if (!p) return false;
+      if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p, filteredRoutes)) return false;
       const pId = String(p.id || '');
       if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
       const pStatus = String(p.status || '').toUpperCase();
@@ -3056,7 +3057,9 @@ const supervisorModule = {
              (pAgentName && (routeAgentNames.has(pAgentName) || routeAgentUsernames.has(pAgentName)));
     });
     const totalRecaudos = paymentsRoute.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-    const totalPrestados = selectedClients.reduce((sum, c) => sum + (Number(c.amount || c.monto_prestado) || 0), 0);
+    const totalPrestados = selectedClients
+      .filter(c => !(window.BulaPayDB && typeof window.BulaPayDB.isMigratedCredit === 'function' && window.BulaPayDB.isMigratedCredit(c, filteredRoutes)))
+      .reduce((sum, c) => sum + (Number(c.amount || c.monto_prestado) || 0), 0);
     const enBolsillo = Math.max(0, capitalBase + totalRecaudos - totalPrestados);
 
     // 4. Ganancias Proyectadas (Intereses esperados de cartera activa)
@@ -5404,7 +5407,7 @@ const supervisorModule = {
 
       // Pagos realizados dentro del rango de 6 AM a 6 AM o en la fecha local seleccionada (excluyendo Pagos Migrados)
       const paymentsOnDate = clientPayments.filter(p => {
-        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) return false;
+        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p, routes)) return false;
         const pId = String(p.id || '');
         if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
         const pStatus = String(p.status || '').trim();
@@ -6578,7 +6581,7 @@ const supervisorModule = {
 
     (payments || []).forEach(p => {
       if (!p) return;
-      if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) return;
+      if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p, uniqueRoutes)) return;
       const pId = String(p.id || `${p.clientCedula || p.client_cedula}_${p.amount}_${p.date || p.created_at}`);
       if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return;
 
@@ -6785,7 +6788,7 @@ const supervisorModule = {
 
       (payments || []).forEach(p => {
         if (!p) return;
-        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p)) return;
+        if (window.BulaPayDB && typeof window.BulaPayDB.isMigratedPayment === 'function' && window.BulaPayDB.isMigratedPayment(p, uniqueRoutes)) return;
         const pId = p.id || `${p.clientCedula || p.client_cedula}_${p.amount}_${p.date || p.created_at}`;
         if (String(pId).startsWith('pay_init_') || String(pId).startsWith('pend_')) return;
 

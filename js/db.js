@@ -3563,16 +3563,126 @@ const db = {
     return savedRoute;
   },
 
-  isMigratedPayment(p) {
-    if (!p) return false;
-    if (p.es_pago_migrado === true || p.es_pago_migrado === 'true') return true;
-    const st = String(p.status || '').trim().toLowerCase();
-    return st.includes('migrado');
+  _resolveRouteForMigrationCheck(record, routeOrMap = null) {
+    if (!record) return null;
+    const recRouteId = String(record.route_id || record.routeId || '').trim().toLowerCase();
+    const recAgent = String(record.agent_id || record.agentId || record.agentUsername || '').trim().toLowerCase();
+
+    const matchInList = (list) => {
+      if (!Array.isArray(list) || list.length === 0) return null;
+      if (recRouteId) {
+        const byId = list.find(r => r && String(r.id || '').trim().toLowerCase() === recRouteId);
+        if (byId) return byId;
+      }
+      if (recAgent) {
+        const byAgent = list.find(r => {
+          if (!r) return false;
+          const rAg = String(r.agent_id || '').trim().toLowerCase();
+          if (rAg && rAg === recAgent) return true;
+          if (r.agentUsername) {
+            const parts = String(r.agentUsername).toLowerCase().split(/[,;|\s]+/).filter(Boolean);
+            if (parts.includes(recAgent)) return true;
+          }
+          return false;
+        });
+        if (byAgent) return byAgent;
+      }
+      return null;
+    };
+
+    if (routeOrMap) {
+      if (routeOrMap instanceof Map) {
+        if (recRouteId && routeOrMap.has(recRouteId)) return routeOrMap.get(recRouteId);
+        if (recAgent && routeOrMap.has(recAgent)) return routeOrMap.get(recAgent);
+        return matchInList(Array.from(routeOrMap.values()));
+      }
+      if (Array.isArray(routeOrMap)) {
+        const found = matchInList(routeOrMap);
+        if (found) return found;
+      } else if (typeof routeOrMap === 'object') {
+        const singleId = String(routeOrMap.id || '').trim().toLowerCase();
+        if (!recRouteId || !singleId || recRouteId === singleId) {
+          return routeOrMap;
+        }
+      }
+    }
+
+    if (Array.isArray(this.routesCache) && this.routesCache.length > 0) {
+      return matchInList(this.routesCache);
+    }
+    return null;
   },
 
-  isMigratedCredit(c) {
+  _getRecordTimestampMs(rec) {
+    if (!rec) return 0;
+    const raw = rec.created_at || rec.fecha_apertura || rec.fecha_inicio || rec.fecha_pago || rec.fecha || rec.timestamp || rec.date;
+    if (!raw) return 0;
+    if (raw instanceof Date) return isNaN(raw.getTime()) ? 0 : raw.getTime();
+    const s = String(raw).trim();
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T12:00:00-05:00`) : new Date(s);
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+  },
+
+  isMigratedPayment(p, routeOrMap = null) {
+    if (!p) return false;
+    if (p.es_pago_migrado === true || p.es_pago_migrado === 'true') return true;
+    const pId = String(p.id || '').trim().toLowerCase();
+    if (pId.startsWith('pay_mig_')) return true;
+    const st = String(p.status || '').trim().toLowerCase();
+    if (st.includes('migrado')) return true;
+
+    const pType = String(p.payment_type || '').trim().toLowerCase();
+    const pNotes = String(p.notes || p.nota || '').trim().toLowerCase();
+    const isMassOrMigratedRenov = (
+      p.is_mass_payment === true ||
+      p.is_mass_payment === 'true' ||
+      st.includes('masivo') ||
+      pType.includes('masivo') ||
+      pNotes.includes('masivo')
+    );
+    if (isMassOrMigratedRenov) {
+      const r = this._resolveRouteForMigrationCheck(p, routeOrMap);
+      if (r && (r.es_ruta_migrada === true || r.es_ruta_migrada === 'true') && r.migracion_expira_en) {
+        const expMs = new Date(r.migracion_expira_en).getTime();
+        const recMs = this._getRecordTimestampMs(p);
+        if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+      }
+    }
+    return false;
+  },
+
+  isMigratedCredit(c, routeOrMap = null) {
     if (!c) return false;
-    return c.es_credito_migrado === true || c.es_credito_migrado === 'true';
+    if (c.es_credito_migrado === true || c.es_credito_migrado === 'true') return true;
+    const r = this._resolveRouteForMigrationCheck(c, routeOrMap);
+    if (r && (r.es_ruta_migrada === true || r.es_ruta_migrada === 'true') && r.migracion_expira_en) {
+      const expMs = new Date(r.migracion_expira_en).getTime();
+      const recMs = this._getRecordTimestampMs(c);
+      if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+    }
+    return false;
+  },
+
+  isMigratedCashMovement(m, routeOrMap = null) {
+    if (!m) return false;
+    if (m.es_migrado === true || m.es_pago_migrado === true || m.es_credito_migrado === true) return true;
+    const concept = String(m.concept || m.concepto || m.notes || '').toLowerCase();
+    if (concept.includes('migrado')) return true;
+    const typeStr = String(m.type || m.tipo || '').toLowerCase();
+    const isLoanOrMigrationMove = (
+      typeStr === 'egreso_capital_asignado' ||
+      m.aceptadoPorAgente === true ||
+      Number(m.capitalAsignadoUtilizado || 0) > 0
+    );
+    if (isLoanOrMigrationMove) {
+      const r = this._resolveRouteForMigrationCheck(m, routeOrMap);
+      if (r && (r.es_ruta_migrada === true || r.es_ruta_migrada === 'true') && r.migracion_expira_en) {
+        const expMs = new Date(r.migracion_expira_en).getTime();
+        const recMs = this._getRecordTimestampMs(m);
+        if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+      }
+    }
+    return false;
   },
 
   isRouteInMigrationWindow(route, nowDate = new Date()) {
@@ -5226,9 +5336,10 @@ const db = {
     // FÓRMULA BASE: Efectivo en Bolsillo Inicial preliminar
     let efectivoInicial = Math.round(capitalBase);
 
+    const migrationRouteCtx = route || allRoutes;
     const doesPaymentBelong = (p) => {
       if (!p) return false;
-      if (this.isMigratedPayment(p)) return false;
+      if (this.isMigratedPayment(p, migrationRouteCtx)) return false;
       const pId = String(p.id || '').trim();
       if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
       const pStatus = String(p.status || '').toUpperCase();
@@ -5344,7 +5455,7 @@ const db = {
     // Filtramos todos los cartones/créditos reales de la jornada (excluyendo créditos migrados)
     const shiftCartones = (allCartones || []).filter(c => {
       if (!c) return false;
-      if (this.isMigratedCredit(c)) return false;
+      if (this.isMigratedCredit(c, migrationRouteCtx)) return false;
       if (!scope.isMaster && !this.recordBelongsToScope(c, scope)) return false;
       const cRoute = String(c.route_id || c.routeId || '').trim().toLowerCase();
       const cAgent = String(c.agent_id || c.agentId || '').trim().toLowerCase();
@@ -5364,7 +5475,7 @@ const db = {
     // Incluir clientes de hoy que no estén duplicados en cartones (excluyendo créditos migrados)
     const shiftClients = routeClients.filter(c => {
       if (!c) return false;
-      if (this.isMigratedCredit(c)) return false;
+      if (this.isMigratedCredit(c, migrationRouteCtx)) return false;
       const cId = String(c.id || '').toLowerCase();
       const cCed = String(c.cedula || '').toLowerCase();
       if (shiftCartonIds.has(cId) || (shiftCartonClientIds.has(cCed) && shiftCartones.length > 0)) {
@@ -5439,6 +5550,7 @@ const db = {
     try {
       const allAuditLogs = JSON.parse(localStorage.getItem('bulapay_capital_autorizado_uso') || '[]');
       todayAuditLogs = allAuditLogs.filter(log => {
+        if (this.isMigratedCashMovement(log, migrationRouteCtx)) return false;
         if (log.shiftDateStr && log.shiftDateStr === todayStr && (log.aceptadoPorAgente === true || Number(log.capitalAsignadoUtilizado) > 0)) {
           if (!scope.isMaster && log.supervisorId && scope.supLower && String(log.supervisorId).trim().toLowerCase() !== scope.supLower) return false;
           if (targetRouteId && targetRouteId !== 'ALL') {
@@ -5509,6 +5621,7 @@ const db = {
           const targetRouteLower = (targetRouteId && targetRouteId !== 'ALL') ? String(targetRouteId).trim().toLowerCase() : '';
           const routeSupLower = String(route?.supervisor_id || '').trim().toLowerCase();
           dbMovs.forEach(m => {
+            if (this.isMigratedCashMovement(m, migrationRouteCtx)) return;
             const mRouteLower = String(m.route_id || m.routeId || '').trim().toLowerCase();
             if (targetRouteLower && mRouteLower && mRouteLower !== targetRouteLower) return;
             const mSupLower = String(m.supervisor_id || m.supervisorId || '').trim().toLowerCase();
@@ -5863,6 +5976,13 @@ return {
       if (!effectiveRouteId && currentUser) {
         const fallbackRouteId = currentUser.routeId || currentUser.route_id || (typeof this.getActiveRouteIdForUser === 'function' ? await this.getActiveRouteIdForUser(currentUser) : null);
         if (fallbackRouteId) effectiveRouteId = String(fallbackRouteId).trim();
+      }
+      if (!routeObj && effectiveRouteId) {
+        try { routeObj = await this.getRouteById(effectiveRouteId, true); } catch (_) {}
+      }
+      if (routeObj && this.isRouteInMigrationWindow(routeObj)) {
+        console.log(`[BulaPay] Modo Migración (24h) activo en ruta ${effectiveRouteId}: omitiendo descuento de capital y fila en caja_movimientos.`);
+        return null;
       }
 
       const routeSupId = routeObj && routeObj.supervisor_id ? routeObj.supervisor_id : null;
@@ -7010,7 +7130,15 @@ return {
     }
 
     // 1. REGLA UNIFICADA CLIENTE: Buscar por cédula en tabla 'clients'. Si no existe, crear registro en 'clients' (se crea una sola vez). Si existe, actualizar ficha.
-    const isMigratedCreditFlag = Boolean(client.es_credito_migrado === true || client.es_credito_migrado === 'true');
+    let isMigratedCreditFlag = Boolean(client.es_credito_migrado === true || client.es_credito_migrado === 'true');
+    if (!isMigratedCreditFlag && routeId) {
+      try {
+        const routeCheck = await this.getRouteById(routeId);
+        if (routeCheck && this.isRouteInMigrationWindow(routeCheck)) {
+          isMigratedCreditFlag = true;
+        }
+      } catch (_) {}
+    }
     const clientPayload = {
       cedula: cedulaStr,
       name: String(client.name || '').trim(),
@@ -7073,6 +7201,7 @@ return {
 
       if (insertErr && (insertErr.code === 'PGRST204' || insertErr.code === '42703' || (insertErr.message && (insertErr.message.includes('column') || insertErr.message.includes('schema cache'))))) {
         console.warn('Reintentando inserción en clients con payload personal esencial...', insertErr);
+        const errMsgLower = String(insertErr.message || '').toLowerCase();
         const essentialPayload = {
           cedula: cedulaStr,
           name: String(client.name || '').trim(),
@@ -7082,12 +7211,17 @@ return {
           zone: client.zone ? String(client.zone).trim() : '',
           risk: client.risk || 'Verde',
           agent_id: agentId,
-          supervisor_id: supervisorId
+          supervisor_id: supervisorId,
+          ...(!errMsgLower.includes('es_credito_migrado') ? { es_credito_migrado: isMigratedCreditFlag } : {})
         };
-        const retryResult = await supabase
+        let retryResult = await supabase
           .from('clients')
           .insert([essentialPayload])
           .select();
+        if (retryResult.error && ('es_credito_migrado' in essentialPayload) && (retryResult.error.code === 'PGRST204' || String(retryResult.error.message || '').toLowerCase().includes('es_credito_migrado'))) {
+          delete essentialPayload.es_credito_migrado;
+          retryResult = await supabase.from('clients').insert([essentialPayload]).select();
+        }
         newCls = retryResult.data;
         insertErr = retryResult.error;
       }
@@ -7138,9 +7272,25 @@ return {
 
     const insertCartonTask = async () => {
       try {
-        const { data: cData, error: cErr } = await supabase.from('cartones').insert([cartonPayload]).select();
+        const optionalCartonCols = ['saldo_anterior', 'discount_reason', 'created_at', 'es_credito_migrado'];
+        let attemptPayload = { ...cartonPayload };
+        let cData = null;
+        let cErr = null;
+        for (let attempt = 0; attempt <= optionalCartonCols.length; attempt++) {
+          const res = await supabase.from('cartones').insert([attemptPayload]).select();
+          cData = res.data;
+          cErr = res.error;
+          if (!cErr) break;
+          const errMsg = String(cErr.message || '').toLowerCase();
+          const colToStrip = optionalCartonCols.find(col => (col in attemptPayload) && errMsg.includes(col.toLowerCase()))
+            || (cErr.code === 'PGRST204' ? optionalCartonCols.find(col => col in attemptPayload) : null);
+          if (!colToStrip) break;
+          console.warn(`⚠️ Advertencia al insertar cartón (quitando columna opcional '${colToStrip}')...`, cErr.message);
+          delete attemptPayload[colToStrip];
+        }
         if (cErr) {
           console.warn("⚠️ Advertencia al insertar cartón completo en 'cartones'. Reintentando con payload esencial...", cErr);
+          const errMsgLower = String(cErr.message || '').toLowerCase();
           const essentialCartonPayload = {
             ...(hasValidCartonUuid ? { id: newCartonUuid } : {}),
             cliente_id: cedulaStr,
@@ -7156,9 +7306,14 @@ return {
             net_cash: netCashVal,
             route_id: routeId,
             agent_id: agentId,
-            supervisor_id: supervisorId
+            supervisor_id: supervisorId,
+            ...(!errMsgLower.includes('es_credito_migrado') ? { es_credito_migrado: isMigratedCreditFlag } : {})
           };
-          const retryRes = await supabase.from('cartones').insert([essentialCartonPayload]).select();
+          let retryRes = await supabase.from('cartones').insert([essentialCartonPayload]).select();
+          if (retryRes.error && ('es_credito_migrado' in essentialCartonPayload) && (retryRes.error.code === 'PGRST204' || String(retryRes.error.message || '').toLowerCase().includes('es_credito_migrado'))) {
+            delete essentialCartonPayload.es_credito_migrado;
+            retryRes = await supabase.from('cartones').insert([essentialCartonPayload]).select();
+          }
           if (retryRes.error) {
             console.error("❌ Error definitivo al insertar cartón en 'cartones':", retryRes.error);
             return { insertedCarton: null, cartonError: retryRes.error };
@@ -7391,6 +7546,16 @@ return {
       ? Math.round(Number(payload.net_cash))
       : Math.max(0, newMontoPrestado - discountVal - rolloverVal);
 
+    let isMigratedCreditFlag = Boolean(payload.es_credito_migrado === true || payload.es_credito_migrado === 'true');
+    if (!isMigratedCreditFlag && routeId) {
+      try {
+        const routeCheck = await this.getRouteById(routeId);
+        if (routeCheck && this.isRouteInMigrationWindow(routeCheck)) {
+          isMigratedCreditFlag = true;
+        }
+      } catch (_) {}
+    }
+
     let insertedCartonRecord = null;
     let cartonError = null;
 
@@ -7491,14 +7656,15 @@ return {
         if (realRecaudoVal <= 0) return;
 
         const renovPayRecord = {
-          id: `pay_renov_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          id: `${isMigratedCreditFlag ? 'pay_mig_renov_' : 'pay_renov_'}${Date.now()}_${Math.floor(Math.random() * 1000)}`,
           clientCedula: String(clientId).trim(),
           carton_id: payload.old_carton_id || null,
           installmentNumber: 999,
           amount: realRecaudoVal,
           date: todayStr,
-          status: 'Pagado',
+          status: isMigratedCreditFlag ? 'Pagado [Pago Migrado]' : 'Pagado',
           payment_type: 'Renovacion',
+          es_pago_migrado: isMigratedCreditFlag,
           liquidado: true,
           agentName: currentUser ? (currentUser.name || currentUser.username) : (agentId || 'Sistema'),
           agent_id: agentId,
@@ -7510,22 +7676,16 @@ return {
           updated_at: nowIso
         };
         try {
-          const { error: pErr } = await supabase.from('payments').insert([renovPayRecord]);
-          if (pErr) {
-            console.warn("Reintentando pago de renovación sin route_id/updated_at:", pErr.message);
-            delete renovPayRecord.route_id;
-            delete renovPayRecord.updated_at;
-            const { error: pErr2 } = await supabase.from('payments').insert([renovPayRecord]);
-            if (pErr2) {
-              delete renovPayRecord.liquidado;
-              delete renovPayRecord.routeId;
-              const { error: pErr3 } = await supabase.from('payments').insert([renovPayRecord]);
-              if (pErr3) {
-                delete renovPayRecord.payment_type;
-                delete renovPayRecord.carton_id;
-                await supabase.from('payments').insert([renovPayRecord]);
-              }
-            }
+          const optRenovCols = ['updated_at', 'route_id', 'routeId', 'liquidado', 'payment_type', 'carton_id', 'es_pago_migrado'];
+          let attemptPay = { ...renovPayRecord };
+          for (let i = 0; i <= optRenovCols.length; i++) {
+            const { error: pErr } = await supabase.from('payments').insert([attemptPay]);
+            if (!pErr) break;
+            const msg = String(pErr.message || '').toLowerCase();
+            const col = optRenovCols.find(c => (c in attemptPay) && msg.includes(c.toLowerCase()))
+              || optRenovCols.find(c => c in attemptPay);
+            if (!col) break;
+            delete attemptPay[col];
           }
         } catch (ePay) {
           console.warn("Aviso al insertar pago de renovación en payments:", ePay?.message);
@@ -7551,15 +7711,31 @@ return {
 
       if (rpcSucceeded && newCartonUuid) {
         try {
+          const newStateUpdate = {
+            estado: 'ACTIVO POR RENOVACION',
+            status: 'ACTIVO POR RENOVACION',
+            updated_at: nowIso,
+            ...(isMigratedCreditFlag ? { es_credito_migrado: true } : {})
+          };
           const { error: errNewState } = await supabase
             .from('cartones')
-            .update({ estado: 'ACTIVO POR RENOVACION', status: 'ACTIVO POR RENOVACION', updated_at: nowIso })
+            .update(newStateUpdate)
             .eq('id', String(newCartonUuid).trim());
           if (errNewState) {
-            await supabase
+            const fallbackUpdate = {
+              estado: 'ACTIVO POR RENOVACION',
+              ...(isMigratedCreditFlag && !String(errNewState.message || '').toLowerCase().includes('es_credito_migrado') ? { es_credito_migrado: true } : {})
+            };
+            const { error: errFb } = await supabase
               .from('cartones')
-              .update({ estado: 'ACTIVO POR RENOVACION' })
+              .update(fallbackUpdate)
               .eq('id', String(newCartonUuid).trim());
+            if (errFb && ('es_credito_migrado' in fallbackUpdate)) {
+              await supabase
+                .from('cartones')
+                .update({ estado: 'ACTIVO POR RENOVACION' })
+                .eq('id', String(newCartonUuid).trim());
+            }
           }
         } catch (_) {}
       }
@@ -7699,32 +7875,27 @@ return {
             route_id: routeId,
             agent_id: agentId,
             supervisor_id: supervisorId,
-            es_credito_migrado: Boolean(payload.es_credito_migrado === true || payload.es_credito_migrado === 'true'),
+            es_credito_migrado: isMigratedCreditFlag,
             created_at: nowIso
           };
 
-          const { data: insertedCarton, error: cartonErr } = await supabase
-            .from('cartones')
-            .insert([cartonPayload])
-            .select();
-
+          const optRenovCartonCols = ['rollover_amount', 'status', 'saldo_anterior', 'created_at', 'es_credito_migrado'];
+          let attemptCarton = { ...cartonPayload };
+          let insertedCarton = null;
+          let cartonErr = null;
+          for (let attempt = 0; attempt <= optRenovCartonCols.length; attempt++) {
+            const res = await supabase.from('cartones').insert([attemptCarton]).select();
+            insertedCarton = res.data;
+            cartonErr = res.error;
+            if (!cartonErr) break;
+            const errMsg = String(cartonErr.message || '').toLowerCase();
+            const colToStrip = optRenovCartonCols.find(col => (col in attemptCarton) && errMsg.includes(col.toLowerCase()))
+              || (cartonErr.code === 'PGRST204' ? optRenovCartonCols.find(col => col in attemptCarton) : null);
+            if (!colToStrip) break;
+            delete attemptCarton[colToStrip];
+          }
           if (cartonErr) {
-            console.warn("⚠️ Reintentando inserción de nuevo cartón sin rollover_amount/status/es_credito_migrado...", cartonErr);
-            delete cartonPayload.rollover_amount;
-            delete cartonPayload.status;
-            if (String(cartonErr.message || '').toLowerCase().includes('es_credito_migrado') || cartonErr.code === 'PGRST204') {
-              delete cartonPayload.es_credito_migrado;
-            }
-            const { data: retryData, error: retryErr } = await supabase
-              .from('cartones')
-              .insert([cartonPayload])
-              .select();
-
-            if (retryErr) {
-              cartonError = retryErr;
-            } else if (retryData && retryData.length > 0) {
-              insertedCartonRecord = retryData[0];
-            }
+            cartonError = cartonErr;
           } else if (insertedCarton && insertedCarton.length > 0) {
             insertedCartonRecord = insertedCarton[0];
           }
@@ -7754,16 +7925,29 @@ return {
           route_id: routeId,
           agent_id: agentId,
           supervisor_id: supervisorId,
+          es_credito_migrado: isMigratedCreditFlag,
           created_at: nowIso
         };
 
-        const { data: insertedCarton, error: cartonErr } = await supabase
-          .from('cartones')
-          .insert([cartonPayload])
-          .select();
+        const optNewCartonCols = ['rollover_amount', 'saldo_anterior', 'discount_reason', 'created_at', 'es_credito_migrado'];
+        let attemptCarton = { ...cartonPayload };
+        let insertedCarton = null;
+        let cartonErr = null;
+        for (let attempt = 0; attempt <= optNewCartonCols.length; attempt++) {
+          const res = await supabase.from('cartones').insert([attemptCarton]).select();
+          insertedCarton = res.data;
+          cartonErr = res.error;
+          if (!cartonErr) break;
+          const errMsg = String(cartonErr.message || '').toLowerCase();
+          const colToStrip = optNewCartonCols.find(col => (col in attemptCarton) && errMsg.includes(col.toLowerCase()))
+            || (cartonErr.code === 'PGRST204' ? optNewCartonCols.find(col => col in attemptCarton) : null);
+          if (!colToStrip) break;
+          delete attemptCarton[colToStrip];
+        }
 
         if (cartonErr) {
           console.warn("⚠️ Advertencia en registerCreditToExistingClient al insertar cartón. Reintentando con payload esencial...", cartonErr);
+          const errMsgLower = String(cartonErr.message || '').toLowerCase();
           const essentialCartonPayload = {
             cliente_id: String(clientId),
             numero_carton: newNumeroCarton,
@@ -7778,17 +7962,22 @@ return {
             net_cash: netCashVal,
             route_id: routeId,
             agent_id: agentId,
-            supervisor_id: supervisorId
+            supervisor_id: supervisorId,
+            ...(!errMsgLower.includes('es_credito_migrado') ? { es_credito_migrado: isMigratedCreditFlag } : {})
           };
-          const { data: retryData, error: retryErr } = await supabase
+          let retryRes = await supabase
             .from('cartones')
             .insert([essentialCartonPayload])
             .select();
+          if (retryRes.error && ('es_credito_migrado' in essentialCartonPayload) && (retryRes.error.code === 'PGRST204' || String(retryRes.error.message || '').toLowerCase().includes('es_credito_migrado'))) {
+            delete essentialCartonPayload.es_credito_migrado;
+            retryRes = await supabase.from('cartones').insert([essentialCartonPayload]).select();
+          }
 
-          if (retryErr) {
-            cartonError = retryErr;
-          } else if (retryData && retryData.length > 0) {
-            insertedCartonRecord = retryData[0];
+          if (retryRes.error) {
+            cartonError = retryRes.error;
+          } else if (retryRes.data && retryRes.data.length > 0) {
+            insertedCartonRecord = retryRes.data[0];
           }
         } else if (insertedCarton && insertedCarton.length > 0) {
           insertedCartonRecord = insertedCarton[0];
@@ -8684,8 +8873,6 @@ return {
     const installmentNumber = payment.installmentNumber || (activeCartonPayments.length + 1);
     
     const signature = `BulaPay-SIG-${payment.clientCedula}-${Date.now().toString().slice(-4)}`;
-    const id = 'pay_' + installmentNumber + '_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
-    
     const supId = scopedSupId || client.supervisor_id || this.getSupervisorId();
     const now = new Date();
     const localDateStr = this.getColombiaOperationalDateStr(now);
@@ -8693,6 +8880,20 @@ return {
     const agentName = payment.agentName || (currentUser ? (currentUser.name || currentUser.username) : 'Sistema');
     const resolvedRouteId = payment.route_id || payment.routeId || client.routeId || client.route_id || (currentUser ? (currentUser.routeId || currentUser.route_id) : null) || null;
     const isMassFlag = !!(payment.is_mass_payment === true || payment.is_mass_payment === 'true' || String(payment.status || '').toLowerCase().includes('masivo'));
+    let isMigratedPay = Boolean(
+      payment.es_pago_migrado === true ||
+      payment.es_pago_migrado === 'true' ||
+      String(payment.status || '').toLowerCase().includes('migrado')
+    );
+    if (!isMigratedPay && isMassFlag && resolvedRouteId) {
+      try {
+        const payRoute = await this.getRouteById(resolvedRouteId);
+        if (payRoute && this.isRouteInMigrationWindow(payRoute, now)) {
+          isMigratedPay = true;
+        }
+      } catch (_) {}
+    }
+    const id = (isMigratedPay ? 'pay_mig_' : 'pay_') + installmentNumber + '_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
     
     const newPayment = {
       id: id,
@@ -8705,8 +8906,9 @@ return {
       date: payment.date || localDateStr,
       agentName: agentName,
       agent_id: agentId,
-      status: payment.status || 'Pagado',
+      status: isMigratedPay ? 'Pagado [Pago Migrado]' : (payment.status || 'Pagado'),
       is_mass_payment: isMassFlag,
+      es_pago_migrado: isMigratedPay,
       liquidado: false,
       signature: signature,
       supervisor_id: supId,
@@ -8714,7 +8916,7 @@ return {
     };
 
     // 1. Registrar pago (con reintento automático si alguna columna opcional no existe en el esquema remoto)
-    const optionalPayCols = ['is_mass_payment', 'liquidado', 'route_id', 'credit_id'];
+    const optionalPayCols = ['credit_id', 'route_id', 'liquidado', 'is_mass_payment', 'es_pago_migrado'];
     let insertPayload = { ...newPayment };
     let data = null;
     let payError = null;
@@ -8727,7 +8929,8 @@ return {
       payError = res.error;
       if (!payError) break;
       const errMsg = String(payError.message || '').toLowerCase();
-      const missingCol = optionalPayCols.find(col => (col in insertPayload) && (payError.code === 'PGRST204' || errMsg.includes(col.toLowerCase())));
+      const missingCol = optionalPayCols.find(col => (col in insertPayload) && errMsg.includes(col.toLowerCase()))
+        || (payError.code === 'PGRST204' ? optionalPayCols.find(col => col in insertPayload) : null);
       if (!missingCol) break;
       delete insertPayload[missingCol];
     }
@@ -8743,8 +8946,8 @@ return {
     // 2. Actualizar saldo pendiente del cliente y arreglo de cuotas en cartones
     await this.updateClientOutstanding(payment.clientCedula, amountPaid, payment.installmentNumber || installmentNumber, newPayment);
 
-    // 3. Registrar abono a la ruta del cliente
-    if (client && client.routeId) {
+    // 3. Registrar abono a la ruta del cliente (NO sumar a la caja cuando es Pago Migrado)
+    if (!isMigratedPay && client && client.routeId) {
       await this.updateRouteCollected(client.routeId, amountPaid);
     }
 
@@ -11177,6 +11380,7 @@ return {
 
       // 2. Suma del capital entregado en TODOS los préstamos otorgados (aislado por supervisor)
       let totalPrestadoSalioDeCaja = 0;
+      const routesForMig = await this.getRoutes().catch(() => []);
       try {
         let qCart = supabase.from('cartones').select('*');
         if (!scope.isMaster && supId) {
@@ -11189,6 +11393,7 @@ return {
         if (cartonesData && cartonesData.length > 0) {
           cartonesData.forEach(c => {
             if (!isForSelectedAgent(c)) return;
+            if (this.isMigratedCredit(c, routesForMig)) return;
 
             const rawEstado = String(c.estado || c.status || '').trim().toLowerCase();
             const rawStatus = String(c.status || c.estado || '').trim().toUpperCase();
@@ -11203,6 +11408,7 @@ return {
           if (clientsData && clientsData.length > 0) {
             clientsData.forEach(c => {
               if (!isForSelectedAgent(c)) return;
+              if (this.isMigratedCredit(c, routesForMig)) return;
 
               const rawStatus = String(c.status || c.estado || '').trim().toUpperCase();
               const isCanceled = rawStatus.includes('CANCEL') || rawStatus.includes('RECHAZ');
@@ -11218,11 +11424,12 @@ return {
 
       // 3. Suma de TODOS los abonos y pagos reales en efectivo recibidos (tabla 'payments')
       // Excluye: placeholders pay_init_/pend_, cuotas archivadas Liquidado_Por_Renovacion,
-      // y el cruce contable pay_renov_/Renovacion (ya descontado en net_cash del nuevo cartón).
+      // pagos migrados (es_pago_migrado), y el cruce contable pay_renov_/Renovacion (ya descontado en net_cash del nuevo cartón).
       const payments = await this.getPayments(forceRefresh);
       let totalAbonosReales = 0;
       for (const p of payments) {
         if (!isForSelectedAgent(p)) continue;
+        if (this.isMigratedPayment(p, routesForMig)) continue;
 
         const pId = String(p.id || '').trim().toLowerCase();
         const pStatus = String(p.status || '').trim().toUpperCase();
@@ -11360,6 +11567,7 @@ return {
       const payments = await this.getPayments();
       const clients = await this.getClients();
       const movements = await this.getCashMovements();
+      const routesForMig = await this.getRoutes().catch(() => []);
       
       const currentUser = this.getCurrentUser();
       if (!currentUser) return { baseCapital: 0, totalCollected: 0, totalLent: 0, totalDiscounts: 0, totalIn: 0, totalOut: 0, onHand: 0, massPaymentsTotal: 0 };
@@ -11418,7 +11626,7 @@ return {
            : isDateInShift(p.date, false);
          if (!isDateValid) return false;
 
-         if (this.isMigratedPayment(p)) return false;
+         if (this.isMigratedPayment(p, routesForMig)) return false;
          const pId = String(p.id || '').trim().toLowerCase();
          const pStatusUpper = String(p.status || '').trim().toUpperCase();
          const pTypeLower = String(p.payment_type || '').trim().toLowerCase();
@@ -11462,7 +11670,7 @@ return {
       
       // Prestado en la jornada operativa (Desembolso Neto Real entregado de caja, excluyendo créditos migrados)
       const todaysClients = clients.filter(c => {
-         if (this.isMigratedCredit(c)) return false;
+         if (this.isMigratedCredit(c, routesForMig)) return false;
          const isDateValid = isDateInShift(c.created_at, false) || isDateInShift(c.fecha_apertura, false) || isDateInShift(c.date, false);
          if (!isDateValid) return false;
          
@@ -11506,7 +11714,7 @@ return {
         const { data: cartonesData } = await q;
         if (cartonesData && cartonesData.length > 0) {
           secondaryCartonesToday = cartonesData.filter(c => {
-            if (this.isMigratedCredit(c)) return false;
+            if (this.isMigratedCredit(c, routesForMig)) return false;
             const rawEstado = String(c.estado || c.status || '').trim().toLowerCase();
             if (rawEstado.includes('cancelad') || rawEstado.includes('rechazad')) return false;
             return isDateInShift(c.fecha_apertura, false) || isDateInShift(c.fecha_inicio, false) || isDateInShift(c.created_at, false);
@@ -14310,6 +14518,7 @@ return {
       const shiftWindow = await this.getRouteOperationalShiftWindow(filterRouteId || (routesList[0]?.id || null));
       const hoyPayments = payments.filter(p => {
         if (!p) return false;
+        if (this.isMigratedPayment(p, routesList)) return false;
         const pId = String(p.id || '').trim();
         if (pId.startsWith('pay_init_') || pId.startsWith('pend_')) return false;
         const pStatus = String(p.status || '').trim().toUpperCase();
@@ -14339,12 +14548,14 @@ return {
         (i.route_id && routeIds.includes(i.route_id))
       );
 
-      cajaMovimientos = cajaMovimientos.filter(m => 
-        m.supervisor_id === supId || 
-        m.agent_id === supId || 
-        (m.agent_id && agentUsernames.includes(m.agent_id)) ||
-        (m.routeId && routeIds.includes(m.routeId)) ||
-        (m.route_id && routeIds.includes(m.route_id))
+      cajaMovimientos = cajaMovimientos.filter(m =>
+        !this.isMigratedCashMovement(m, routesList) && (
+          m.supervisor_id === supId || 
+          m.agent_id === supId || 
+          (m.agent_id && agentUsernames.includes(m.agent_id)) ||
+          (m.routeId && routeIds.includes(m.routeId)) ||
+          (m.route_id && routeIds.includes(m.route_id))
+        )
       );
 
       // Inyecciones totales (suma de todas las inyecciones de capital del supervisor actual)
