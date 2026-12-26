@@ -1,9 +1,10 @@
 // ==========================================================================
-// TUTORIAL MAESTRO INTERACTIVO DE "BULA" (#supervisor - Post-Migración 24h)
+// TUTORIAL MAESTRO INTERACTIVO DE "BULA" (#supervisor)
 // ==========================================================================
-// Se dispara automáticamente cuando una ruta migrada cumple sus 24 horas
-// (NOW() >= migracion_expira_en) y el supervisor aún no completó el tutorial.
-// NO altera la lógica de caja, rutas ni clientes.
+// En rutas migradas se dispara inmediatamente después de registrar la ruta y
+// cerrar el aviso de 24 horas (sin esperar a que venzan las 24h), siempre que
+// el supervisor aún no haya completado/omitido el tutorial.
+// NO altera la lógica de migración 24h, caja, rutas ni clientes.
 
 const bulaMasterTour = {
   active: false,
@@ -443,59 +444,6 @@ const bulaMasterTour = {
     } catch (_) {}
   },
 
-  async findExpiredMigratedRouteContext(currentUser) {
-    const sup = window.supervisorModule;
-    if (!sup || !currentUser || !currentUser.username) return null;
-
-    let routes = [];
-    try {
-      if (typeof sup.getSupervisorOwnedRoutes === 'function') {
-        routes = await sup.getSupervisorOwnedRoutes(currentUser, false);
-      } else if (window.BulaPayDB && typeof window.BulaPayDB.getRoutes === 'function') {
-        routes = await window.BulaPayDB.getRoutes();
-      }
-    } catch (_) {
-      routes = [];
-    }
-
-    const nowMs = Date.now();
-    const expiredMigrated = (routes || []).find(r => {
-      if (!r || !r.migracion_expira_en) return false;
-      const expMs = new Date(r.migracion_expira_en).getTime();
-      if (!Number.isFinite(expMs)) return false;
-      const isMigrated = r.es_ruta_migrada === true || r.es_ruta_migrada === 'true' || Boolean(r.migracion_expira_en);
-      return isMigrated && nowMs >= expMs;
-    });
-
-    if (!expiredMigrated) return null;
-
-    let clientsCount = 0;
-    try {
-      const allClients = (window.BulaPayDB && typeof window.BulaPayDB.getClients === 'function')
-        ? await window.BulaPayDB.getClients()
-        : [];
-      const routeId = expiredMigrated.id;
-      const agentUserLower = String(expiredMigrated.agentUsername || '').trim().toLowerCase();
-      clientsCount = (allClients || []).filter(c => {
-        if (!c) return false;
-        const cRoute = c.routeId || c.route_id || c.ruta_id;
-        const cAgent = String(c.agent_id || c.agentId || c.agentUsername || '').trim().toLowerCase();
-        return (routeId && cRoute === routeId) || (agentUserLower && cAgent === agentUserLower);
-      }).length;
-    } catch (_) {
-      clientsCount = 0;
-    }
-
-    const agentName = expiredMigrated.agentName || expiredMigrated.agentUsername || expiredMigrated.name || 'tu agente';
-    return {
-      mode: 'migrated',
-      route: expiredMigrated,
-      routeName: expiredMigrated.name || 'tu ruta',
-      agentName,
-      clientsCount
-    };
-  },
-
   async findNewRouteContext(currentUser) {
     const sup = window.supervisorModule;
     if (!sup || !currentUser || !currentUser.username) return null;
@@ -526,6 +474,36 @@ const bulaMasterTour = {
       agentName: newRoute.agentName || newRoute.agentUsername || 'tu agente',
       clientsCount: 0
     };
+  },
+
+  startForMigratedRoute(routeCtx = null) {
+    if (this.active || this.scheduled) return;
+
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !currentUser.username) return;
+    if (this.isCompleted(currentUser)) return;
+
+    const roleLower = String(currentUser.role || currentUser.rol || '').trim().toLowerCase();
+    if (roleLower === 'agente de ruta' || roleLower === 'agente_ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador') {
+      return;
+    }
+
+    const viewSup = document.getElementById('view-supervisor');
+    if (viewSup && !viewSup.classList.contains('active')) return;
+
+    const ctx = {
+      mode: 'migrated',
+      route: (routeCtx && routeCtx.route) || null,
+      routeName: (routeCtx && routeCtx.routeName) || 'tu ruta',
+      agentName: (routeCtx && routeCtx.agentName) || 'tu agente',
+      clientsCount: 0
+    };
+
+    this.contextRoute = ctx.route;
+    this.selectedAgentName = ctx.agentName;
+    this.showWelcomeModal(ctx);
   },
 
   startForNewRoute(routeCtx = null) {
@@ -580,10 +558,11 @@ const bulaMasterTour = {
       return;
     }
 
-    let ctx = await this.findExpiredMigratedRouteContext(currentUser);
-    if (!ctx && window.supervisorModule && typeof window.supervisorModule.isBulaTourCompleted === 'function' && window.supervisorModule.isBulaTourCompleted(currentUser)) {
-      ctx = await this.findNewRouteContext(currentUser);
+    if (!window.supervisorModule || typeof window.supervisorModule.isBulaTourCompleted !== 'function' || !window.supervisorModule.isBulaTourCompleted(currentUser)) {
+      return;
     }
+
+    const ctx = await this.findNewRouteContext(currentUser);
     if (!ctx) return;
 
     this.contextRoute = ctx.route;
@@ -604,15 +583,14 @@ const bulaMasterTour = {
     const isNewRoute = Boolean(ctx && ctx.mode === 'new');
     const safeAgent = this._escapeHtml(ctx && ctx.agentName ? ctx.agentName : 'tu agente');
     const safeRoute = this._escapeHtml(ctx && ctx.routeName ? ctx.routeName : 'tu ruta');
-    const countNum = Number(ctx && ctx.clientsCount) || 0;
-    const clientsLabel = `${countNum} ${countNum === 1 ? 'cliente' : 'clientes'}`;
 
     const modalTitle = isNewRoute
       ? '🚀 ¡Tu primera ruta está lista!'
-      : '🎓 ¡Tu migración de 24h finalizó!';
+      : '🎓 Tutorial Maestro de BulaPay';
     const welcomeTextHtml = isNewRoute
       ? `🎉 ¡Felicidades por crear tu primera ruta <strong>${safeRoute}</strong>! Tu agente <strong>${safeAgent}</strong> ya está listo para salir a trabajar. Te ofrecemos un tutorial breve para que seas un <strong>Master en BulaPay</strong> y domines todo tu panel desde el día uno.`
-      : `🎉 ¡Felicidades por migrar tus clientes! Tu agente <strong>${safeAgent}</strong> registró <strong>${clientsLabel}</strong>. Puedes verlos pinchando el botón <strong>Agentes Activos</strong>. Te ofrecemos un tutorial breve para que seas un <strong>Master en BulaPay</strong>.`;
+      : `🎉 ¡Genial! Ya el agente <strong>${safeAgent}</strong> puede iniciar sesión y empezar a migrar los datos. ¿Quieres seguir con el tutorial? Daremos un recorrido de <strong>5 minutos</strong> por BulaPay.`;
+    const confirmBtnText = isNewRoute ? 'Aceptar tutorial' : 'Aceptar';
 
     if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
       const res = await Swal.fire({
@@ -626,7 +604,7 @@ const bulaMasterTour = {
           </div>
         `,
         showCancelButton: true,
-        confirmButtonText: 'Aceptar tutorial',
+        confirmButtonText: confirmBtnText,
         cancelButtonText: 'Omitir',
         allowOutsideClick: false,
         background: '#0b132b',
@@ -653,7 +631,7 @@ const bulaMasterTour = {
       useBackdrop: true,
       centered: true,
       hidePointer: true,
-      primaryBtn: { label: 'Aceptar tutorial', action: "goToStep('1.1')" },
+      primaryBtn: { label: confirmBtnText, action: "goToStep('1.1')" },
       skipLabel: 'Omitir'
     });
   },

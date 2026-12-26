@@ -528,7 +528,7 @@ const supervisorModule = {
 
     // Tour Guiado Interactivo (Spotlight Onboarding) con "Bula" para supervisores nuevos con 0 rutas
     this.maybeStartBulaOnboardingTour().catch(() => {});
-    // Tutorial Maestro Interactivo de "Bula" post-migración 24h (NOW() >= migracion_expira_en)
+    // Tutorial Maestro Interactivo de "Bula" (solo rutas nuevas pendientes; rutas migradas se ofrecen inmediatamente al registrar)
     if (window.bulaMasterTour && typeof window.bulaMasterTour.maybeStart === 'function') {
       window.bulaMasterTour.maybeStart().catch(() => {});
     }
@@ -1750,6 +1750,8 @@ const supervisorModule = {
             date: new Date().toISOString().split('T')[0]
           };
 
+          let pendingMigratedMasterCtx = null;
+
           try {
             await window.BulaPayDB.saveRoute(newRoute);
 
@@ -1836,8 +1838,15 @@ const supervisorModule = {
 
               if (showBulaStep4) {
                 this._bulaNewRouteMasterCtx = null;
-                this._pendingBulaStep5 = true;
+                this._pendingBulaStep5 = false;
+                this.completeBulaTour();
               }
+              pendingMigratedMasterCtx = {
+                mode: 'migrated',
+                route: newRoute,
+                routeName: routeName,
+                agentName: (agentsData[0] && (agentsData[0].name || agentsData[0].username)) || combinedNames || 'tu agente'
+              };
             } else {
               const wasInTour = Boolean(this._bulaTourActive);
               if (wasInTour) {
@@ -1914,7 +1923,9 @@ const supervisorModule = {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             } catch (_) {}
 
-            if (this._pendingBulaStep5) {
+            if (pendingMigratedMasterCtx && window.bulaMasterTour && typeof window.bulaMasterTour.startForMigratedRoute === 'function') {
+              window.bulaMasterTour.startForMigratedRoute(pendingMigratedMasterCtx);
+            } else if (this._pendingBulaStep5) {
               this._pendingBulaStep5 = false;
               if (!this.isBulaTourCompleted(supervisorUser)) {
                 this._bulaTourActive = true;
