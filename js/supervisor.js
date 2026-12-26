@@ -884,8 +884,8 @@ const supervisorModule = {
     const newRouteCtx = this._bulaNewRouteMasterCtx || null;
     this._bulaNewRouteMasterCtx = null;
     this.completeBulaTour();
-    if (newRouteCtx && window.bulaMasterTour && typeof window.bulaMasterTour.startForNewRoute === 'function') {
-      window.bulaMasterTour.startForNewRoute(newRouteCtx);
+    if (newRouteCtx && window.bulaMasterTour && typeof window.bulaMasterTour.startMasterTour === 'function') {
+      window.bulaMasterTour.startMasterTour(newRouteCtx);
     }
   },
 
@@ -1947,8 +1947,8 @@ const supervisorModule = {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             } catch (_) {}
 
-            if (pendingMigratedMasterCtx && window.bulaMasterTour && typeof window.bulaMasterTour.startForMigratedRoute === 'function') {
-              window.bulaMasterTour.startForMigratedRoute(pendingMigratedMasterCtx);
+            if (pendingMigratedMasterCtx && window.bulaMasterTour && typeof window.bulaMasterTour.startMasterTour === 'function') {
+              window.bulaMasterTour.startMasterTour(pendingMigratedMasterCtx);
             } else if (this._pendingBulaStep5) {
               this._pendingBulaStep5 = false;
               if (!this.isBulaTourCompleted(supervisorUser)) {
@@ -2178,24 +2178,32 @@ const supervisorModule = {
     const overlay = document.getElementById(`modal-kpi-${kpi}`);
     if (!overlay) return;
 
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpening === 'function') {
+      window.bulaMasterTour.onKpiModalOpening(kpi);
+    }
+
     overlay.classList.add('active');
     overlay.style.display = 'flex';
     
-    // Poblar datos correspondientes
-    if (kpi === 'agents') {
-      await this.populateKpiAgentsModal();
-    } else if (kpi === 'capital') {
-      await this.populateKpiCapitalModal();
-    } else if (kpi === 'collected') {
-      await this.populateKpiCollectedModal();
-    } else if (kpi === 'progress') {
-      await this.populateKpiProgressModal();
-    } else if (kpi === 'blacklist') {
-      await this.populateKpiBlacklistModal();
-    }
-
-    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpened === 'function') {
-      window.bulaMasterTour.onKpiModalOpened(kpi);
+    // Poblar datos correspondientes (en try/finally para no bloquear nunca el avance del Tutorial Maestro)
+    try {
+      if (kpi === 'agents') {
+        await this.populateKpiAgentsModal();
+      } else if (kpi === 'capital') {
+        await this.populateKpiCapitalModal();
+      } else if (kpi === 'collected') {
+        await this.populateKpiCollectedModal();
+      } else if (kpi === 'progress') {
+        await this.populateKpiProgressModal();
+      } else if (kpi === 'blacklist') {
+        await this.populateKpiBlacklistModal();
+      }
+    } catch (eModal) {
+      console.warn(`Aviso poblando modal KPI (${kpi}):`, eModal);
+    } finally {
+      if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpened === 'function') {
+        window.bulaMasterTour.onKpiModalOpened(kpi);
+      }
     }
   },
 
@@ -3536,12 +3544,20 @@ const supervisorModule = {
       routeSelect.value = 'ALL';
     }
 
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpening === 'function') {
+      window.bulaMasterTour.onKpiModalOpening('cierre');
+    }
     modal.classList.add('active');
     this.checkAndAutoArchiveExpiredJornadas().catch(() => {});
-    await this.calculateCierreCaja();
-    await this.renderHistorialCierresSupervisor();
-    if (window.bulaMasterTour && typeof window.bulaMasterTour.onCierreCajaOpened === 'function') {
-      window.bulaMasterTour.onCierreCajaOpened();
+    try {
+      await this.calculateCierreCaja();
+      await this.renderHistorialCierresSupervisor();
+    } catch (eCierre) {
+      console.warn('Aviso al cargar Cierre de Caja:', eCierre);
+    } finally {
+      if (window.bulaMasterTour && typeof window.bulaMasterTour.onCierreCajaOpened === 'function') {
+        window.bulaMasterTour.onCierreCajaOpened();
+      }
     }
   },
 
@@ -8660,8 +8676,8 @@ const supervisorModule = {
     if (this._pendingMasterTourAfterScheduleModal) {
       const routeCtx = this._pendingMasterTourAfterScheduleModal;
       this._pendingMasterTourAfterScheduleModal = null;
-      if (window.bulaMasterTour && typeof window.bulaMasterTour.startForNewRoute === 'function') {
-        window.bulaMasterTour.startForNewRoute(routeCtx);
+      if (window.bulaMasterTour && typeof window.bulaMasterTour.startMasterTour === 'function') {
+        window.bulaMasterTour.startMasterTour(routeCtx);
       }
     }
   },
