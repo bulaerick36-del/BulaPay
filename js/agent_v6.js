@@ -531,8 +531,8 @@ const agentModule = {
           this.cobroInputState.style.setProperty('display', 'none', 'important');
           this.cobroCartonState.style.setProperty('display', 'block', 'important');
         }
-        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 5) {
-          setTimeout(() => this.showBulaAgentTourStep(6), 120);
+        if (this._bulaAgentTourActive && (this._bulaAgentTourStep === 5 || this._bulaAgentTourStep === 6 || this._bulaAgentTourStep === 7)) {
+          setTimeout(() => this.showBulaAgentTourStep(8), 120);
         }
         if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onCartonOpened === 'function') {
           window.bulaAgentSandboxTour.onCartonOpened();
@@ -1075,10 +1075,10 @@ const agentModule = {
             });
           }
         }
-        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 6 && e.target.checked) {
-          this.showBulaAgentTourStep(7);
-        } else if (this._bulaAgentTourActive && this._bulaAgentTourStep === 7 && !e.target.checked) {
-          this.showBulaAgentTourStep(6);
+        if (this._bulaAgentTourActive && this._bulaAgentTourStep === 8 && e.target.checked) {
+          this.showBulaAgentTourStep(9);
+        } else if (this._bulaAgentTourActive && this._bulaAgentTourStep === 9 && !e.target.checked) {
+          this.showBulaAgentTourStep(8);
         }
       });
     }
@@ -2610,7 +2610,7 @@ const agentModule = {
     const msgEl = document.getElementById('bula-agent-tour-message');
     const viewAgent = document.getElementById('view-agent');
 
-    const mountFloatingSpotlight = (targets, primaryTarget, pillText, htmlMsg, forceBottom = false) => {
+    const mountFloatingSpotlight = (targets, primaryTarget, pillText, htmlMsg, forceBottom = false, primaryBtn = null) => {
       if (!widget || !primaryTarget) return;
       if (avatarEl) avatarEl.innerHTML = this.getBulaAgentMascotSvg();
       if (viewAgent) viewAgent.classList.add('bula-agent-spotlight-on');
@@ -2628,6 +2628,17 @@ const agentModule = {
 
       if (stepPill) stepPill.textContent = pillText;
       if (msgEl) msgEl.innerHTML = htmlMsg;
+
+      const actionsEl = document.getElementById('bula-agent-tour-actions') || widget.querySelector('.bula-tour-actions');
+      if (actionsEl) {
+        const primaryHtml = primaryBtn
+          ? `<button type="button" id="btn-bula-agent-tour-primary" class="bula-tour-btn-understood" onclick="if(window.agentModule) agentModule.${primaryBtn.action};">${primaryBtn.label}</button>`
+          : '';
+        actionsEl.innerHTML = `
+          ${primaryHtml}
+          <button type="button" id="btn-bula-agent-tour-skip" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir tutorial</button>
+        `;
+      }
 
       widget.style.display = 'block';
       this._positionBulaAgentWidgetNearTarget(primaryTarget, forceBottom);
@@ -2649,7 +2660,7 @@ const agentModule = {
       mountFloatingSpotlight(
         [{ el: tabReg, soft: true }],
         tabReg,
-        'Paso 1 de 8',
+        'Paso 1 de 9',
         '¡Hola, felicitaciones! Te voy a guiar para migrar tus clientes paso a paso. Para empezar, ve a <strong>Registrar Cliente</strong>.'
       );
       return;
@@ -2665,11 +2676,11 @@ const agentModule = {
           <div class="bula-tour-bubble">
             <div class="bula-tour-bubble-top">
               <span class="bula-tour-name-badge">🛵 Bula · Guía de Migración</span>
-              <span class="bula-tour-step-pill">Paso 2 de 8</span>
+              <span class="bula-tour-step-pill">Paso 2 de 9</span>
             </div>
             <p class="bula-tour-message">Llena los datos de tu primer cliente y guarda el registro para continuar.</p>
             <div class="bula-tour-actions">
-              <button type="button" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir guía</button>
+              <button type="button" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir tutorial</button>
             </div>
           </div>
         </div>
@@ -2685,7 +2696,7 @@ const agentModule = {
       mountFloatingSpotlight(
         [{ el: tabsBar, soft: true }],
         tabsBar,
-        'Paso 3 de 8',
+        'Paso 3 de 9',
         'Ya tienes listo el registro. Aquí arriba tienes 3 botones: <strong>Registrar Cliente</strong> para agregar nuevos, <strong>Verificar Historial</strong> para revisar el comportamiento del cliente y <strong>Cobrar Cuota</strong> para trabajar. En este caso, pincha en <strong>Cobrar Cuota</strong>.'
       );
       return;
@@ -2701,26 +2712,54 @@ const agentModule = {
           { el: searchBox, soft: true }
         ],
         searchBox,
-        'Paso 4 de 8',
+        'Paso 4 de 9',
         'Escribe el número de cédula del cliente. Si no lo recuerdas, pincha arriba en <strong>Cierre de Caja Diario</strong>: allí verás los clientes de tu ruta, presiona el nombre del cliente, copia su número, pégalo aquí y dale a <strong>Buscar</strong>.'
       );
       return;
     }
 
-    // PASO 5: Explicar "Cobrar Cuota" vs "Registrar Pago" (auto-scroll centrado + Bula arriba sin tapar botones)
+    // PASO 5: Explicar botón rápido "Cobrar Cuota" en la tarjeta del cliente
     if (stepNumber === 5) {
-      const actionsWrap = document.getElementById('cobro-primary-action-buttons');
+      const btnQuick = document.getElementById('btn-cobro-invoice') || document.getElementById('cobro-primary-action-buttons');
       mountFloatingSpotlight(
-        [{ el: actionsWrap, soft: true }],
-        actionsWrap,
-        'Paso 5 de 8',
-        'Aquí tienes dos botones: en tu día a día pinchas <strong>Cobrar Cuota</strong> para andar rápido, y <strong>Registrar Pago</strong> cuando quieras hacerlo con más calma y ver el cartón completo. En este caso, presiona <strong>Registrar Pago</strong>.'
+        [{ el: btnQuick, soft: false }],
+        btnQuick,
+        'Paso 5 de 9',
+        'En tu día a día pinchas este botón verde <strong>Cobrar Cuota</strong> para cobrar rápido directamente sin abrir el cartón completo.',
+        false,
+        { label: 'Entendido, continuar', action: 'showBulaAgentTourStep(6)' }
       );
       return;
     }
 
-    // PASO 6: Abrir "Pago Masivo" en el cartón (auto-posicionamiento inteligente sin tapar botones)
+    // PASO 6: Explicar botones "Renovar" y "Liquidar" en la tarjeta del cliente
     if (stepNumber === 6) {
+      const actionButtonsArea = document.getElementById('cobro-action-buttons-wrapper') || document.getElementById('cobro-input-state');
+      mountFloatingSpotlight(
+        [{ el: actionButtonsArea, soft: true }],
+        actionButtonsArea,
+        'Paso 6 de 9',
+        'Aquí también encontrarás dos botones muy importantes: <strong>🔄 Renovar</strong> se activa automáticamente cuando el cliente supere las <strong>15 cuotas pagadas</strong> (para entregarle un crédito nuevo descontando el saldo anterior), y <strong>⚠️ Liquidar</strong> se activa cuando el cartón está vencido (supera los <strong>30 días</strong> + los <strong>5 días de gabela</strong>). Al usarlos, le llegará una alerta automática a tu supervisor.',
+        false,
+        { label: 'Entendido, continuar', action: 'showBulaAgentTourStep(7)' }
+      );
+      return;
+    }
+
+    // PASO 7: Ir a "Registrar Pago" para ver el cartón completo y usar Pago Masivo
+    if (stepNumber === 7) {
+      const btnCarton = document.getElementById('btn-cobro-carton') || document.getElementById('cobro-primary-action-buttons');
+      mountFloatingSpotlight(
+        [{ el: btnCarton, soft: false }],
+        btnCarton,
+        'Paso 7 de 9',
+        'Y este botón azul <strong>Registrar Pago</strong> te abre el cartón completo para poner al día las cuotas anteriores. En este caso, presiona <strong>Registrar Pago</strong>.'
+      );
+      return;
+    }
+
+    // PASO 8: Abrir "Pago Masivo" en el cartón (auto-posicionamiento inteligente sin tapar botones)
+    if (stepNumber === 8) {
       const massToggle = document.getElementById('agent-mass-payment-toggle') || document.querySelector('#cobro-carton-state .mass-payment-toggle');
       const cartonDays = document.getElementById('carton-inner-wrapper');
       mountFloatingSpotlight(
@@ -2729,14 +2768,14 @@ const agentModule = {
           { el: cartonDays, soft: true }
         ],
         massToggle,
-        'Paso 6 de 8',
+        'Paso 8 de 9',
         '¡Excelente, este es el cartón! Dale a <strong>Pago Masivo</strong> para ponerlo al día con las cuotas que ya pagó antes de entrar a BulaPay.'
       );
       return;
     }
 
-    // PASO 7: Aviso flotante sin tapar selectores de cuotas ni "Procesar Pago"
-    if (stepNumber === 7) {
+    // PASO 9: Aviso flotante sin tapar selectores de cuotas ni "Procesar Pago"
+    if (stepNumber === 9) {
       const step7Slot = document.getElementById('bula-agent-step7-slot');
       if (!step7Slot) return;
       step7Slot.innerHTML = `
@@ -2745,13 +2784,13 @@ const agentModule = {
           <div class="bula-tour-bubble">
             <div class="bula-tour-bubble-top">
               <span class="bula-tour-name-badge">🛵 Bula · Guía de Migración</span>
-              <span class="bula-tour-step-pill">Paso 7 de 8</span>
+              <span class="bula-tour-step-pill">Paso 9 de 9</span>
             </div>
             <p class="bula-tour-message">
               Selecciona las cuotas que ya te pagó el cliente (por ejemplo, si ya te pagó 10, marca esas 10) y luego dale a <strong>Procesar Pago</strong>. Recuerda: durante estas 24 horas no afectará la caja de hoy.
             </p>
             <div class="bula-tour-actions">
-              <button type="button" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir guía</button>
+              <button type="button" class="bula-tour-btn-skip" onclick="if(window.agentModule) agentModule.skipBulaAgentTour();">Omitir tutorial</button>
             </div>
           </div>
         </div>
@@ -2761,8 +2800,8 @@ const agentModule = {
       return;
     }
 
-    // PASO 8: Celebración final
-    if (stepNumber === 8) {
+    // PASO 10: Celebración final
+    if (stepNumber === 10) {
       this.showBulaAgentTourStep8Celebration();
     }
   },
@@ -4096,12 +4135,12 @@ const agentModule = {
       if (isFinalPayment) {
         this.showSuccessLiquidationModal(updatedClient);
         if (this._bulaAgentTourActive) {
-          this.showBulaAgentTourStep(8);
+          this.showBulaAgentTourStep(10);
         }
       } else {
         this.updateCobroViewState(updatedClient, updatedDailyStatus);
         if (this._bulaAgentTourActive) {
-          this.showBulaAgentTourStep(8);
+          this.showBulaAgentTourStep(10);
         } else if (!isMigrated) {
           this.showMandatorySmsPrompt(updatedClient, 'payment');
         }
@@ -5833,7 +5872,7 @@ const agentModule = {
           this.cobroCartonState.style.setProperty('display', 'block', 'important');
         }
         if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4) {
-          setTimeout(() => this.showBulaAgentTourStep(6), 160);
+          setTimeout(() => this.showBulaAgentTourStep(8), 160);
         }
       } else {
         if (this.cobroInputState && this.cobroCartonState) {

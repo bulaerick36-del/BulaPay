@@ -910,7 +910,7 @@ const bulaAgentSandboxTour = {
   },
 
   // -------------------------------------------------------------------------
-  // LOS 7 PASOS DEL TUTORIAL EN MODO PRÁCTICA
+  // LOS 8 PASOS DEL TUTORIAL EN MODO PRÁCTICA
   // -------------------------------------------------------------------------
   goToStep(stepId) {
     if (!this.active) return;
@@ -920,7 +920,7 @@ const bulaAgentSandboxTour = {
       const tabReg = document.getElementById('tab-agent-register');
       this._renderStep({
         stepId: '1.1',
-        pill: 'Paso 1 de 7',
+        pill: 'Paso 1 de 8',
         htmlMessage: '¡Bienvenido a BulaPay! Antes de salir a la calle vamos a practicar con un cliente de prueba. Pincha en <strong>Registrar Cliente</strong> y llena el formulario usando la cédula <strong>1234567890</strong> (los demás datos invéntalos; esto es solo práctica, se borrará solo en <strong>5 minutos</strong> y NO descontará dinero de tu capital real).',
         targets: [tabReg],
         primaryTarget: tabReg,
@@ -935,7 +935,7 @@ const bulaAgentSandboxTour = {
       const cedulaInput = document.getElementById('new-client-cedula');
       this._renderStep({
         stepId: '1.2',
-        pill: 'Paso 1 de 7',
+        pill: 'Paso 1 de 8',
         htmlMessage: 'Llena el formulario usando la cédula <strong>1234567890</strong> (inventa nombre, teléfono y monto) y presiona <strong>Guardar Cliente</strong>. Se guardará solo en memoria por <strong>5 minutos</strong> y NO tocará tu capital real.',
         targets: [cedulaInput],
         primaryTarget: cedulaInput,
@@ -951,7 +951,7 @@ const bulaAgentSandboxTour = {
       const tabCollect = document.getElementById('tab-agent-collect');
       this._renderStep({
         stepId: '2.1',
-        pill: 'Paso 2 de 7',
+        pill: 'Paso 2 de 8',
         htmlMessage: '¡Listo! Ahora pincha <strong>Cobrar Cuota</strong>, escribe la cédula <strong>1234567890</strong> y dale a <strong>Buscar</strong>.',
         targets: [tabCollect],
         primaryTarget: tabCollect,
@@ -966,7 +966,7 @@ const bulaAgentSandboxTour = {
       const searchBox = document.querySelector('#panel-agent-collect .search-box');
       this._renderStep({
         stepId: '2.2',
-        pill: 'Paso 2 de 7',
+        pill: 'Paso 2 de 8',
         htmlMessage: 'Escribe la cédula <strong>1234567890</strong> en el buscador y dale a <strong>Buscar 🔍</strong>.',
         targets: [searchBox],
         primaryTarget: searchBox,
@@ -981,7 +981,7 @@ const bulaAgentSandboxTour = {
       const btnQuick = document.getElementById('btn-cobro-invoice');
       this._renderStep({
         stepId: '2.3',
-        pill: 'Paso 2 de 7',
+        pill: 'Paso 2 de 8',
         htmlMessage: 'Este botón <strong>Cobrar Cuota</strong> sirve para cobrar directamente y andar rápido en la ruta. Pínchalo para probar el proceso (no se guardará en tu caja real).',
         targets: [btnQuick],
         primaryTarget: btnQuick,
@@ -997,7 +997,7 @@ const bulaAgentSandboxTour = {
       const btnPay = document.getElementById('btn-invoice-confirm');
       this._renderStep({
         stepId: '2.4',
-        pill: 'Paso 2 de 7',
+        pill: 'Paso 2 de 8',
         htmlMessage: '¡Ahora pulsa <strong>Pagar</strong> para completar el cobro de prueba!',
         targets: [btnPay],
         primaryTarget: btnPay,
@@ -1057,12 +1057,29 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 3.1: Abrir cartón completo (botón azul Registrar Pago)
+    // PASO 2.5 (Paso 3 de 8): Explicar botones "Renovar" y "Liquidar" en la tarjeta del cliente
+    if (stepId === '2.5') {
+      const actionButtonsArea = document.getElementById('cobro-action-buttons-wrapper') || document.getElementById('cobro-input-state');
+      this._renderStep({
+        stepId: '2.5',
+        pill: 'Paso 3 de 8',
+        htmlMessage: 'Aquí también encontrarás dos botones muy importantes: <strong>🔄 Renovar</strong> se activa automáticamente cuando el cliente supere las <strong>15 cuotas pagadas</strong> (para entregarle un crédito nuevo descontando el saldo anterior), y <strong>⚠️ Liquidar</strong> se activa cuando el cartón está vencido (supera los <strong>30 días</strong> + los <strong>5 días de gabela</strong>). Al usarlos, le llegará una alerta automática a tu supervisor.',
+        targets: [actionButtonsArea],
+        primaryTarget: actionButtonsArea,
+        useBackdrop: true,
+        softHighlight: true,
+        preferTop: true,
+        primaryBtn: { label: 'Entendido, continuar', action: "goToStep('3.1')" }
+      });
+      return;
+    }
+
+    // PASO 3.1 (Paso 4 de 8): Abrir cartón completo (botón azul Registrar Pago)
     if (stepId === '3.1') {
       const btnCarton = document.getElementById('btn-cobro-carton');
       this._renderStep({
         stepId: '3.1',
-        pill: 'Paso 3 de 7',
+        pill: 'Paso 4 de 8',
         htmlMessage: '¡Felicidades, cobraste una cuota! Ahora pincha el botón azul <strong>Registrar Pago</strong> / <strong>Registrar Cuotas</strong> para ver el cartón completo.',
         targets: [btnCarton],
         primaryTarget: btnCarton,
@@ -1072,12 +1089,12 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 3.2: Dentro del cartón completo, resaltar "Pago Masivo"
+    // PASO 3.2 (Paso 4 de 8): Dentro del cartón completo, resaltar "Pago Masivo"
     if (stepId === '3.2') {
       const massToggle = document.getElementById('agent-mass-payment-toggle') || document.querySelector('#cobro-carton-state .mass-payment-toggle');
       this._renderStep({
         stepId: '3.2',
-        pill: 'Paso 3 de 7',
+        pill: 'Paso 4 de 8',
         htmlMessage: '¡Mira, ya aparece tu 1.ª cuota pagada! Desde <strong>Pago Masivo</strong> puedes seleccionar varias cuotas atrasadas o adelantadas y pagarlas juntas de una sola vez.',
         targets: [massToggle],
         primaryTarget: massToggle,
@@ -1088,12 +1105,12 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 4.1: Resaltar pestaña "Verificar Historial"
+    // PASO 4.1 (Paso 5 de 8): Resaltar pestaña "Verificar Historial"
     if (stepId === '4.1') {
       const tabHistory = document.getElementById('tab-agent-history');
       this._renderStep({
         stepId: '4.1',
-        pill: 'Paso 4 de 7',
+        pill: 'Paso 5 de 8',
         htmlMessage: '¡Felicidades, ya aprobaste <strong>Cobrar Cuota</strong>! Ahora vamos a <strong>Verificar Historial</strong>: pega la cédula <strong>1234567890</strong> y dale a buscar.',
         targets: [tabHistory],
         primaryTarget: tabHistory,
@@ -1103,12 +1120,12 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 4.2: Buscador dentro de Verificar Historial
+    // PASO 4.2 (Paso 5 de 8): Buscador dentro de Verificar Historial
     if (stepId === '4.2') {
       const histSearchBox = document.querySelector('#panel-agent-history .search-box');
       this._renderStep({
         stepId: '4.2',
-        pill: 'Paso 4 de 7',
+        pill: 'Paso 5 de 8',
         htmlMessage: 'Pega la cédula <strong>1234567890</strong> aquí y dale a buscar 🔍.',
         targets: [histSearchBox],
         primaryTarget: histSearchBox,
@@ -1118,12 +1135,12 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 4.3: Explicar estado en verde (buen cliente)
+    // PASO 4.3 (Paso 5 de 8): Explicar estado en verde (buen cliente)
     if (stepId === '4.3') {
       const trafficLight = document.getElementById('history-traffic-light');
       this._renderStep({
         stepId: '4.3',
-        pill: 'Paso 4 de 7',
+        pill: 'Paso 5 de 8',
         htmlMessage: '¡Wuao! Mira, sale en <strong>verde</strong>: significa que es un <strong>buen cliente</strong> y cumple con sus pagos.',
         targets: [trafficLight],
         primaryTarget: trafficLight,
@@ -1134,12 +1151,12 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 5.1: Resaltar botón superior "Cierre de Caja Diario"
+    // PASO 5.1 (Paso 6 de 8): Resaltar botón superior "Cierre de Caja Diario"
     if (stepId === '5.1') {
       const btnTracking = document.getElementById('btn-agent-route-tracking');
       this._renderStep({
         stepId: '5.1',
-        pill: 'Paso 5 de 7',
+        pill: 'Paso 6 de 8',
         htmlMessage: 'Ahora pincha arriba en <strong>Cierre de Caja Diario</strong>. Aquí puedes ver la lista de clientes que tienes registrados y buscarlos rápido. Y abajo, en el botón <strong>Arqueo de Caja</strong>, puedes ver exactamente cuánto efectivo tienes que entregarle hoy al supervisor.',
         targets: [btnTracking],
         primaryTarget: btnTracking,
@@ -1149,12 +1166,12 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 5.2: Si el agente abre el modal de Cierre de Caja Diario, resaltar "Arqueo de Caja"
+    // PASO 5.2 (Paso 6 de 8): Si el agente abre el modal de Cierre de Caja Diario, resaltar "Arqueo de Caja"
     if (stepId === '5.2') {
       const btnCashReport = document.getElementById('btn-generate-cash-report');
       this._renderStep({
         stepId: '5.2',
-        pill: 'Paso 5 de 7',
+        pill: 'Paso 6 de 8',
         htmlMessage: 'Aquí ves tus clientes registrados para buscarlos rápido. Y aquí abajo, en <strong>Arqueo de Caja</strong>, ves exactamente cuánto efectivo debes entregar hoy al supervisor.',
         targets: [btnCashReport],
         primaryTarget: btnCashReport,
@@ -1165,7 +1182,7 @@ const bulaAgentSandboxTour = {
       return;
     }
 
-    // PASO 6: Recordatorio final — Notificar al cliente (WhatsApp + Portal Cliente)
+    // PASO 6.1 (Paso 7 de 8): Recordatorio final — Notificar al cliente (WhatsApp + Portal Cliente)
     if (stepId === '6.1') {
       const trackingModal = document.getElementById('agent-route-tracking-modal');
       if (trackingModal) trackingModal.style.display = 'none';
@@ -1174,7 +1191,7 @@ const bulaAgentSandboxTour = {
 
       this._renderStep({
         stepId: '6.1',
-        pill: 'Paso 6 de 7',
+        pill: 'Paso 7 de 8',
         htmlMessage: `
           ¡Se me olvidaba algo muy importante! Volvamos al paso de <strong>Registro Exitoso</strong>: cuando registres un cliente real, es necesario que lo notifiques.
           <ul class="bula-master-list">
@@ -1258,14 +1275,14 @@ const bulaAgentSandboxTour = {
   onSandboxQuickPaymentDone() {
     if (!this.active) return;
     if (this.currentStep === '2.3' || this.currentStep === '2.4') {
-      setTimeout(() => this.active && this.goToStep('3.1'), 220);
+      setTimeout(() => this.active && this.goToStep('2.5'), 220);
     }
   },
 
   onCartonOpened() {
     if (!this.active) return;
-    if (this.currentStep === '3.1') {
-      setTimeout(() => this.active && this.currentStep === '3.1' && this.goToStep('3.2'), 160);
+    if (this.currentStep === '2.5' || this.currentStep === '3.1') {
+      setTimeout(() => this.active && (this.currentStep === '2.5' || this.currentStep === '3.1') && this.goToStep('3.2'), 160);
     }
   },
 
