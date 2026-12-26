@@ -225,7 +225,7 @@ window.BulaPayCheckout = {
             </div>
           `,
           showCancelButton: true,
-          confirmButtonText: '✉️ Contáctanos',
+          confirmButtonText: '✉️ Enviar captura de pago (Contáctanos)',
           confirmButtonColor: '#25D366',
           cancelButtonText: 'Cerrar',
           cancelButtonColor: '#64748b',
