@@ -474,9 +474,8 @@ const bulaMasterTour = {
     };
   },
 
-  startMasterTour(routeCtx = null) {
+  startForMigratedRoute(routeCtx = null) {
     if (this.active || this.scheduled) return;
-    if (window.supervisorModule && window.supervisorModule._bulaTourActive) return;
 
     const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
       ? window.BulaPayDB.getCurrentUser()
@@ -489,21 +488,38 @@ const bulaMasterTour = {
       return;
     }
 
-    const isMigrated = Boolean(
-      routeCtx && (
-        routeCtx.mode === 'migrated' ||
-        routeCtx.es_ruta_migrada === true ||
-        routeCtx.es_ruta_migrada === 'true' ||
-        (routeCtx.route && (routeCtx.route.es_ruta_migrada === true || routeCtx.route.es_ruta_migrada === 'true'))
-      )
-    );
+    const viewSup = document.getElementById('view-supervisor');
+    if (viewSup && !viewSup.classList.contains('active')) return;
 
-    const ctx = routeCtx && (routeCtx.routeName || routeCtx.route || routeCtx.agentName)
+    const ctx = {
+      mode: 'migrated',
+      route: (routeCtx && routeCtx.route) || null,
+      routeName: (routeCtx && routeCtx.routeName) || 'tu ruta',
+      agentName: (routeCtx && routeCtx.agentName) || 'tu agente',
+      clientsCount: 0
+    };
+
+    this.contextRoute = ctx.route;
+    this.selectedAgentName = ctx.agentName;
+    this.showWelcomeModal(ctx);
+  },
+
+  startForNewRoute(routeCtx = null) {
+    if (this.active || this.scheduled) return;
+    if (window.supervisorModule && window.supervisorModule._bulaTourActive) return;
+
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !currentUser.username) return;
+    if (this.isCompleted(currentUser)) return;
+
+    const ctx = routeCtx && routeCtx.routeName
       ? {
-          mode: isMigrated ? 'migrated' : 'new',
+          mode: 'new',
           route: routeCtx.route || null,
-          routeName: routeCtx.routeName || (routeCtx.route && routeCtx.route.name) || 'tu ruta',
-          agentName: routeCtx.agentName || (routeCtx.route && (routeCtx.route.agentName || routeCtx.route.agentUsername)) || 'tu agente',
+          routeName: routeCtx.routeName,
+          agentName: routeCtx.agentName || 'tu agente',
           clientsCount: 0
         }
       : null;
@@ -522,15 +538,7 @@ const bulaMasterTour = {
       this.contextRoute = resolvedCtx.route;
       this.selectedAgentName = resolvedCtx.agentName;
       await this.showWelcomeModal(resolvedCtx);
-    }, isMigrated ? 120 : 350);
-  },
-
-  startForMigratedRoute(routeCtx = null) {
-    return this.startMasterTour({ ...(routeCtx || {}), mode: 'migrated' });
-  },
-
-  startForNewRoute(routeCtx = null) {
-    return this.startMasterTour(routeCtx ? { ...routeCtx, mode: 'new' } : null);
+    }, 350);
   },
 
   async maybeStart() {
@@ -579,7 +587,7 @@ const bulaMasterTour = {
       : '🎓 Tutorial Maestro de BulaPay';
     const welcomeTextHtml = isNewRoute
       ? `🎉 ¡Felicidades por crear tu primera ruta <strong>${safeRoute}</strong>! Tu agente <strong>${safeAgent}</strong> ya está listo para salir a trabajar. Te ofrecemos un tutorial breve para que seas un <strong>Master en BulaPay</strong> y domines todo tu panel desde el día uno.`
-      : `🎉 ¡Genial! Ya el agente <strong>${safeAgent}</strong> puede iniciar sesión y empezar a migrar los datos en las próximas <strong>24 horas</strong>. ¿Quieres seguir con el tutorial? Daremos un recorrido de <strong>5 minutos</strong> por BulaPay.`;
+      : `🎉 ¡Genial! Ya el agente <strong>${safeAgent}</strong> puede iniciar sesión y empezar a migrar los datos. ¿Quieres seguir con el tutorial? Daremos un recorrido de <strong>5 minutos</strong> por BulaPay.`;
     const confirmBtnText = isNewRoute ? 'Aceptar tutorial' : 'Aceptar';
 
     if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
@@ -992,30 +1000,14 @@ const bulaMasterTour = {
   // --------------------------------------------------
   // HOOKS NO INTRUSIVOS DESDE supervisorModule
   // --------------------------------------------------
-  onKpiModalOpening(kpi) {
-    if (!this.active) return;
-    if (
-      (kpi === 'agents' && this.currentStep === '1.1') ||
-      (kpi === 'capital' && this.currentStep === '2.1') ||
-      (kpi === 'blacklist' && this.currentStep === '4.1') ||
-      (kpi === 'cierre' && this.currentStep === '3.1')
-    ) {
-      const backdrop = document.getElementById('bula-master-tour-backdrop');
-      if (backdrop) backdrop.style.display = 'none';
-      const viewSup = document.getElementById('view-supervisor');
-      if (viewSup) viewSup.classList.remove('bula-tour-spotlight-on');
-      this._clearHighlights();
-    }
-  },
-
   onKpiModalOpened(kpi) {
     if (!this.active) return;
     if (kpi === 'agents' && this.currentStep === '1.1') {
-      setTimeout(() => this.active && this.currentStep === '1.1' && this.goToStep('1.2'), 180);
+      setTimeout(() => this.active && this.currentStep === '1.1' && this.goToStep('1.2'), 250);
     } else if (kpi === 'capital' && this.currentStep === '2.1') {
-      setTimeout(() => this.active && this.currentStep === '2.1' && this.goToStep('2.2'), 180);
+      setTimeout(() => this.active && this.currentStep === '2.1' && this.goToStep('2.2'), 250);
     } else if (kpi === 'blacklist' && this.currentStep === '4.1') {
-      setTimeout(() => this.active && this.currentStep === '4.1' && this.goToStep('4.1b'), 180);
+      setTimeout(() => this.active && this.currentStep === '4.1' && this.goToStep('4.1b'), 250);
     }
   },
 
