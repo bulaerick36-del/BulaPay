@@ -755,15 +755,21 @@ const adsModule = {
             titleUpper.includes('ADVERTENCIA PREVENTIVA')
           );
 
+          const isPagoAprobado = catUpper === 'PAGO_APROBADO';
+
           // Omitir alertas de suscripción en la vista del agente de ruta
-          if (isAgentViewer && (isCobroOrRecordatorio || isOfertaDescuento || isRegistroWelcome)) {
+          if (isAgentViewer && (isCobroOrRecordatorio || isOfertaDescuento || isRegistroWelcome || isPagoAprobado)) {
             return;
           }
 
           let badgeColor = 'rgba(59, 130, 246, 0.2)';
           let textColor = '#60a5fa';
           let displayCat = cat;
-          if (isOfertaDescuento && !isCobroOrRecordatorio) {
+          if (isPagoAprobado) {
+            badgeColor = 'rgba(16, 185, 129, 0.24)';
+            textColor = '#34d399';
+            displayCat = '✅ Pago Aprobado';
+          } else if (isOfertaDescuento && !isCobroOrRecordatorio) {
             badgeColor = 'rgba(245, 158, 11, 0.24)';
             textColor = '#fde68a';
             displayCat = isRegistroWelcome ? '🎁 Oferta de descuento' : cat;

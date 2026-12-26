@@ -2487,8 +2487,10 @@ const superadminModule = {
       return;
     }
 
+    this._supportTicketsById = {};
     let rowsHtml = '';
     tickets.forEach(t => {
+      this._supportTicketsById[String(t.id)] = t;
       const safeIdAttr = this._escapeSupportHtml(t.id || '').replace(/'/g, "\\'");
       const dateStr = t.created_at ? new Date(t.created_at).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : 'Reciente';
       const isPending = !t.status || t.status === 'Pendiente';
@@ -2558,17 +2560,41 @@ const superadminModule = {
       }
 
       let attachmentHtml = '';
-      if (t.attachment && typeof t.attachment === 'object') {
+      const hasAttachment = Boolean(t.attachment && typeof t.attachment === 'object' && (t.attachment.data || t.attachment.url || t.attachment.path || t.attachment.name));
+      if (hasAttachment) {
         const attName = this._escapeSupportHtml(t.attachment.name || 'Archivo');
-        const attData = typeof t.attachment.data === 'string' ? t.attachment.data : '';
-        const isSafeHref = attData.startsWith('data:') || attData.startsWith('https://') || attData.startsWith('http://');
-        attachmentHtml = `
-          <div style="margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px dashed rgba(255,255,255,0.1); font-size: 0.75rem; color: #38bdf8;">
-            📎 Adjunto: <strong>${attName}</strong>
-            ${isSafeHref ? `<br><a href="${this._escapeSupportHtml(attData)}" download="${attName}" target="_blank" rel="noopener noreferrer" style="color: #38bdf8; text-decoration: underline; font-weight: 700;">Descargar / Ver Adjunto</a>` : ''}
-          </div>
-        `;
+        const attSrc = this._getSupportAttachmentDirectSrc(t.attachment);
+        const isImgAtt = this._isSupportAttachmentImage(t.attachment, attSrc);
+        if (isImgAtt && attSrc) {
+          attachmentHtml = `
+            <div style="margin-top: 0.5rem; padding-top: 0.45rem; border-top: 1px dashed rgba(255,255,255,0.12); font-size: 0.75rem; color: #38bdf8;">
+              <div style="margin-bottom: 0.35rem;">📎 Comprobante adjunto: <strong style="word-break: break-all;">${attName}</strong></div>
+              <img src="${this._escapeSupportHtml(attSrc)}" alt="${attName}" onclick="superadminModule.openSupportAttachmentLightbox('${safeIdAttr}')" style="max-width: 140px; max-height: 140px; width: auto; height: auto; object-fit: cover; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.45); cursor: pointer; display: block; box-shadow: 0 4px 12px rgba(0,0,0,0.35);" title="Haz clic para ampliar el comprobante" />
+              <button type="button" onclick="superadminModule.openSupportAttachmentLightbox('${safeIdAttr}')" style="margin-top: 0.35rem; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc; font-size: 0.72rem; font-weight: 700; padding: 0.22rem 0.55rem; border-radius: 6px; cursor: pointer;">
+                🔍 Ampliar imagen
+              </button>
+            </div>
+          `;
+        } else {
+          attachmentHtml = `
+            <div style="margin-top: 0.5rem; padding-top: 0.45rem; border-top: 1px dashed rgba(255,255,255,0.12); font-size: 0.75rem; color: #38bdf8;">
+              📎 Adjunto: <strong style="word-break: break-all;">${attName}</strong>
+              <br>
+              <button type="button" onclick="superadminModule.openSupportAttachmentLightbox('${safeIdAttr}')" style="margin-top: 0.3rem; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc; font-size: 0.72rem; font-weight: 700; padding: 0.22rem 0.55rem; border-radius: 6px; cursor: pointer;">
+                👁️ Ver / Descargar Adjunto
+              </button>
+            </div>
+          `;
+        }
       }
+
+      const msgLowerCheck = String(cleanMessage || t.message || '').toLowerCase();
+      const isRenewalReceiptTicket = isPending && (
+        msgLowerCheck.includes('comprobante de renovación') ||
+        msgLowerCheck.includes('comprobante de renovacion') ||
+        msgLowerCheck.includes('comprobante de pago') ||
+        hasAttachment
+      );
 
       rowsHtml += `
         <tr style="border-bottom: 1px solid rgba(255,255,255,0.06); background: ${isPending ? 'rgba(245, 158, 11, 0.02)' : 'transparent'};">
@@ -2597,6 +2623,11 @@ const superadminModule = {
           </td>
           <td style="padding: 0.85rem 1rem; vertical-align: middle; text-align: center;">
             <div style="display: flex; gap: 0.4rem; justify-content: center; flex-wrap: wrap;">
+              ${isRenewalReceiptTicket ? `
+                <button onclick="superadminModule.approvePaymentFromSupportTicket('${safeIdAttr}')" style="padding: 0.42rem 0.78rem; font-size: 0.75rem; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border: 1px solid rgba(52, 211, 153, 0.55); color: #ffffff; font-weight: 800; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem; box-shadow: 0 3px 10px rgba(16, 185, 129, 0.3);" title="Aprobar pago, avanzar al siguiente ciclo (+30 días) y notificar al usuario">
+                  ✅ Aprobar Pago
+                </button>
+              ` : ''}
               ${isPending ? `
                 <button onclick="superadminModule.toggleTicketStatus('${safeIdAttr}', 'Resuelto')" style="padding: 0.4rem 0.75rem; font-size: 0.75rem; background: rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.4); color: #34d399; font-weight: 700; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 0.3rem;">
                   ✅ Resolver
@@ -2616,6 +2647,318 @@ const superadminModule = {
     });
 
     tbody.innerHTML = rowsHtml;
+  },
+
+  _getSupportAttachmentDirectSrc(att) {
+    if (!att || typeof att !== 'object') return '';
+    const raw = String(att.data || att.url || '').trim();
+    if (raw.startsWith('data:') || raw.startsWith('https://') || raw.startsWith('http://')) {
+      return raw;
+    }
+    return '';
+  },
+
+  _isSupportAttachmentImage(att, directSrc = '') {
+    if (!att || typeof att !== 'object') return false;
+    const src = directSrc || String(att.data || att.url || att.path || '').trim();
+    const mime = String(att.type || '').trim().toLowerCase();
+    const name = String(att.name || '').trim().toLowerCase();
+    if (src.startsWith('data:image/')) return true;
+    if (mime.startsWith('image/')) return true;
+    return /\.(jpe?g|png|webp|gif|bmp)(\?.*|#.*)?$/i.test(name) || /\.(jpe?g|png|webp|gif|bmp)(\?.*|#.*)?$/i.test(src);
+  },
+
+  async _resolveSupportAttachmentUrlAsync(att) {
+    const direct = this._getSupportAttachmentDirectSrc(att);
+    if (direct) return direct;
+    const rawPath = String(att?.path || att?.storage_path || att?.data || '').trim();
+    if (!rawPath) return '';
+    try {
+      if (window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function') {
+        const supabase = await window.BulaPayDB.initSupabase();
+        if (supabase && supabase.storage) {
+          const bucket = String(att.bucket || 'comprobantes').trim();
+          const cleanPath = rawPath.replace(/^\/+/, '');
+          const { data: signedData } = await supabase.storage.from(bucket).createSignedUrl(cleanPath, 3600);
+          if (signedData && signedData.signedUrl) return signedData.signedUrl;
+          const { data: pubData } = supabase.storage.from(bucket).getPublicUrl(cleanPath);
+          if (pubData && pubData.publicUrl) return pubData.publicUrl;
+        }
+      }
+    } catch (err) {
+      console.warn('⚠️ No se pudo resolver URL en Supabase Storage para adjunto de soporte:', err);
+    }
+    return '';
+  },
+
+  async downloadSupportAttachment(ticketId) {
+    const ticket = this._supportTicketsById ? this._supportTicketsById[String(ticketId)] : null;
+    if (!ticket || !ticket.attachment) return;
+    const attName = String(ticket.attachment.name || 'comprobante_bulapay').trim();
+    const src = await this._resolveSupportAttachmentUrlAsync(ticket.attachment);
+    if (!src) {
+      alert('⚠️ No se pudo obtener el archivo adjunto.');
+      return;
+    }
+    try {
+      if (src.startsWith('data:')) {
+        const resp = await fetch(src);
+        const blob = await resp.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = attName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      } else {
+        window.open(src, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      console.error('Error descargando adjunto de soporte:', err);
+      alert('❌ No se pudo descargar el adjunto.');
+    }
+  },
+
+  closeSupportAttachmentLightbox() {
+    const modal = document.getElementById('sa-support-image-lightbox');
+    if (modal) {
+      modal.style.display = 'none';
+    }
+  },
+
+  async openSupportAttachmentLightbox(ticketId) {
+    const ticket = this._supportTicketsById ? this._supportTicketsById[String(ticketId)] : null;
+    if (!ticket || !ticket.attachment) {
+      alert('⚠️ No se encontró el adjunto de este registro.');
+      return;
+    }
+
+    const src = await this._resolveSupportAttachmentUrlAsync(ticket.attachment);
+    if (!src) {
+      alert('⚠️ El archivo adjunto no tiene una imagen o enlace válido.');
+      return;
+    }
+
+    const isImg = this._isSupportAttachmentImage(ticket.attachment, src);
+    if (!isImg) {
+      await this.downloadSupportAttachment(ticketId);
+      return;
+    }
+
+    const attName = this._escapeSupportHtml(ticket.attachment.name || 'Comprobante de pago');
+    const safeIdAttr = this._escapeSupportHtml(String(ticketId)).replace(/'/g, "\\'");
+
+    let modal = document.getElementById('sa-support-image-lightbox');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'sa-support-image-lightbox';
+      modal.style.cssText = 'display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; background: rgba(2, 6, 23, 0.92); backdrop-filter: blur(6px); z-index: 2147483647; align-items: center; justify-content: center; padding: 1.25rem; box-sizing: border-box;';
+      modal.addEventListener('click', (evt) => {
+        if (evt.target === modal) this.closeSupportAttachmentLightbox();
+      });
+      document.addEventListener('keydown', (evt) => {
+        if (evt.key === 'Escape') this.closeSupportAttachmentLightbox();
+      });
+      document.body.appendChild(modal);
+    }
+
+    modal.innerHTML = `
+      <div style="background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; max-width: 92vw; max-height: 92vh; padding: 1rem 1.25rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; box-shadow: 0 24px 60px rgba(0,0,0,0.75); box-sizing: border-box;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.65rem;">
+          <div style="color: #f8fafc; font-weight: 800; font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 68vw;">
+            🖼️ ${attName}
+          </div>
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <button type="button" onclick="superadminModule.downloadSupportAttachment('${safeIdAttr}')" style="background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.4); color: #7dd3fc; font-weight: 700; font-size: 0.8rem; padding: 0.4rem 0.8rem; border-radius: 8px; cursor: pointer;">
+              ⬇️ Descargar
+            </button>
+            <button type="button" onclick="superadminModule.closeSupportAttachmentLightbox()" style="background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.45); color: #fecaca; font-weight: 800; font-size: 0.82rem; padding: 0.4rem 0.9rem; border-radius: 8px; cursor: pointer;">
+              ✕ Cerrar
+            </button>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: center; overflow: auto; max-height: 76vh;">
+          <img src="${this._escapeSupportHtml(src)}" alt="${attName}" style="max-width: 86vw; max-height: 74vh; width: auto; height: auto; object-fit: contain; border-radius: 10px; box-shadow: 0 12px 30px rgba(0,0,0,0.5);" />
+        </div>
+      </div>
+    `;
+    modal.style.display = 'flex';
+  },
+
+  async _resolveUserForSupportTicket(ticket) {
+    if (!ticket || !window.BulaPayDB) return null;
+    const rawMsg = String(ticket.message || '');
+    const userMatch = rawMsg.match(/Usuario:\s*([^\s|/]+)/i);
+    const parsedUsername = userMatch && userMatch[1] ? String(userMatch[1]).trim() : '';
+
+    if (parsedUsername && typeof window.BulaPayDB.getUserByUsername === 'function') {
+      const byParsed = await window.BulaPayDB.getUserByUsername(parsedUsername, true, true);
+      if (byParsed) return byParsed;
+    }
+
+    const docNum = String(ticket.document_number || '').trim();
+    if (docNum && typeof window.BulaPayDB.getUserByUsername === 'function') {
+      const byDoc = await window.BulaPayDB.getUserByUsername(docNum, true, true);
+      if (byDoc) return byDoc;
+    }
+
+    if (typeof window.BulaPayDB.getAllUsers === 'function') {
+      const allUsers = await window.BulaPayDB.getAllUsers();
+      if (Array.isArray(allUsers)) {
+        const cleanName = String(ticket.name || '').trim().toLowerCase();
+        const cleanWa = String(ticket.whatsapp || '').replace(/\D/g, '');
+        return allUsers.find(u => {
+          if (!u) return false;
+          if (parsedUsername && String(u.username || '').trim().toLowerCase() === parsedUsername.toLowerCase()) return true;
+          if (docNum && String(u.documentNumber || '').trim() === docNum) return true;
+          if (cleanName && String(u.name || '').trim().toLowerCase() === cleanName) return true;
+          if (cleanWa && String(u.phone || '').replace(/\D/g, '').endsWith(cleanWa.slice(-10))) return true;
+          return false;
+        }) || null;
+      }
+    }
+    return null;
+  },
+
+  async approvePaymentFromSupportTicket(ticketId) {
+    const ticket = this._supportTicketsById ? this._supportTicketsById[String(ticketId)] : null;
+    if (!ticket) {
+      alert('❌ No se encontró el registro de soporte seleccionado.');
+      return;
+    }
+    if (!window.BulaPayDB || typeof window.BulaPayDB.renovarCicloManual !== 'function') {
+      alert('❌ Módulo de base de datos BulaPayDB no disponible.');
+      return;
+    }
+
+    const targetUser = await this._resolveUserForSupportTicket(ticket);
+    if (!targetUser || !targetUser.username) {
+      const fallbackMsg = `No se encontró el usuario en la tabla users para "${ticket.name || 'Sin Nombre'}" (CC: ${ticket.document_number || 'N/A'}). Verifica su cuenta en la pestaña de Usuarios.`;
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({ icon: 'error', title: 'Usuario no encontrado', text: fallbackMsg, background: '#0f172a', color: '#ffffff' });
+      } else {
+        alert(`❌ ${fallbackMsg}`);
+      }
+      return;
+    }
+
+    const usernameTarget = targetUser.username;
+    const nombreUser = targetUser.name || usernameTarget;
+    const cicloActual = Number(targetUser.ciclo_actual || 1);
+
+    // Calcular monto a cobrar: leer del comprobante o del descuento activo de la cuenta
+    let montoCobrado = this._getSubscriptionBaseFee(targetUser);
+    const amountMatch = String(ticket.message || '').match(/Valor\s+a\s+pagar:\s*\$?\s*([\d.,]+)/i);
+    if (amountMatch && amountMatch[1]) {
+      const digits = Number(String(amountMatch[1]).replace(/[^\d]/g, ''));
+      if (!isNaN(digits) && digits >= 0) {
+        montoCobrado = Math.round(digits);
+      }
+    } else if (typeof window.BulaPayDB.getActiveSubscriptionDiscount === 'function') {
+      try {
+        const discInfo = await window.BulaPayDB.getActiveSubscriptionDiscount(targetUser);
+        if (discInfo && discInfo.valorFinal !== undefined) {
+          montoCobrado = Math.max(0, Math.round(Number(discInfo.valorFinal)));
+        }
+      } catch (_) {}
+    }
+    const montoCobradoFormatted = `$${montoCobrado.toLocaleString('es-CO')} COP`;
+
+    if (typeof Swal !== 'undefined') {
+      const confirmResult = await Swal.fire({
+        title: '✅ Aprobar Pago y Renovar Ciclo',
+        html: `
+          <div style="text-align: left; font-size: 0.88rem; color: #cbd5e1; display: flex; flex-direction: column; gap: 0.6rem;">
+            <p style="margin: 0;">¿Confirmas la aprobación del comprobante de pago para renovar la licencia de este usuario?</p>
+            <div style="background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.35); padding: 0.85rem; border-radius: 8px;">
+              <div>• Usuario: <strong style="color: #ffffff;">${this._escapeSupportHtml(nombreUser)} (${this._escapeSupportHtml(usernameTarget)})</strong></div>
+              <div>• Valor Aprobado: <strong style="color: #34d399;">${montoCobradoFormatted}</strong></div>
+              <div>• Transición: <strong style="color: #38bdf8;">Ciclo ${cicloActual} ➜ Ciclo ${cicloActual + 1}</strong></div>
+              <div>• Vigencia: <strong style="color: #34d399;">+30 Días desde hoy</strong> (descuento utilizado vuelve a 0%)</div>
+              <div>• Notificación: <strong style="color: #fde68a;">🔔 Se enviará aviso automático a su campanita</strong></div>
+            </div>
+          </div>
+        `,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: `✅ Aprobar Pago (${montoCobradoFormatted})`,
+        confirmButtonColor: '#10b981',
+        cancelButtonText: 'Cancelar',
+        cancelButtonColor: '#64748b',
+        background: '#0f172a',
+        color: '#ffffff'
+      });
+      if (!confirmResult.isConfirmed) return;
+    }
+
+    try {
+      // 1. Ejecutar exactamente la misma función que pasa al siguiente ciclo (+30 días) y limpia el descuento a 0
+      const res = await window.BulaPayDB.renovarCicloManual(usernameTarget, { monto: montoCobrado });
+      if (!res || !res.success) {
+        alert(`❌ Error al renovar ciclo: ${(res && res.error) || 'Intente nuevamente'}`);
+        return;
+      }
+
+      // 2. Enviar notificación exclusiva a la campanita del usuario que pagó
+      if (typeof window.BulaPayDB.saveNotificacion === 'function') {
+        try {
+          await window.BulaPayDB.saveNotificacion({
+            categoria: 'PAGO_APROBADO',
+            tipo_mensaje: 'alerta',
+            titulo: '🎉 ¡Pago aprobado! Licencia renovada',
+            mensaje: 'Gracias por tu pago. Tu cuenta BulaPay ya fue renovada para el siguiente ciclo (+30 días). ¡Sigue trabajando y creciendo con nosotros!',
+            target_username: usernameTarget,
+            username: usernameTarget,
+            destinatario_id: usernameTarget
+          });
+        } catch (notifErr) {
+          console.warn('⚠️ Aviso enviando notificación PAGO_APROBADO a la campanita:', notifErr);
+        }
+      }
+
+      // 3. Marcar el ticket de soporte como Resuelto / Atendido automáticamente
+      if (typeof window.BulaPayDB.updateSupportTicketStatus === 'function') {
+        try {
+          await window.BulaPayDB.updateSupportTicketStatus(ticket.id, 'Resuelto');
+        } catch (stErr) {
+          console.warn('⚠️ Aviso marcando ticket de soporte como Resuelto:', stErr);
+        }
+      }
+
+      await this.loadSupportTickets({ silent: true });
+
+      const cascadeMsg = res.updatedAgentsCount > 0
+        ? `<div style="margin-top: 0.65rem; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.35); padding: 0.55rem; border-radius: 6px; color: #38bdf8; font-weight: 700; font-size: 0.82rem;">👥 Se sincronizó la vigencia de ${res.updatedAgentsCount} agente(s) de ruta asociado(s).</div>`
+        : '';
+
+      if (typeof Swal !== 'undefined') {
+        await Swal.fire({
+          icon: 'success',
+          title: '🎉 ¡Pago Aprobado!',
+          html: `
+            <div style="text-align: center; color: #cbd5e1; font-size: 0.9rem;">
+              <p style="margin-bottom: 0.5rem;">Se cerró <strong>${this._escapeSupportHtml(res.cicloCerrado)}</strong> y <strong>${this._escapeSupportHtml(usernameTarget)}</strong> pasó a <strong>Ciclo ${res.nuevoCiclo}</strong>.</p>
+              <div style="background: rgba(16, 185, 129, 0.15); padding: 0.75rem; border-radius: 8px; color: #34d399; font-weight: 700;">
+                Nueva Fecha de Corte: ${this._escapeSupportHtml(res.nuevaFechaCorteStr)} (+30 Días)
+              </div>
+              <div style="margin-top: 0.55rem; font-size: 0.8rem; color: #fde68a; font-weight: 600;">
+                🔔 Notificación enviada a la campanita de ${this._escapeSupportHtml(usernameTarget)} y ticket marcado como Resuelto.
+              </div>
+              ${cascadeMsg}
+            </div>
+          `,
+          background: '#0f172a',
+          color: '#ffffff'
+        });
+      } else {
+        alert(`🎉 ¡Pago Aprobado! ${usernameTarget} pasó al Ciclo ${res.nuevoCiclo} (+30 días) y fue notificado.`);
+      }
+    } catch (err) {
+      console.error('❌ Error aprobando pago desde soporte:', err);
+      alert(`❌ Ocurrió un error al aprobar el pago: ${(err && err.message) ? err.message : err}`);
+    }
   },
 
   async toggleTicketStatus(id, newStatus) {

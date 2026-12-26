@@ -13768,7 +13768,8 @@ return {
                 const isPermanentReferralNotif =
                   catUpperCheck === 'REFERRAL_BIENVENIDA' ||
                   catUpperCheck === 'REFERRAL_DESCUENTO' ||
-                  catUpperCheck === 'REGISTRO_BIENVENIDA';
+                  catUpperCheck === 'REGISTRO_BIENVENIDA' ||
+                  catUpperCheck === 'PAGO_APROBADO';
 
                 // REQUISITO ESTRICTO: Filtrar comunicados con más de 48 horas de antigüedad
                 // (Excluyendo notificaciones privadas permanentes de referidos)
@@ -13804,6 +13805,7 @@ return {
                 const catLower = String(n.categoria || '').trim().toLowerCase();
                 const isPrivateOperational =
                   isPermanentReferralNotif ||
+                  catLower === 'pago_aprobado' ||
                   catLower === 'liquidacion_campo' ||
                   catLower === 'cierre_jornada' ||
                   catLower === 'liquidacion_revisada' ||
@@ -13846,8 +13848,8 @@ return {
   async saveNotificacion(notifData) {
     const numericId = Date.now();
     const stringId = 'notif_' + numericId + '_' + Math.random().toString(36).substring(2, 6);
-    const userVal = (notifData && (notifData.target_username || notifData.targetUsername || notifData.username))
-      ? String(notifData.target_username || notifData.targetUsername || notifData.username).trim()
+    const userVal = (notifData && (notifData.destinatario_id || notifData.target_username || notifData.targetUsername || notifData.username))
+      ? String(notifData.destinatario_id || notifData.target_username || notifData.targetUsername || notifData.username).trim()
       : null;
 
     const rawMediaUrl = notifData && (notifData.media_url || notifData.mediaUrl)
