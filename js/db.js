@@ -1148,6 +1148,9 @@ const db = {
       if (user.descuento_acumulado_pct === undefined || user.descuento_acumulado_pct === null || isNaN(Number(user.descuento_acumulado_pct))) {
         user.descuento_acumulado_pct = 0;
       }
+      if (user.descuento_primera_cuota_pct === undefined || user.descuento_primera_cuota_pct === null || isNaN(Number(user.descuento_primera_cuota_pct))) {
+        user.descuento_primera_cuota_pct = 0;
+      }
     }
 
     // Limpiar campos undefined o nulos propensos a romper restricciones FK (como routeId o supervisor)
@@ -1193,6 +1196,7 @@ const db = {
       delete fallbackPayload1.fecha_vencimiento;
       delete fallbackPayload1.codigo_referido;
       delete fallbackPayload1.descuento_acumulado_pct;
+      delete fallbackPayload1.descuento_primera_cuota_pct;
 
       const res2 = await supabase
         .from('users')
@@ -12817,22 +12821,40 @@ return {
         }
       } catch(e) {}
 
-      // 5. AVANZAR EL CICLO (+1), REINICIAR DÍAS A 30 Y DESBLOQUEAR LA CUENTA COMPLETAMENTE
+      // 5. AVANZAR EL CICLO (+1), REINICIAR DÍAS A 30, LIMPIAR DESCUENTO UTILIZADO Y DESBLOQUEAR LA CUENTA COMPLETAMENTE
       const siguienteCiclo = cicloActual + 1;
+      const prevFirstQuotaPct = Math.max(0, Number(userObj.descuento_primera_cuota_pct || 0));
+      const prevAccumPct = Math.max(0, Number(userObj.descuento_acumulado_pct || 0));
+      const usedFromFirstQuota = Math.min(100, prevFirstQuotaPct);
+      const remainingCycleCap = Math.max(0, 100 - usedFromFirstQuota);
+      const usedFromAccum = Math.min(remainingCycleCap, prevAccumPct);
+      const nextAccumPct = Math.max(0, prevAccumPct - usedFromAccum);
+
       const userUpdates = {
         ciclo_actual: siguienteCiclo,
         fecha_inicio_ciclo: hoyIso,
         fecha_corte: nuevaFechaCorteStr,
         fecha_vencimiento: nuevaFechaCorteIso,
         bloqueado_por_mora: false,
-        estado_suscripcion: 'activa'
+        estado_suscripcion: 'activa',
+        descuento_primera_cuota_pct: 0,
+        descuento_acumulado_pct: nextAccumPct
       };
 
       if (supabase) {
-        const { error: userUpdError } = await supabase
+        let { error: userUpdError } = await supabase
           .from('users')
           .update(userUpdates)
           .ilike('username', userObj.username);
+
+        if (userUpdError && String(userUpdError.message || '').toLowerCase().includes('descuento_primera_cuota_pct')) {
+          const { descuento_primera_cuota_pct, ...fallbackUpdates } = userUpdates;
+          const retryRes = await supabase
+            .from('users')
+            .update(fallbackUpdates)
+            .ilike('username', userObj.username);
+          userUpdError = retryRes.error;
+        }
 
         if (userUpdError) {
           console.error("❌ Error actualizando usuario en Supabase:", userUpdError);
@@ -13186,11 +13208,18 @@ return {
     const dd = String(nuevaFecha.getDate()).padStart(2, '0');
     const nuevaFechaCorteStr = `${yyyy}-${mm}-${dd}`;
 
+    const prevFirstQuotaPct = Math.max(0, Number(user.descuento_primera_cuota_pct || 0));
+    const prevAccumPct = Math.max(0, Number(user.descuento_acumulado_pct || 0));
+    const remainingCycleCap = Math.max(0, 100 - Math.min(100, prevFirstQuotaPct));
+    const nextAccumPct = Math.max(0, prevAccumPct - Math.min(remainingCycleCap, prevAccumPct));
+
     const updates = {
       fecha_vencimiento: nuevaFechaIso,
       fecha_corte: nuevaFechaCorteStr,
       bloqueado_por_mora: false,
-      estado_suscripcion: 'activa'
+      estado_suscripcion: 'activa',
+      descuento_primera_cuota_pct: 0,
+      descuento_acumulado_pct: nextAccumPct
     };
 
     const res = await this.updateUserProfile(usernameTarget, updates);
@@ -15206,6 +15235,100 @@ return {
     }
   },
 
+  async getApprovedReferredUsernamesSet() {
+    const out = new Set();
+    try {
+      const supabase = await initSupabase();
+      if (!supabase) return out;
+      const { data, error } = await supabase
+        .from('referidos_descuentos')
+        .select('nuevo_usuario_id, estado')
+        .ilike('estado', 'aprobado');
+      if (!error && Array.isArray(data)) {
+        data.forEach(r => {
+          const uname = String(r?.nuevo_usuario_id || '').trim().toLowerCase();
+          if (uname) out.add(uname);
+        });
+      }
+    } catch (_) {}
+    return out;
+  },
+
+  async getActiveSubscriptionDiscount(userOrUsername) {
+    let baseUser = (typeof userOrUsername === 'string')
+      ? { username: userOrUsername }
+      : (userOrUsername || this.getCurrentUser() || {});
+    const uname = String(baseUser?.username || '').trim();
+    let freshUser = { ...baseUser };
+
+    try {
+      const supabase = await initSupabase();
+      if (supabase && uname) {
+        let row = null;
+        const r1 = await supabase.from('users').select('*').eq('username', uname).maybeSingle();
+        if (!r1.error && r1.data) row = r1.data;
+        if (!row) {
+          const r2 = await supabase.from('users').select('*').ilike('username', uname).limit(1);
+          if (!r2.error && Array.isArray(r2.data) && r2.data.length > 0) row = r2.data[0];
+        }
+        if (row) freshUser = { ...freshUser, ...row };
+
+        // Fallback seguro para usuarios referidos ya aprobados en Ciclo 1 antes de la columna descuento_primera_cuota_pct
+        const currentFirstPct = Math.max(0, Number(freshUser.descuento_primera_cuota_pct || 0));
+        const cicloNum = Number(freshUser.ciclo_actual || 1);
+        if (currentFirstPct === 0 && cicloNum <= 1) {
+          const { data: apprRefs } = await supabase
+            .from('referidos_descuentos')
+            .select('id, estado')
+            .ilike('nuevo_usuario_id', freshUser.username || uname)
+            .ilike('estado', 'aprobado')
+            .limit(1);
+          if (Array.isArray(apprRefs) && apprRefs.length > 0) {
+            freshUser.descuento_primera_cuota_pct = 20;
+            try {
+              await supabase
+                .from('users')
+                .update({ descuento_primera_cuota_pct: 20 })
+                .eq('username', freshUser.username || uname);
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Aviso consultando descuento activo de suscripción:', e);
+    }
+
+    const valorBase = this.getSubscriptionBaseFee(freshUser);
+    const descuentoPrimeraCuotaPct = Math.max(0, Number(freshUser.descuento_primera_cuota_pct || 0));
+    const descuentoReferidoPct = Math.max(0, Number(freshUser.descuento_acumulado_pct || 0));
+    const porcentajeBruto = descuentoPrimeraCuotaPct + descuentoReferidoPct;
+    const porcentajeDescuento = Math.min(100, Math.max(0, porcentajeBruto));
+    const excedentePct = Math.max(0, porcentajeBruto - 100);
+    const montoDescuento = Math.round((valorBase * porcentajeDescuento) / 100);
+    const valorFinal = Math.max(0, Math.round(valorBase - montoDescuento));
+
+    // Sincronizar sesión local si corresponde al usuario logueado
+    try {
+      const cur = this.getCurrentUser();
+      if (cur && uname && String(cur.username || '').trim().toLowerCase() === uname.toLowerCase()) {
+        cur.descuento_acumulado_pct = descuentoReferidoPct;
+        cur.descuento_primera_cuota_pct = descuentoPrimeraCuotaPct;
+        this.setCurrentUser(cur);
+      }
+    } catch (_) {}
+
+    return {
+      valorBase,
+      descuentoPrimeraCuotaPct,
+      descuentoReferidoPct,
+      porcentajeDescuento,
+      montoDescuento,
+      valorFinal,
+      excedentePct,
+      freshUser
+    };
+  },
+
   async approveReferralRedemption(redemptionId, referrerUserOverride = null, newUserOverride = null) {
     if (!redemptionId) throw new Error('ID de solicitud de referido inválido.');
     const supabase = await initSupabase();
@@ -15277,6 +15400,28 @@ return {
       throw new Error(`Se aprobó el registro pero falló la actualización del descuento acumulado: ${updUserErr.message}`);
     }
 
+    // 2b. Asignar 20% de descuento de primera cuota al nuevo usuario referido (por separado)
+    const newFirstQuotaPct = Math.max(20, Number(newUser?.descuento_primera_cuota_pct || 0));
+    if (nuevoUsuarioId) {
+      let { error: updNewUserErr } = await supabase
+        .from('users')
+        .update({ descuento_primera_cuota_pct: newFirstQuotaPct })
+        .eq('username', nuevoUsuarioId);
+
+      if (updNewUserErr && String(updNewUserErr.message || '').toLowerCase().includes('descuento_primera_cuota_pct')) {
+        // Fallback si la columna descuento_primera_cuota_pct aún no fue creada en Supabase
+        const curNewAccum = Math.max(0, Number(newUser?.descuento_acumulado_pct || 0));
+        const retryNew = await supabase
+          .from('users')
+          .update({ descuento_acumulado_pct: curNewAccum + 20 })
+          .eq('username', nuevoUsuarioId);
+        updNewUserErr = retryNew.error;
+      }
+      if (updNewUserErr) {
+        console.warn('⚠️ Aviso al guardar 20% de primera cuota en el usuario referido:', updNewUserErr.message || updNewUserErr);
+      }
+    }
+
     const nombreNuevo = String(newUser?.name || nuevoUsuarioId).trim();
     const nombreReferidor = String(referrerUser?.name || referidorId).trim();
 
@@ -15304,6 +15449,7 @@ return {
       nuevoUsuarioId,
       codigoUsado,
       newAccumPct,
+      newFirstQuotaPct,
       summary: this.calculateReferralDiscountSummary(
         { ...(referrerUser || { username: referidorId }), descuento_acumulado_pct: currentAccumPct },
         newUser || { username: nuevoUsuarioId, rol_nuevo_usuario: refRow.rol_nuevo_usuario }

@@ -600,23 +600,29 @@ const superadminModule = {
 
       let allUsers = [];
       let pendingReferrals = [];
+      let approvedReferredSet = new Set();
       try {
-        const [usersRes, refsRes] = await Promise.all([
+        const [usersRes, refsRes, approvedRes] = await Promise.all([
           (window.BulaPayDB && typeof window.BulaPayDB.getAllUsers === 'function')
             ? window.BulaPayDB.getAllUsers()
             : Promise.resolve([]),
           (window.BulaPayDB && typeof window.BulaPayDB.getPendingReferidosDescuentos === 'function')
             ? window.BulaPayDB.getPendingReferidosDescuentos()
-            : Promise.resolve([])
+            : Promise.resolve([]),
+          (window.BulaPayDB && typeof window.BulaPayDB.getApprovedReferredUsernamesSet === 'function')
+            ? window.BulaPayDB.getApprovedReferredUsernamesSet()
+            : Promise.resolve(new Set())
         ]);
         allUsers = Array.isArray(usersRes) ? usersRes : [];
         pendingReferrals = Array.isArray(refsRes) ? refsRes : [];
+        approvedReferredSet = approvedRes instanceof Set ? approvedRes : new Set();
       } catch (e) {
         console.error('Error de Supabase al cargar usuarios/referidos:', e);
       }
       if (!allUsers || !Array.isArray(allUsers)) allUsers = [];
 
       this._allLoadedUsers = allUsers;
+      this._approvedReferredUsernamesSet = approvedReferredSet;
       this._indexPendingReferrals(pendingReferrals);
       this.renderUsersListTable(allUsers);
 
@@ -767,10 +773,17 @@ const superadminModule = {
               ? `<button type="button" class="sa-referral-bell-btn sa-referral-bell-btn--pending" onclick="superadminModule.openReferralApprovalModal('${safeUnameAttr}')" title="🔔 ${userPendingRefs.length} solicitud(es) de descuento por referido pendiente(s) — Clic para revisar y aprobar" style="display: inline-flex; align-items: center; gap: 0.24rem; background: rgba(239, 68, 68, 0.24); color: #fecaca; border: 1.5px solid #ef4444; border-radius: 9999px; padding: 0.16rem 0.48rem; font-size: 0.72rem; font-weight: 800; cursor: pointer; box-shadow: 0 0 10px rgba(239, 68, 68, 0.55); line-height: 1; flex-shrink: 0;"><svg width="13" height="13" viewBox="0 0 24 24" fill="#ef4444" stroke="#fca5a5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg><span>${userPendingRefs.length}</span></button>`
               : `<button type="button" class="sa-referral-bell-btn sa-referral-bell-btn--idle" onclick="superadminModule.openReferralApprovalModal('${safeUnameAttr}')" title="Sin referidos pendientes — Clic para consultar estado de referidos" style="display: inline-flex; align-items: center; justify-content: center; background: rgba(148, 163, 184, 0.1); color: #64748b; border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 9999px; padding: 0.18rem 0.34rem; cursor: pointer; opacity: 0.6; line-height: 1; flex-shrink: 0; transition: opacity 0.2s;" onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.6'"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg></button>`)
           : '';
-        const refMetaSubHtml = isReferralEligibleRow && (u.codigo_referido || Number(u.descuento_acumulado_pct || 0) > 0)
+        const uAccumPct = Math.max(0, Number(u.descuento_acumulado_pct || 0));
+        const uFirstQuotaPctRaw = Math.max(0, Number(u.descuento_primera_cuota_pct || 0));
+        const uCicloActual = Number(u.ciclo_actual || 1);
+        const uFirstQuotaPct = uFirstQuotaPctRaw > 0
+          ? uFirstQuotaPctRaw
+          : (uCicloActual <= 1 && this._approvedReferredUsernamesSet && this._approvedReferredUsernamesSet.has(String(u.username || '').trim().toLowerCase()) ? 20 : 0);
+        const refMetaSubHtml = isReferralEligibleRow && (u.codigo_referido || uAccumPct > 0 || uFirstQuotaPct > 0)
           ? `<div style="display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.22rem;">
               ${u.codigo_referido ? `<span style="font-size: 0.68rem; color: #a7f3d0; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.3); padding: 0.08rem 0.4rem; border-radius: 4px; font-weight: 700;">🎁 ${String(u.codigo_referido).toUpperCase()}</span>` : ''}
-              ${Number(u.descuento_acumulado_pct || 0) > 0 ? `<span style="font-size: 0.68rem; color: #fde68a; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.35); padding: 0.08rem 0.4rem; border-radius: 4px; font-weight: 800;">🏷️ ${Number(u.descuento_acumulado_pct)}% acum.</span>` : ''}
+              ${uFirstQuotaPct > 0 ? `<span style="font-size: 0.68rem; color: #6ee7b7; background: rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.45); padding: 0.08rem 0.4rem; border-radius: 4px; font-weight: 800;">🏷️ ${uFirstQuotaPct}% desc.</span>` : ''}
+              ${uAccumPct > 0 ? `<span style="font-size: 0.68rem; color: #fde68a; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.35); padding: 0.08rem 0.4rem; border-radius: 4px; font-weight: 800;">🏷️ ${uAccumPct}% acum.</span>` : ''}
             </div>`
           : '';
 
@@ -929,15 +942,19 @@ const superadminModule = {
 
   async refreshPendingReferralsUI() {
     try {
-      const [allUsers, pendingReferrals] = await Promise.all([
+      const [allUsers, pendingReferrals, approvedSet] = await Promise.all([
         (window.BulaPayDB && typeof window.BulaPayDB.getAllUsers === 'function')
           ? window.BulaPayDB.getAllUsers()
           : Promise.resolve(this._allLoadedUsers || []),
         (window.BulaPayDB && typeof window.BulaPayDB.getPendingReferidosDescuentos === 'function')
           ? window.BulaPayDB.getPendingReferidosDescuentos()
-          : Promise.resolve([])
+          : Promise.resolve([]),
+        (window.BulaPayDB && typeof window.BulaPayDB.getApprovedReferredUsernamesSet === 'function')
+          ? window.BulaPayDB.getApprovedReferredUsernamesSet()
+          : Promise.resolve(this._approvedReferredUsernamesSet || new Set())
       ]);
       if (Array.isArray(allUsers)) this._allLoadedUsers = allUsers;
+      if (approvedSet instanceof Set) this._approvedReferredUsernamesSet = approvedSet;
       this._indexPendingReferrals(pendingReferrals);
 
       const searchInput = document.getElementById('sa-users-search');
@@ -980,6 +997,8 @@ const superadminModule = {
       await this.refreshPendingReferralsUI();
       const userCode = targetUserObj?.codigo_referido ? String(targetUserObj.codigo_referido).toUpperCase() : 'Sin código';
       const accumPct = Math.max(0, Number(targetUserObj?.descuento_acumulado_pct || 0));
+      const firstQuotaPct = Math.max(0, Number(targetUserObj?.descuento_primera_cuota_pct || 0)) ||
+        (Number(targetUserObj?.ciclo_actual || 1) <= 1 && this._approvedReferredUsernamesSet && this._approvedReferredUsernamesSet.has(String(targetUserObj?.username || '').trim().toLowerCase()) ? 20 : 0);
       if (typeof Swal !== 'undefined') {
         Swal.fire({
           icon: 'info',
@@ -988,7 +1007,8 @@ const superadminModule = {
             <div style="text-align: left; font-size: 0.86rem; color: #e2e8f0; line-height: 1.55;">
               <p style="margin: 0 0 0.5rem 0;"><strong>Usuario:</strong> ${targetUserObj.name || targetUserObj.username}</p>
               <p style="margin: 0 0 0.5rem 0;"><strong>Código personal:</strong> <span style="color:#34d399; font-weight:800;">${userCode}</span></p>
-              <p style="margin: 0 0 0.5rem 0;"><strong>Descuento acumulado:</strong> <span style="color:#fbbf24; font-weight:800;">${accumPct}%</span></p>
+              ${firstQuotaPct > 0 ? `<p style="margin: 0 0 0.5rem 0;"><strong>Descuento primera cuota:</strong> <span style="color:#34d399; font-weight:800;">${firstQuotaPct}% desc.</span></p>` : ''}
+              <p style="margin: 0 0 0.5rem 0;"><strong>Descuento acumulado (referidos):</strong> <span style="color:#fbbf24; font-weight:800;">${accumPct}%</span></p>
               <p style="margin: 0; color:#94a3b8; font-size: 0.8rem;">No hay solicitudes en estado <strong>pendiente</strong> en <code>referidos_descuentos</code> para esta cuenta.</p>
             </div>
           `,
@@ -4892,8 +4912,19 @@ const superadminModule = {
 
     const effectiveFeeUser = (isAgent && supUser) ? supUser : user;
     const baseFee = this._getSubscriptionBaseFee(user, isAgent ? supUser : null);
+    let suggestedPayAmount = baseFee;
+    let activeDiscountPct = 0;
+    try {
+      if (window.BulaPayDB && typeof window.BulaPayDB.getActiveSubscriptionDiscount === 'function') {
+        const discInfo = await window.BulaPayDB.getActiveSubscriptionDiscount(effectiveFeeUser);
+        if (discInfo && discInfo.porcentajeDescuento > 0) {
+          activeDiscountPct = discInfo.porcentajeDescuento;
+          suggestedPayAmount = discInfo.valorFinal;
+        }
+      }
+    } catch (_) {}
     const effectiveRoleLabel = baseFee >= 100000 ? 'Supervisor' : (effectiveFeeUser.role || 'Agente Independiente');
-    const baseFeeFormatted = `$${baseFee.toLocaleString('es-CO')} COP`;
+    const suggestedFeeFormatted = `$${suggestedPayAmount.toLocaleString('es-CO')} COP`;
 
     const cicloActual = Number((supUser && supUser.ciclo_actual) || user.ciclo_actual || 1);
     const diasInfo = (window.BulaPayDB && typeof window.BulaPayDB.getDiasRestantes === 'function')
@@ -5014,7 +5045,8 @@ const superadminModule = {
 
           <!-- Detalle dinámico del Ciclo Seleccionado -->
           <div id="detalle-ciclo-container" style="margin-top: 0.6rem; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 0.75rem; font-size: 0.8rem; color: #94a3b8;">
-            ${this._buildActiveCycleDetailHtml(baseFee, baseFee, effectiveRoleLabel)}
+            ${activeDiscountPct > 0 ? `<div style="margin-bottom: 0.55rem; padding: 0.45rem 0.65rem; border-radius: 6px; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.4); color: #fde68a; font-size: 0.76rem; font-weight: 700;">🏷️ Descuento activo aplicado: -${activeDiscountPct}% sobre $${baseFee.toLocaleString('es-CO')} COP → <strong>${suggestedFeeFormatted}</strong> (se reiniciará a 0% al confirmar pago).</div>` : ''}
+            ${this._buildActiveCycleDetailHtml(baseFee, suggestedPayAmount, effectiveRoleLabel)}
           </div>
         </div>
 
@@ -5024,7 +5056,7 @@ const superadminModule = {
                   id="btn-marcar-ciclo-pagado"
                   onclick="superadminModule.ejecutarRenovacionManual('${usernameTarget}')" 
                   style="flex: 1; background: linear-gradient(135deg, #10b981, #059669); color: #ffffff; padding: 0.85rem 1rem; border-radius: 10px; font-weight: 800; font-size: 0.95rem; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.5rem; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); transition: all 0.2s;">
-            ✅ Marcar como Pagado (${baseFeeFormatted})
+            ✅ Marcar como Pagado (${suggestedFeeFormatted})
           </button>
           <button type="button" 
                   onclick="document.getElementById('modal-gestion-suscripcion-sa').remove()" 
@@ -5039,7 +5071,7 @@ const superadminModule = {
     modalEl._historialData = historial;
     modalEl._baseFee = baseFee;
     modalEl._roleLabel = effectiveRoleLabel;
-    modalEl._customPayAmount = baseFee;
+    modalEl._customPayAmount = suggestedPayAmount;
   },
 
   onSelectHistorialCicloChange(usernameTarget, selectedValue) {

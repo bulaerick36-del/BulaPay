@@ -84,14 +84,59 @@ window.BulaPayCheckout = {
       let digitsOnly = String(waNumber || '3044191522').replace(/\D/g, '');
       if (digitsOnly.length === 10) digitsOnly = '57' + digitsOnly;
       
-      const montoMensualidad = (window.BulaPayDB && typeof window.BulaPayDB.getSubscriptionBaseFee === 'function')
+      let valorBase = (window.BulaPayDB && typeof window.BulaPayDB.getSubscriptionBaseFee === 'function')
         ? window.BulaPayDB.getSubscriptionBaseFee(user)
         : ((user && String(user.role || '').toLowerCase().includes('supervisor')) ? 100000 : 50000);
-      const montoFormatted = `$${Number(montoMensualidad).toLocaleString('es-CO')} COP`;
+      let porcentajeDescuento = 0;
+      let montoDescuento = 0;
+      let valorFinal = valorBase;
+
+      if (window.BulaPayDB && typeof window.BulaPayDB.getActiveSubscriptionDiscount === 'function' && user) {
+        try {
+          const discInfo = await window.BulaPayDB.getActiveSubscriptionDiscount(user);
+          if (discInfo) {
+            valorBase = Number(discInfo.valorBase || valorBase);
+            porcentajeDescuento = Math.min(100, Math.max(0, Number(discInfo.porcentajeDescuento || 0)));
+            montoDescuento = Math.max(0, Math.round(Number(discInfo.montoDescuento || 0)));
+            valorFinal = Math.max(0, Math.round(Number(discInfo.valorFinal !== undefined ? discInfo.valorFinal : valorBase)));
+          }
+        } catch (eDisc) {
+          console.warn("Aviso leyendo descuento de suscripción:", eDisc);
+        }
+      } else if (user) {
+        const pctRaw = Math.max(0, Number(user.descuento_primera_cuota_pct || 0)) + Math.max(0, Number(user.descuento_acumulado_pct || 0));
+        porcentajeDescuento = Math.min(100, pctRaw);
+        montoDescuento = Math.round((valorBase * porcentajeDescuento) / 100);
+        valorFinal = Math.max(0, Math.round(valorBase - montoDescuento));
+      }
+
+      const valorBaseFormatted = `$${Number(valorBase).toLocaleString('es-CO')} COP`;
+      const valorFinalFormatted = `$${Number(valorFinal).toLocaleString('es-CO')} COP`;
+      const montoDescuentoFormatted = `$${Number(montoDescuento).toLocaleString('es-CO')}`;
+      const hasDiscount = porcentajeDescuento > 0 && montoDescuento > 0;
 
       const userNameStr = user ? (user.name || user.username || 'Usuario') : 'Usuario';
-      const waMsg = encodeURIComponent(`Hola, adjunto comprobante de pago de mi suscripción BulaPay (${montoFormatted}). Usuario: ${userNameStr}`);
+      const waTextRaw = hasDiscount
+        ? `Hola, adjunto comprobante de pago de mi suscripción BulaPay. Valor base: ${valorBaseFormatted}, Descuento aplicado: -${porcentajeDescuento}% (-${montoDescuentoFormatted}), Valor final a transferir: ${valorFinalFormatted}. Usuario: ${userNameStr}`
+        : `Hola, adjunto comprobante de pago de mi suscripción BulaPay (${valorFinalFormatted}). Usuario: ${userNameStr}`;
+      const waMsg = encodeURIComponent(waTextRaw);
       const waUrl = `https://wa.me/${digitsOnly}?text=${waMsg}`;
+
+      const bannerMontoHtml = hasDiscount
+        ? `
+          <span style="color: #94a3b8; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Valor de Renovación con Descuento</span>
+          <div style="color: #94a3b8; font-size: 0.98rem; font-weight: 700; text-decoration: line-through; margin-top: 0.25rem;">${valorBaseFormatted}</div>
+          <div style="display: inline-block; margin: 0.3rem auto 0.15rem; background: rgba(245, 158, 11, 0.2); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.45); padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.8rem; font-weight: 800;">
+            🏷️ Descuento aplicado: -${porcentajeDescuento}% (-${montoDescuentoFormatted})
+          </div>
+          <div style="color: #34d399; font-size: 2rem; font-weight: 900; margin: 0.2rem 0;">${valorFinalFormatted}</div>
+          <span style="color: #e2e8f0; font-size: 0.82rem; font-weight: 600; display: block;">Licencia Mensual BulaPay (+30 Días)</span>
+        `
+        : `
+          <span style="color: #94a3b8; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Valor Fijo de Renovación</span>
+          <div style="color: #34d399; font-size: 2rem; font-weight: 900; margin: 0.2rem 0;">${valorFinalFormatted}</div>
+          <span style="color: #e2e8f0; font-size: 0.82rem; font-weight: 600; display: block;">Licencia Mensual BulaPay (+30 Días)</span>
+        `;
 
       // Construcción del HTML de las cuentas
       let cuentasCardsHtml = '';
@@ -137,15 +182,13 @@ window.BulaPayCheckout = {
           html: `
             <div style="text-align: center; color: #cbd5e1; display: flex; flex-direction: column; gap: 0.85rem;">
               
-              <!-- Banner con Monto según Rol -->
+              <!-- Banner con Monto según Rol y Descuento Activo -->
               <div style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(6, 182, 212, 0.15)); padding: 1.1rem; border-radius: 12px; border: 1px solid rgba(16, 185, 129, 0.4);">
-                <span style="color: #94a3b8; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Valor Fijo de Renovación</span>
-                <div style="color: #34d399; font-size: 2rem; font-weight: 900; margin: 0.2rem 0;">${montoFormatted}</div>
-                <span style="color: #e2e8f0; font-size: 0.82rem; font-weight: 600; display: block;">Licencia Mensual BulaPay (+30 Días)</span>
+                ${bannerMontoHtml}
               </div>
 
               <p style="text-align: left; margin: 0; color: #94a3b8; font-size: 0.82rem;">
-                Realiza la transferencia por el valor de <strong>${montoFormatted}</strong> a cualquiera de las siguientes cuentas oficiales y envía el comprobante por WhatsApp para tu reactivación:
+                Realiza la transferencia por el valor de <strong style="color: #f8fafc;">${valorFinalFormatted}</strong> a cualquiera de las siguientes cuentas oficiales y envía el comprobante por WhatsApp para tu reactivación:
               </p>
 
               <!-- Lista de Cuentas -->

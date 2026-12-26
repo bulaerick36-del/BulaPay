@@ -1587,3 +1587,17 @@ EXECUTE FUNCTION inherit_supervisor_vigencia_on_insert();
 -- Control por ruta: incluir o excluir descuentos iniciales (papelería/seguro/software) en Cierre de Caja del supervisor
 ALTER TABLE routes
   ADD COLUMN IF NOT EXISTS incluir_descuentos_en_caja BOOLEAN NOT NULL DEFAULT true;
+
+-- Descuento de primera cuota (20%) por referido aprobado en tabla users
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS descuento_primera_cuota_pct NUMERIC NOT NULL DEFAULT 0;
+
+UPDATE users u
+SET descuento_primera_cuota_pct = 20
+WHERE COALESCE(u.descuento_primera_cuota_pct, 0) = 0
+  AND COALESCE(u.ciclo_actual, 1) <= 1
+  AND EXISTS (
+    SELECT 1 FROM referidos_descuentos r
+    WHERE LOWER(TRIM(r.nuevo_usuario_id)) = LOWER(TRIM(u.username))
+      AND LOWER(TRIM(r.estado)) = 'aprobado'
+  );
