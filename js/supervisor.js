@@ -2178,24 +2178,37 @@ const supervisorModule = {
     const overlay = document.getElementById(`modal-kpi-${kpi}`);
     if (!overlay) return;
 
-    overlay.classList.add('active');
-    overlay.style.display = 'flex';
-    
-    // Poblar datos correspondientes
-    if (kpi === 'agents') {
-      await this.populateKpiAgentsModal();
-    } else if (kpi === 'capital') {
-      await this.populateKpiCapitalModal();
-    } else if (kpi === 'collected') {
-      await this.populateKpiCollectedModal();
-    } else if (kpi === 'progress') {
-      await this.populateKpiProgressModal();
-    } else if (kpi === 'blacklist') {
-      await this.populateKpiBlacklistModal();
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpening === 'function') {
+      window.bulaMasterTour.onKpiModalOpening(kpi);
     }
 
-    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpened === 'function') {
+    overlay.classList.add('active');
+    overlay.style.display = 'flex';
+
+    // Para modales cuya tarjeta ya está en el DOM (capital / blacklist), avanzar tutorial sin esperar recargas de Supabase
+    if ((kpi === 'capital' || kpi === 'blacklist') && window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpened === 'function') {
       window.bulaMasterTour.onKpiModalOpened(kpi);
+    }
+
+    // Poblar datos correspondientes
+    try {
+      if (kpi === 'agents') {
+        await this.populateKpiAgentsModal();
+      } else if (kpi === 'capital') {
+        await this.populateKpiCapitalModal();
+      } else if (kpi === 'collected') {
+        await this.populateKpiCollectedModal();
+      } else if (kpi === 'progress') {
+        await this.populateKpiProgressModal();
+      } else if (kpi === 'blacklist') {
+        await this.populateKpiBlacklistModal();
+      }
+    } catch (ePop) {
+      console.warn(`Aviso al poblar modal KPI (${kpi}):`, ePop);
+    } finally {
+      if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpened === 'function') {
+        window.bulaMasterTour.onKpiModalOpened(kpi);
+      }
     }
   },
 
@@ -2393,37 +2406,25 @@ const supervisorModule = {
       return;
     }
 
-    // Consultar conteos de liquidaciones pendientes en paralelo ANTES de limpiar y pintar el DOM (evita duplicados por carreras async)
-    const agentsWithMeta = await Promise.all(agents.map(async (agent) => {
+    // Preparar tarjetas de agentes/rutas de INMEDIATO sin bloquear el render por consultas de campanitas en Supabase
+    const agentsWithMeta = agents.map((agent) => {
       const r = routes.find(rt => 
         (agent.routeId && rt.id === agent.routeId) || 
         (agent.username && rt.agentUsername && String(rt.agentUsername).toLowerCase() === String(agent.username).toLowerCase()) ||
         (agent.name && rt.agentName && String(rt.agentName).toLowerCase() === String(agent.name).toLowerCase())
       ) || { name: agent.routeName || 'Sin ruta asignada' };
       const effectiveRouteId = agent.routeId || r.id || null;
-      let unreadCount = 0;
-      try {
-        if (window.BulaPayDB && typeof window.BulaPayDB.getAgentUnreadLiquidationsCount === 'function') {
-          unreadCount = await window.BulaPayDB.getAgentUnreadLiquidationsCount(agent.username, effectiveRouteId);
-        }
-      } catch (_) {}
-      return { agent, r, effectiveRouteId, unreadCount };
-    }));
+      return { agent, r, effectiveRouteId };
+    });
 
-    // Descartar render obsoleto si se disparó un refresco más reciente mientras se consultaban conteos
     if (renderSeq !== this._filterModalAgentsSeq) return;
 
     // Limpiar el contenedor inmediatamente antes de pintar las tarjetas deduplicadas
     listContainer.innerHTML = '';
     const fragment = document.createDocumentFragment();
+    const bellSlotRefs = [];
 
-    for (const { agent, r, effectiveRouteId, unreadCount } of agentsWithMeta) {
-      // Solo si hay liquidaciones pendientes por revisar se muestra la campana roja (🔔 1, 🔔 2...).
-      // Si el conteo es 0, la campana DESAPARECE completamente.
-      const bellBadgeHtml = unreadCount > 0
-        ? '<span class="agent-bell-badge" data-agent="' + agent.username + '" data-route="' + (effectiveRouteId || '') + '" onclick="event.stopPropagation(); window.supervisorModule.openLiquidatedCardsModal(\'' + agent.username + '\', \'' + (effectiveRouteId || '') + '\')" style="cursor: pointer; background: linear-gradient(135deg, #ef4444, #dc2626); color: #ffffff; border: 1px solid #f87171; border-radius: 9999px; padding: 2px 8px; font-size: 0.75rem; font-weight: 700; box-shadow: 0 0 10px rgba(239, 68, 68, 0.6); margin-left: 0.5rem; display: inline-flex; align-items: center; gap: 4px;" title="' + unreadCount + ' cartón(es) liquidado(s) pendiente(s) de revisión. Clic para auditar">🔔 ' + unreadCount + '</span>'
-        : '';
-
+    for (const { agent, r, effectiveRouteId } of agentsWithMeta) {
       const item = document.createElement('div');
       item.style.padding = '0.75rem 1rem';
       item.style.background = 'rgba(255,255,255,0.02)';
@@ -2446,7 +2447,7 @@ const supervisorModule = {
         '<div>' +
           '<div style="display: flex; align-items: center;">' +
             '<strong style="color: var(--text-primary); font-size: 0.9rem;">' + agent.name + '</strong>' +
-            bellBadgeHtml +
+            '<span class="agent-bell-slot"></span>' +
           '</div>' +
           '<div style="font-size: 0.75rem; color: var(--text-secondary);">Ruta: ' + (agent.routeName || r.name) + '</div>' +
         '</div>' +
@@ -2466,20 +2467,35 @@ const supervisorModule = {
         }
       });
 
-      const bellEl = item.querySelector('.agent-bell-badge');
-      if (bellEl) {
-        bellEl.onclick = (e) => {
-          if (e) { e.preventDefault(); e.stopPropagation(); }
-          this.selectedAuditAgentUsername = agent.username;
-          window.supervisorModule.openLiquidatedCardsModal(agent.username, effectiveRouteId);
-        };
-      }
-
       item.addEventListener('click', () => this.showModalAgentDetail(agent.username));
+      const slotEl = item.querySelector('.agent-bell-slot');
+      if (slotEl) bellSlotRefs.push({ slotEl, agent, effectiveRouteId });
       fragment.appendChild(item);
     }
 
     listContainer.appendChild(fragment);
+
+    // Avanzar el Tutorial Maestro de inmediato apenas las tarjetas de ruta existan en el DOM
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpened === 'function') {
+      window.bulaMasterTour.onKpiModalOpened('agents');
+    }
+
+    // Cargar conteos de campanitas en SEGUNDO PLANO sin bloquear el render ni el tutorial
+    if (window.BulaPayDB && typeof window.BulaPayDB.getAgentUnreadLiquidationsCount === 'function' && bellSlotRefs.length > 0) {
+      Promise.allSettled(bellSlotRefs.map(async ({ slotEl, agent, effectiveRouteId }) => {
+        const unreadCount = await window.BulaPayDB.getAgentUnreadLiquidationsCount(agent.username, effectiveRouteId).catch(() => 0);
+        if (renderSeq !== this._filterModalAgentsSeq || !unreadCount || unreadCount <= 0) return;
+        slotEl.innerHTML = '<span class="agent-bell-badge" data-agent="' + agent.username + '" data-route="' + (effectiveRouteId || '') + '" style="cursor: pointer; background: linear-gradient(135deg, #ef4444, #dc2626); color: #ffffff; border: 1px solid #f87171; border-radius: 9999px; padding: 2px 8px; font-size: 0.75rem; font-weight: 700; box-shadow: 0 0 10px rgba(239, 68, 68, 0.6); margin-left: 0.5rem; display: inline-flex; align-items: center; gap: 4px;" title="' + unreadCount + ' cartón(es) liquidado(s) pendiente(s) de revisión. Clic para auditar">🔔 ' + unreadCount + '</span>';
+        const bellEl = slotEl.querySelector('.agent-bell-badge');
+        if (bellEl) {
+          bellEl.onclick = (e) => {
+            if (e) { e.preventDefault(); e.stopPropagation(); }
+            this.selectedAuditAgentUsername = agent.username;
+            window.supervisorModule.openLiquidatedCardsModal(agent.username, effectiveRouteId);
+          };
+        }
+      })).catch(() => {});
+    }
 
     if (this.selectedAuditAgentUsername) {
       const exists = agents.some(a => String(a.username).toLowerCase() === String(this.selectedAuditAgentUsername).toLowerCase());
@@ -3536,13 +3552,16 @@ const supervisorModule = {
       routeSelect.value = 'ALL';
     }
 
+    if (window.bulaMasterTour && typeof window.bulaMasterTour.onKpiModalOpening === 'function') {
+      window.bulaMasterTour.onKpiModalOpening('cierre');
+    }
     modal.classList.add('active');
-    this.checkAndAutoArchiveExpiredJornadas().catch(() => {});
-    await this.calculateCierreCaja();
-    await this.renderHistorialCierresSupervisor();
     if (window.bulaMasterTour && typeof window.bulaMasterTour.onCierreCajaOpened === 'function') {
       window.bulaMasterTour.onCierreCajaOpened();
     }
+    this.checkAndAutoArchiveExpiredJornadas().catch(() => {});
+    await this.calculateCierreCaja();
+    await this.renderHistorialCierresSupervisor();
   },
 
   closeCierreCajaModal() {

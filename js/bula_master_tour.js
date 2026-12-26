@@ -14,6 +14,9 @@ const bulaMasterTour = {
   contextRoute: null,
   _repositionHandler: null,
   _highlightedEls: [],
+  _stepMutationObserver: null,
+  _stepPollInterval: null,
+  _stepAdvanceTimer: null,
 
   _getStorageKey(user = null) {
     const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
@@ -282,6 +285,66 @@ const bulaMasterTour = {
       window.removeEventListener('scroll', this._repositionHandler, true);
       this._repositionHandler = null;
     }
+    this._stopStepWatcher();
+  },
+
+  _stopStepWatcher() {
+    if (this._stepMutationObserver) {
+      try { this._stepMutationObserver.disconnect(); } catch (_) {}
+      this._stepMutationObserver = null;
+    }
+    if (this._stepPollInterval) {
+      clearInterval(this._stepPollInterval);
+      this._stepPollInterval = null;
+    }
+    if (this._stepAdvanceTimer) {
+      clearTimeout(this._stepAdvanceTimer);
+      this._stepAdvanceTimer = null;
+    }
+  },
+
+  _watchForStepElement(expectedStep, observeRoots, checkFn, nextStep, delayMs = 150) {
+    this._stopStepWatcher();
+    let triggered = false;
+    const tryAdvance = () => {
+      if (triggered || !this.active || this.currentStep !== expectedStep) return;
+      if (checkFn()) {
+        triggered = true;
+        this._stopStepWatcher();
+        this._stepAdvanceTimer = setTimeout(() => {
+          this._stepAdvanceTimer = null;
+          if (this.active && this.currentStep === expectedStep) {
+            this.goToStep(nextStep);
+          }
+        }, delayMs);
+      }
+    };
+
+    tryAdvance();
+    if (triggered) return;
+
+    if (typeof MutationObserver !== 'undefined') {
+      this._stepMutationObserver = new MutationObserver(() => tryAdvance());
+      (observeRoots || []).filter(Boolean).forEach(root => {
+        try {
+          this._stepMutationObserver.observe(root, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class', 'style']
+          });
+        } catch (_) {}
+      });
+    }
+
+    // Respaldo ligero (120ms) para cambios fuera del subárbol observado
+    this._stepPollInterval = setInterval(() => {
+      if (!this.active || this.currentStep !== expectedStep) {
+        this._stopStepWatcher();
+        return;
+      }
+      tryAdvance();
+    }, 120);
   },
 
   _positionWidget(targetEl, options = {}) {
@@ -651,6 +714,19 @@ const bulaMasterTour = {
         primaryTarget: cardAgents,
         useBackdrop: true
       });
+      const modalAgents = document.getElementById('modal-kpi-agents');
+      const listAgents = document.getElementById('modal-agents-list-container');
+      this._watchForStepElement(
+        '1.1',
+        [modalAgents, listAgents],
+        () => {
+          const isOpen = modalAgents && (modalAgents.classList.contains('active') || modalAgents.style.display === 'flex');
+          const hasRouteCard = Boolean(listAgents && (listAgents.querySelector('[data-agent-username]') || listAgents.children.length > 0));
+          return Boolean(isOpen && hasRouteCard);
+        },
+        '1.2',
+        150
+      );
       return;
     }
 
@@ -665,6 +741,14 @@ const bulaMasterTour = {
         inModal: true,
         preferBottom: true
       });
+      const detailEl = document.getElementById('modal-agent-detail-section');
+      this._watchForStepElement(
+        '1.2',
+        [detailEl],
+        () => Boolean(detailEl && detailEl.style.display !== 'none' && getComputedStyle(detailEl).display !== 'none'),
+        '1.3',
+        150
+      );
       return;
     }
 
@@ -728,6 +812,14 @@ const bulaMasterTour = {
         primaryTarget: cardCapital,
         useBackdrop: true
       });
+      const modalCap = document.getElementById('modal-kpi-capital');
+      this._watchForStepElement(
+        '2.1',
+        [modalCap],
+        () => Boolean(modalCap && (modalCap.classList.contains('active') || modalCap.style.display === 'flex')),
+        '2.2',
+        150
+      );
       return;
     }
 
@@ -776,6 +868,14 @@ const bulaMasterTour = {
         primaryTarget: cardCierre,
         useBackdrop: true
       });
+      const modalCierre = document.getElementById('modal-kpi-cierre-caja');
+      this._watchForStepElement(
+        '3.1',
+        [modalCierre],
+        () => Boolean(modalCierre && modalCierre.classList.contains('active')),
+        '3.2',
+        150
+      );
       return;
     }
 
@@ -907,6 +1007,14 @@ const bulaMasterTour = {
         primaryTarget: cardBlacklist,
         useBackdrop: true
       });
+      const modalBl = document.getElementById('modal-kpi-blacklist');
+      this._watchForStepElement(
+        '4.1',
+        [modalBl],
+        () => Boolean(modalBl && (modalBl.classList.contains('active') || modalBl.style.display === 'flex')),
+        '4.1b',
+        150
+      );
       return;
     }
 
@@ -1000,14 +1108,33 @@ const bulaMasterTour = {
   // --------------------------------------------------
   // HOOKS NO INTRUSIVOS DESDE supervisorModule
   // --------------------------------------------------
+  onKpiModalOpening(kpi) {
+    if (!this.active) return;
+    if (
+      (kpi === 'agents' && this.currentStep === '1.1') ||
+      (kpi === 'capital' && this.currentStep === '2.1') ||
+      (kpi === 'blacklist' && this.currentStep === '4.1') ||
+      (kpi === 'cierre' && this.currentStep === '3.1')
+    ) {
+      const backdrop = document.getElementById('bula-master-tour-backdrop');
+      if (backdrop) backdrop.style.display = 'none';
+      const viewSup = document.getElementById('view-supervisor');
+      if (viewSup) viewSup.classList.remove('bula-tour-spotlight-on');
+      this._clearHighlights();
+    }
+  },
+
   onKpiModalOpened(kpi) {
     if (!this.active) return;
     if (kpi === 'agents' && this.currentStep === '1.1') {
-      setTimeout(() => this.active && this.currentStep === '1.1' && this.goToStep('1.2'), 250);
+      this._stopStepWatcher();
+      this._stepAdvanceTimer = setTimeout(() => this.active && this.currentStep === '1.1' && this.goToStep('1.2'), 150);
     } else if (kpi === 'capital' && this.currentStep === '2.1') {
-      setTimeout(() => this.active && this.currentStep === '2.1' && this.goToStep('2.2'), 250);
+      this._stopStepWatcher();
+      this._stepAdvanceTimer = setTimeout(() => this.active && this.currentStep === '2.1' && this.goToStep('2.2'), 150);
     } else if (kpi === 'blacklist' && this.currentStep === '4.1') {
-      setTimeout(() => this.active && this.currentStep === '4.1' && this.goToStep('4.1b'), 250);
+      this._stopStepWatcher();
+      this._stepAdvanceTimer = setTimeout(() => this.active && this.currentStep === '4.1' && this.goToStep('4.1b'), 150);
     }
   },
 
@@ -1015,7 +1142,8 @@ const bulaMasterTour = {
     if (!this.active) return;
     if (agentName) this.selectedAgentName = agentName;
     if (this.currentStep === '1.2') {
-      setTimeout(() => this.active && this.currentStep === '1.2' && this.goToStep('1.3'), 220);
+      this._stopStepWatcher();
+      this._stepAdvanceTimer = setTimeout(() => this.active && this.currentStep === '1.2' && this.goToStep('1.3'), 150);
     }
   },
 
@@ -1032,7 +1160,8 @@ const bulaMasterTour = {
   onCierreCajaOpened() {
     if (!this.active) return;
     if (this.currentStep === '3.1') {
-      setTimeout(() => this.active && this.currentStep === '3.1' && this.goToStep('3.2'), 260);
+      this._stopStepWatcher();
+      this._stepAdvanceTimer = setTimeout(() => this.active && this.currentStep === '3.1' && this.goToStep('3.2'), 150);
     }
   }
 };
