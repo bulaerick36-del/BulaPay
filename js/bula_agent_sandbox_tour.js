@@ -73,6 +73,12 @@ const bulaAgentSandboxTour = {
     this.hideUI();
     this._resetSandboxViewsInAgentPanel();
 
+    if (typeof this._onIndepFinishOrSkip === 'function') {
+      const cb = this._onIndepFinishOrSkip;
+      this._onIndepFinishOrSkip = null;
+      try { cb(); } catch (_) {}
+    }
+
     // Sincronización no bloqueante con Supabase (si existe la columna bula_tour_nueva_ruta_completado)
     if (u && u.username && window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function') {
       window.BulaPayDB.initSupabase().then(async (supabase) => {
@@ -891,6 +897,16 @@ const bulaAgentSandboxTour = {
       this.active = true;
       this.goToStep('1.1');
     }, 450);
+  },
+
+  startForIndependent({ onFinishOrSkip = null } = {}) {
+    const currentUser = this._getCurrentUser();
+    if (!currentUser) return;
+    this._onIndepFinishOrSkip = typeof onFinishOrSkip === 'function' ? onFinishOrSkip : null;
+    this.clearSandboxClient();
+    this.scheduled = false;
+    this.active = true;
+    this.goToStep('1.1');
   },
 
   // -------------------------------------------------------------------------

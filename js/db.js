@@ -3652,6 +3652,94 @@ const db = {
     return isNaN(d.getTime()) ? 0 : d.getTime();
   },
 
+  isIndependentAgentUser(userObj = null) {
+    const u = userObj || this.getCurrentUser();
+    if (!u) return false;
+    const roleLower = String(u.role || u.rol || '').trim().toLowerCase();
+    return roleLower === 'agente independiente' || roleLower === 'agente_independiente';
+  },
+
+  _getIndepMigrationStorageKey(userObj = null) {
+    const u = userObj || this.getCurrentUser();
+    const uname = String(u && u.username ? u.username : '').trim().toLowerCase();
+    return uname ? `bulapay_indep_migration_${uname}` : 'bulapay_indep_migration_default';
+  },
+
+  getIndependentMigrationState(userObj = null, nowDate = new Date()) {
+    const u = userObj || this.getCurrentUser();
+    if (!u || !this.isIndependentAgentUser(u)) {
+      return { es_ruta_migrada: false, migracion_expira_en: null, isActive: false, remainingMs: 0 };
+    }
+    let esMigrada = u.es_ruta_migrada === true || u.es_ruta_migrada === 'true';
+    let expiraEn = u.migracion_expira_en || null;
+
+    if (!esMigrada || !expiraEn) {
+      try {
+        const raw = localStorage.getItem(this._getIndepMigrationStorageKey(u));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && (parsed.es_ruta_migrada === true || parsed.es_ruta_migrada === 'true') && parsed.migracion_expira_en) {
+            esMigrada = true;
+            expiraEn = parsed.migracion_expira_en;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!esMigrada || !expiraEn) {
+      return { es_ruta_migrada: false, migracion_expira_en: null, isActive: false, remainingMs: 0 };
+    }
+    const expMs = new Date(expiraEn).getTime();
+    const nowMs = (nowDate instanceof Date ? nowDate : new Date(nowDate)).getTime();
+    const remainingMs = !isNaN(expMs) ? Math.max(0, expMs - nowMs) : 0;
+    return {
+      id: `indep_${String(u.username || '').trim().toLowerCase()}`,
+      name: 'Mi Negocio (Independiente)',
+      es_ruta_migrada: true,
+      migracion_expira_en: expiraEn,
+      isActive: remainingMs > 0,
+      remainingMs
+    };
+  },
+
+  async activateIndependentMigrationWindow(userObj = null) {
+    const u = userObj || this.getCurrentUser();
+    if (!u || !u.username) throw new Error('Sesión de usuario no válida.');
+    const expiresIso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+    // Persistir localmente de inmediato para respuesta instantánea
+    try {
+      localStorage.setItem(this._getIndepMigrationStorageKey(u), JSON.stringify({
+        es_ruta_migrada: true,
+        migracion_expira_en: expiresIso
+      }));
+      u.es_ruta_migrada = true;
+      u.migracion_expira_en = expiresIso;
+      if (typeof this.setCurrentUser === 'function') {
+        this.setCurrentUser(u);
+      }
+    } catch (_) {}
+
+    // Persistir en Supabase (tabla users: es_ruta_migrada + migracion_expira_en)
+    try {
+      const supabase = await initSupabase();
+      if (supabase) {
+        let { error } = await supabase
+          .from('users')
+          .update({ es_ruta_migrada: true, migracion_expira_en: expiresIso })
+          .eq('username', u.username);
+        if (error) {
+          console.warn('Aviso guardando ventana de migración en users (Supabase):', error.message || error);
+        }
+      }
+    } catch (eSup) {
+      console.warn('Excepción guardando ventana de migración en users:', eSup);
+    }
+
+    this.invalidateCache('users_');
+    return this.getIndependentMigrationState(u, new Date());
+  },
+
   isMigratedPayment(p, routeOrMap = null) {
     if (!p) return false;
     if (p.es_pago_migrado === true || p.es_pago_migrado === 'true') return true;
@@ -3676,6 +3764,20 @@ const db = {
         const recMs = this._getRecordTimestampMs(p);
         if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
       }
+      // Soporte para Agente Independiente en ventana de 24h de migración
+      const curUser = this.getCurrentUser();
+      if (curUser && this.isIndependentAgentUser(curUser)) {
+        const indepMig = this.getIndependentMigrationState(curUser);
+        if (indepMig.es_ruta_migrada && indepMig.migracion_expira_en) {
+          const recOwner = String(p.agent_id || p.agentId || p.supervisor_id || '').trim().toLowerCase();
+          const curUname = String(curUser.username || '').trim().toLowerCase();
+          if (!recOwner || recOwner === curUname) {
+            const expMs = new Date(indepMig.migracion_expira_en).getTime();
+            const recMs = this._getRecordTimestampMs(p);
+            if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+          }
+        }
+      }
     }
     return false;
   },
@@ -3688,6 +3790,20 @@ const db = {
       const expMs = new Date(r.migracion_expira_en).getTime();
       const recMs = this._getRecordTimestampMs(c);
       if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+    }
+    // Soporte para Agente Independiente en ventana de 24h de migración
+    const curUser = this.getCurrentUser();
+    if (curUser && this.isIndependentAgentUser(curUser)) {
+      const indepMig = this.getIndependentMigrationState(curUser);
+      if (indepMig.es_ruta_migrada && indepMig.migracion_expira_en) {
+        const recOwner = String(c.agent_id || c.agente_id || c.supervisor_id || '').trim().toLowerCase();
+        const curUname = String(curUser.username || '').trim().toLowerCase();
+        if (!recOwner || recOwner === curUname) {
+          const expMs = new Date(indepMig.migracion_expira_en).getTime();
+          const recMs = this._getRecordTimestampMs(c);
+          if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+        }
+      }
     }
     return false;
   },
@@ -10245,12 +10361,15 @@ return {
             }
 
             const originalInterest = (totalDebt > amount) ? Math.round(totalDebt - amount) : 0;
+            const isMigratedCarton = this.isMigratedCredit(c);
 
-            // REGLA 1 (v168): Intereses Activos permanecen estables mientras el cartón siga activo (no disminuyen por abonos o pagos masivos)
-            interesesActivos += originalInterest;
+            // REGLA CONTABLE (Agente Independiente en migración / cartón migrado):
+            // Cartera en Calle e Intereses Activos reflejan exclusivamente el saldo pendiente por cobrar
+            // (ej. $100k + $20k = $120k; pago masivo $80k -> pendiente $40k => Cartera $20k + Intereses $20k).
+            const interesesPendientes = isMigratedCarton ? Math.min(originalInterest, outstanding) : originalInterest;
+            interesesActivos += interesesPendientes;
 
-            // REGLA 2 (v168): Cartera en Calle descuenta directamente los abonos/pagos masivos del capital prestado
-            const capitalPendiente = Math.max(0, Math.min(amount, outstanding - originalInterest));
+            const capitalPendiente = Math.max(0, Math.min(amount, outstanding - interesesPendientes));
             carteraEnCalle += capitalPendiente;
           }
         });
@@ -10292,12 +10411,12 @@ return {
                 }
 
                 const originalInterest = (totalDebt > amount) ? Math.round(totalDebt - amount) : 0;
+                const isMigratedClient = this.isMigratedCredit(c);
 
-                // REGLA 1 (v168): Intereses Activos estables mientras el cartón siga activo
-                interesesActivos += originalInterest;
+                const interesesPendientes = isMigratedClient ? Math.min(originalInterest, outstanding) : originalInterest;
+                interesesActivos += interesesPendientes;
 
-                // REGLA 2 (v168): Cartera en Calle descuenta directamente del capital
-                const capitalPendiente = Math.max(0, Math.min(amount, outstanding - originalInterest));
+                const capitalPendiente = Math.max(0, Math.min(amount, outstanding - interesesPendientes));
                 carteraEnCalle += capitalPendiente;
               }
             }

@@ -378,6 +378,21 @@ const agentModule = {
     await this.applyRouteInitialDiscountsVisibility(true);
     await this.populateAgentSelector();
 
+    // Para Agente Independiente: sincronizar banner de migración 24h (si aplica) y activar Tour Guiado de "Bula"
+    if (roleKey === 'agente_independiente') {
+      try {
+        if (window.BulaPayDB && typeof window.BulaPayDB.getIndependentMigrationState === 'function') {
+          const indepMig = window.BulaPayDB.getIndependentMigrationState(currentUser);
+          if (indepMig && indepMig.isActive) {
+            this.updateMigrationBannerUI(indepMig);
+          }
+        }
+      } catch (_) {}
+      if (window.bulaIndepTour && typeof window.bulaIndepTour.maybeStart === 'function') {
+        window.bulaIndepTour.maybeStart(currentUser);
+      }
+    }
+
     // Geolocalización y monitoreo constante en tiempo real (cada 30 segundos con watchPosition)
     this.startLocationMonitoring();
     this.startMidnightCheck();
@@ -521,6 +536,9 @@ const agentModule = {
         }
         if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onCartonOpened === 'function') {
           window.bulaAgentSandboxTour.onCartonOpened();
+        }
+        if (window.bulaIndepTour && typeof window.bulaIndepTour.onCartonOpened === 'function') {
+          window.bulaIndepTour.onCartonOpened();
         }
       });
     }
@@ -1127,6 +1145,9 @@ const agentModule = {
         tabProfileBtn.style.borderBottom = 'none';
         tabProfileContent.style.display = 'none';
         tabBusinessContent.style.display = 'flex';
+        if (window.bulaIndepTour && typeof window.bulaIndepTour.onBusinessTabOpened === 'function') {
+          window.bulaIndepTour.onBusinessTabOpened();
+        }
       };
     }
 
@@ -1157,6 +1178,9 @@ const agentModule = {
               if (privatePanel) {
                 privatePanel.style.display = 'flex';
                 this.hydratePrivatePanel(currentUser);
+                if (window.bulaIndepTour && typeof window.bulaIndepTour.onPrivatePanelOpened === 'function') {
+                  window.bulaIndepTour.onPrivatePanelOpened();
+                }
               }
             };
           }
@@ -1679,7 +1703,11 @@ const agentModule = {
     if (cashMgmtModal && btnCashMgmt) {
       btnCashMgmt.onclick = async () => {
         cashMgmtModal.style.display = 'flex';
+        this.syncPatrimonioMigrationButtonUI();
         await window.AgentV6.updateCashViews();
+        if (window.bulaIndepTour && typeof window.bulaIndepTour.onPatrimonioOpened === 'function') {
+          window.bulaIndepTour.onPatrimonioOpened();
+        }
       };
 
       const btnCloseMgmt = document.getElementById('btn-close-cash-management');
@@ -1822,6 +1850,9 @@ const agentModule = {
       if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onTabSwitched === 'function') {
         window.bulaAgentSandboxTour.onTabSwitched('collect');
       }
+      if (window.bulaIndepTour && typeof window.bulaIndepTour.onTabSwitched === 'function') {
+        window.bulaIndepTour.onTabSwitched('collect');
+      }
     } else {
       if (blockedPanel) blockedPanel.style.display = 'none';
       if (tab === 'history') {
@@ -1841,6 +1872,9 @@ const agentModule = {
         if (this.panelRegister) this.panelRegister.style.setProperty('display', 'block', 'important');
         if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onTabSwitched === 'function') {
           window.bulaAgentSandboxTour.onTabSwitched('register');
+        }
+        if (window.bulaIndepTour && typeof window.bulaIndepTour.onTabSwitched === 'function') {
+          window.bulaIndepTour.onTabSwitched('register');
         }
         
         // Limpiar Estado Registro
@@ -2116,8 +2150,14 @@ const agentModule = {
         }, 60000);
       }
 
-      // Activar Tour Guiado de 8 pasos de "Bula" la primera vez que entra en Modo Migración 24h
-      this.maybeStartBulaAgentTour(targetRoute);
+      // Activar Tour Guiado de 8 pasos de "Bula" SOLO para Agente de Ruta en Modo Migración 24h
+      const curU = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+        ? window.BulaPayDB.getCurrentUser()
+        : null;
+      const isIndep = Boolean(window.BulaPayDB && typeof window.BulaPayDB.isIndependentAgentUser === 'function' && window.BulaPayDB.isIndependentAgentUser(curU));
+      if (!isIndep) {
+        this.maybeStartBulaAgentTour(targetRoute);
+      }
     } else {
       if (bannerEl) bannerEl.style.display = 'none';
       if (this._migrationBannerTimer) {
@@ -2127,10 +2167,94 @@ const agentModule = {
       if (targetRoute && this._activeMigrationRoute && String(targetRoute.id) === String(this._activeMigrationRoute.id)) {
         this._activeMigrationRoute = null;
       }
-      // Si es una "Nueva Ruta" (es_ruta_migrada === false), activar Tour en Modo Práctica (Sandbox)
-      if (targetRoute && window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.maybeStart === 'function') {
+      // Si es una "Nueva Ruta" de Agente de Ruta (es_ruta_migrada === false), activar Tour en Modo Práctica (Sandbox)
+      const curU = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+        ? window.BulaPayDB.getCurrentUser()
+        : null;
+      const isIndep = Boolean(window.BulaPayDB && typeof window.BulaPayDB.isIndependentAgentUser === 'function' && window.BulaPayDB.isIndependentAgentUser(curU));
+      if (!isIndep && targetRoute && window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.maybeStart === 'function') {
         window.bulaAgentSandboxTour.maybeStart(targetRoute);
       }
+    }
+  },
+
+  syncPatrimonioMigrationButtonUI() {
+    const wrapEl = document.getElementById('patrimonio-migrate-action-wrap');
+    const btnEl = document.getElementById('btn-patrimonio-migrar-datos');
+    const statusEl = document.getElementById('patrimonio-migrate-status-badge');
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    const isIndep = Boolean(window.BulaPayDB && typeof window.BulaPayDB.isIndependentAgentUser === 'function' && window.BulaPayDB.isIndependentAgentUser(currentUser));
+    if (wrapEl) wrapEl.style.display = isIndep ? 'flex' : 'none';
+    if (!isIndep) return;
+
+    const migState = (window.BulaPayDB && typeof window.BulaPayDB.getIndependentMigrationState === 'function')
+      ? window.BulaPayDB.getIndependentMigrationState(currentUser)
+      : { isActive: false, remainingMs: 0 };
+
+    if (migState && migState.isActive) {
+      const totalMins = Math.max(1, Math.ceil(migState.remainingMs / 60000));
+      const hours = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      if (btnEl) {
+        btnEl.innerHTML = '✅ Migración 24h Activa';
+        btnEl.style.opacity = '0.85';
+      }
+      if (statusEl) {
+        statusEl.textContent = `⏳ Ventana de migración activa: faltan ${hours}h ${mins}m (pagos masivos no alteran tu Capital en Caja)`;
+        statusEl.style.display = 'block';
+      }
+    } else {
+      if (btnEl) {
+        btnEl.innerHTML = '📦 Migrar mis datos';
+        btnEl.style.opacity = '1';
+      }
+      if (statusEl) statusEl.style.display = 'none';
+    }
+  },
+
+  async handleIndependentMigrateDataClick() {
+    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+      ? window.BulaPayDB.getCurrentUser()
+      : null;
+    if (!currentUser || !window.BulaPayDB || typeof window.BulaPayDB.activateIndependentMigrationWindow !== 'function') return;
+
+    try {
+      const migState = await window.BulaPayDB.activateIndependentMigrationWindow(currentUser);
+      this.updateMigrationBannerUI(migState);
+      this.syncPatrimonioMigrationButtonUI();
+
+      const msgText = '🚀 ¡Excelente, migremos tus datos! A partir de ahora tienes 24 horas para registrar tus clientes y ponerlos al día con Pago Masivo.';
+      if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+        const bulaSvg = typeof this.getBulaAgentMascotSvg === 'function' ? this.getBulaAgentMascotSvg() : '🛵';
+        await Swal.fire({
+          title: '📦 Modo Migración 24h Activado',
+          html: `
+            <div class="bula-step4-modal-wrap">
+              <div class="bula-step4-mascot-row">
+                <div class="bula-step4-mascot-avatar" aria-hidden="true">${bulaSvg}</div>
+                <p class="bula-step4-mascot-quote">
+                  🚀 ¡Excelente, migremos tus datos! A partir de ahora tienes <strong>24 horas</strong> para registrar tus clientes y ponerlos al día con <strong>Pago Masivo</strong>.
+                </p>
+              </div>
+            </div>
+          `,
+          confirmButtonText: '¡Entendido, empecemos!',
+          background: '#0b132b',
+          color: '#ffffff',
+          confirmButtonColor: '#10b981'
+        });
+      } else {
+        alert(msgText);
+      }
+
+      if (window.bulaIndepTour && typeof window.bulaIndepTour.onMigrationActivated === 'function') {
+        window.bulaIndepTour.onMigrationActivated();
+      }
+    } catch (err) {
+      console.error('Error activando ventana de migración para Agente Independiente:', err);
+      alert('❌ No se pudo activar el modo migración en este momento.');
     }
   },
 
@@ -3658,13 +3782,24 @@ const agentModule = {
           resolvedMigrationRoute = await window.BulaPayDB.getRouteById(fallbackRid, true).catch(() => resolvedMigrationRoute);
         }
       }
-      const isMigrated = Boolean(
-        resolvedMigrationRoute &&
+      const isIndepAgentMig = Boolean(
         window.BulaPayDB &&
-        typeof window.BulaPayDB.isRouteInMigrationWindow === 'function' &&
-        window.BulaPayDB.isRouteInMigrationWindow(resolvedMigrationRoute, new Date())
+        typeof window.BulaPayDB.isIndependentAgentUser === 'function' &&
+        window.BulaPayDB.isIndependentAgentUser(currentUser)
       );
-      this.updateMigrationBannerUI(resolvedMigrationRoute);
+      const indepMigState = isIndepAgentMig && window.BulaPayDB && typeof window.BulaPayDB.getIndependentMigrationState === 'function'
+        ? window.BulaPayDB.getIndependentMigrationState(currentUser)
+        : null;
+      const isMigrated = Boolean(
+        (indepMigState && indepMigState.isActive) ||
+        (
+          resolvedMigrationRoute &&
+          window.BulaPayDB &&
+          typeof window.BulaPayDB.isRouteInMigrationWindow === 'function' &&
+          window.BulaPayDB.isRouteInMigrationWindow(resolvedMigrationRoute, new Date())
+        )
+      );
+      this.updateMigrationBannerUI((indepMigState && indepMigState.isActive) ? indepMigState : resolvedMigrationRoute);
 
       if (!isMigrated && uniqueInstallments.length < 2) {
         alert('Operación denegada: El Pago Masivo requiere seleccionar 2 o más cuotas. Para pagos individuales, espere a mañana.');
@@ -3970,6 +4105,9 @@ const agentModule = {
         } else if (!isMigrated) {
           this.showMandatorySmsPrompt(updatedClient, 'payment');
         }
+      }
+      if (window.bulaIndepTour && typeof window.bulaIndepTour.onMassPaymentProcessed === 'function') {
+        window.bulaIndepTour.onMassPaymentProcessed();
       }
 
       // Sincronización secundaria y refresco global (lista de clientes, ruta y caja) en SEGUNDO PLANO
@@ -5705,6 +5843,9 @@ const agentModule = {
         if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4) {
           setTimeout(() => this.showBulaAgentTourStep(5), 160);
         }
+        if (window.bulaIndepTour && typeof window.bulaIndepTour.onRealClientFound === 'function') {
+          window.bulaIndepTour.onRealClientFound();
+        }
       }
 
       // VALIDACIÓN CRÍTICA: Regla de Autoliquidación y Envío a Lista Negra por 2 Meses de Mora
@@ -7272,6 +7413,13 @@ const agentModule = {
       let nuevoRemanente = 0;
       let recaudoDisponibleHoy = 0;
       let isRouteMigratingNow = false;
+      if (isIndependentAgent && window.BulaPayDB && typeof window.BulaPayDB.getIndependentMigrationState === 'function') {
+        const indepMig = window.BulaPayDB.getIndependentMigrationState(currentUser);
+        isRouteMigratingNow = Boolean(indepMig && indepMig.isActive);
+        if (isRouteMigratingNow) {
+          this.updateMigrationBannerUI(indepMig);
+        }
+      }
       const montoValidar = montoRenovacion;
 
       if (!isIndependentAgent) {
@@ -7735,6 +7883,9 @@ const agentModule = {
         if (type === 'register' && this._bulaAgentTourActive && this._bulaAgentTourStep === 2) {
           setTimeout(() => this.showBulaAgentTourStep(3), 180);
         }
+        if (type === 'register' && window.bulaIndepTour && typeof window.bulaIndepTour.onRealClientRegistered === 'function') {
+          window.bulaIndepTour.onRealClientRegistered(client?.cedula || '');
+        }
       });
     } else {
       if (await window.showCrediConfirm(`El registro se ha guardado exitosamente en el sistema. ¿Desea enviar el comprobante digital al cliente?`, "BulaPay")) {
@@ -7745,6 +7896,9 @@ const agentModule = {
       }
       if (type === 'register' && this._bulaAgentTourActive && this._bulaAgentTourStep === 2) {
         setTimeout(() => this.showBulaAgentTourStep(3), 180);
+      }
+      if (type === 'register' && window.bulaIndepTour && typeof window.bulaIndepTour.onRealClientRegistered === 'function') {
+        window.bulaIndepTour.onRealClientRegistered(client?.cedula || '');
       }
     }
   },

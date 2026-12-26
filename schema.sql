@@ -1601,3 +1601,9 @@ WHERE COALESCE(u.descuento_primera_cuota_pct, 0) = 0
     WHERE LOWER(TRIM(r.nuevo_usuario_id)) = LOWER(TRIM(u.username))
       AND LOWER(TRIM(r.estado)) = 'aprobado'
   );
+
+-- Ventana de migración 24h y bandera de tour guiado para Agente Independiente
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS es_ruta_migrada BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS migracion_expira_en TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS bula_tour_indep_completado BOOLEAN NOT NULL DEFAULT false;

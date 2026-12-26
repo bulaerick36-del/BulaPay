@@ -2280,6 +2280,14 @@
       
       <div style="padding: 1.5rem; display: flex; flex-direction: column; gap: 1rem; max-height: 80vh; overflow-y: auto;">
         
+        <!-- Botón: Migrar mis datos (Ventana de 24 horas para Agente Independiente) -->
+        <div id="patrimonio-migrate-action-wrap" style="display: flex; flex-direction: column; gap: 0.45rem;">
+          <button type="button" id="btn-patrimonio-migrar-datos" onclick="if(window.agentModule && typeof window.agentModule.handleIndependentMigrateDataClick === 'function') window.agentModule.handleIndependentMigrateDataClick();" style="width: 100%; padding: 0.78rem 1rem; border-radius: 12px; border: 1.5px solid rgba(16, 185, 129, 0.48); background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(6, 182, 212, 0.14)); color: #059669; font-weight: 800; font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.5rem; transition: all 0.2s;">
+            📦 Migrar mis datos
+          </button>
+          <div id="patrimonio-migrate-status-badge" style="display: none; text-align: center; font-size: 0.76rem; font-weight: 700; color: #059669; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); padding: 0.45rem 0.7rem; border-radius: 8px;"></div>
+        </div>
+
         <!-- Desglose Matemático -->
         <div style="display: flex; flex-direction: column; gap: 0.75rem; background: var(--bg-secondary); padding: 1.25rem; border-radius: 14px; border: 1px solid var(--border-color);">
           <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -2470,13 +2478,14 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="js/checkout.js?v=11055"></script>
-  <script src="js/db.js?v=11094"></script>
+  <script src="js/db.js?v=11095"></script>
   <script src="js/ads.js?v=11087"></script>
   <script src="js/auth.js?v=11085"></script>
   <script src="js/supervisor.js?v=11098"></script>
   <script src="js/bula_master_tour.js?v=11093"></script>
-  <script src="js/agent_v6.js?v=11092"></script>
-  <script src="js/bula_agent_sandbox_tour.js?v=11091"></script>
+  <script src="js/agent_v6.js?v=11093"></script>
+  <script src="js/bula_agent_sandbox_tour.js?v=11092"></script>
+  <script src="js/bula_indep_tour.js?v=11095"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
   <script src="js/superadmin.js?v=11087"></script>
