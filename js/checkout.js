@@ -115,12 +115,38 @@ window.BulaPayCheckout = {
       const montoDescuentoFormatted = `$${Number(montoDescuento).toLocaleString('es-CO')}`;
       const hasDiscount = porcentajeDescuento > 0 && montoDescuento > 0;
 
-      const userNameStr = user ? (user.name || user.username || 'Usuario') : 'Usuario';
-      const waTextRaw = hasDiscount
-        ? `Hola, adjunto comprobante de pago de mi suscripción BulaPay. Valor base: ${valorBaseFormatted}, Descuento aplicado: -${porcentajeDescuento}% (-${montoDescuentoFormatted}), Valor final a transferir: ${valorFinalFormatted}. Usuario: ${userNameStr}`
-        : `Hola, adjunto comprobante de pago de mi suscripción BulaPay (${valorFinalFormatted}). Usuario: ${userNameStr}`;
-      const waMsg = encodeURIComponent(waTextRaw);
-      const waUrl = `https://wa.me/${digitsOnly}?text=${waMsg}`;
+      const userLabelStr = user
+        ? (user.username && user.name && String(user.username).trim().toLowerCase() !== String(user.name).trim().toLowerCase()
+            ? `${user.username} / ${user.name}`
+            : (user.username || user.name || 'Usuario'))
+        : 'Usuario';
+      const contactPrefillMsg = `Hola, envío mi comprobante de renovación BulaPay. Usuario: ${userLabelStr} | Valor a pagar: ${valorFinalFormatted} | Descuento aplicado: ${porcentajeDescuento}%.`;
+
+      const abrirModalContactanosRenovacion = () => {
+        if (typeof window.abrirContactoMailto === 'function') {
+          window.abrirContactoMailto();
+        } else if (typeof window.openSupportModal === 'function') {
+          window.openSupportModal();
+        } else if (window.authModule && typeof window.authModule.openSupportModal === 'function') {
+          window.authModule.openSupportModal();
+        }
+
+        const catInp = document.getElementById('sop_categoria');
+        if (catInp) {
+          catInp.value = 'hablar_asesor';
+          catInp.dispatchEvent(new Event('change'));
+        }
+        const msgContainer = document.getElementById('sop_mensaje_container');
+        const pwdContainer = document.getElementById('sop_password_container');
+        if (msgContainer) msgContainer.style.display = 'block';
+        if (pwdContainer) pwdContainer.style.display = 'none';
+
+        const msgInp = document.getElementById('sop_mensaje');
+        if (msgInp) {
+          msgInp.value = contactPrefillMsg;
+          try { msgInp.focus(); } catch (_) {}
+        }
+      };
 
       const bannerMontoHtml = hasDiscount
         ? `
@@ -188,7 +214,7 @@ window.BulaPayCheckout = {
               </div>
 
               <p style="text-align: left; margin: 0; color: #94a3b8; font-size: 0.82rem;">
-                Realiza la transferencia por el valor de <strong style="color: #f8fafc;">${valorFinalFormatted}</strong> a cualquiera de las siguientes cuentas oficiales y envía el comprobante por WhatsApp para tu reactivación:
+                Realiza la transferencia por el valor de <strong style="color: #f8fafc;">${valorFinalFormatted}</strong> a cualquiera de las siguientes cuentas oficiales y pulsa <strong style="color: #f8fafc;">Contáctanos</strong> para enviar el comprobante al administrador.
               </p>
 
               <!-- Lista de Cuentas -->
@@ -199,7 +225,7 @@ window.BulaPayCheckout = {
             </div>
           `,
           showCancelButton: true,
-          confirmButtonText: '💬 Enviar Comprobante (WhatsApp)',
+          confirmButtonText: '✉️ Contáctanos',
           confirmButtonColor: '#25D366',
           cancelButtonText: 'Cerrar',
           cancelButtonColor: '#64748b',
@@ -209,11 +235,11 @@ window.BulaPayCheckout = {
           target: document.body
         }).then((res) => {
           if (res.isConfirmed) {
-            window.open(waUrl, '_blank');
+            abrirModalContactanosRenovacion();
           }
         });
       } else {
-        window.open(waUrl, '_blank');
+        abrirModalContactanosRenovacion();
       }
     } catch(err) {
       console.error("Error al mostrar Cuentas de Recaudo Oficiales:", err);
