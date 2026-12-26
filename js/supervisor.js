@@ -1354,6 +1354,8 @@ const supervisorModule = {
     this.isMigratingRouteMode = Boolean(isMigrate);
     const titleEl = document.getElementById('create-route-panel-title');
     const bannerEl = document.getElementById('create-route-migrate-badge');
+    const capGroupEl = document.getElementById('route-capital-group');
+    const marginGroupEl = document.getElementById('route-margin-group');
     const capLabelEl = document.getElementById('route-capital-label');
     const capInputEl = document.getElementById('route-capital');
     const submitBtnEl = document.getElementById('btn-submit-create-route');
@@ -1361,18 +1363,24 @@ const supervisorModule = {
     if (this.isMigratingRouteMode) {
       if (titleEl) titleEl.textContent = '📦 Migrar Ruta Existente';
       if (bannerEl) bannerEl.style.display = 'block';
-      if (capLabelEl) capLabelEl.textContent = 'Capital de ruta asignado (Opcional / Solo referencia)';
+      if (capGroupEl) capGroupEl.style.display = 'none';
+      if (marginGroupEl) marginGroupEl.style.gridColumn = '1 / -1';
       if (capInputEl) {
         capInputEl.removeAttribute('required');
-        capInputEl.placeholder = 'Ej. 1.000.000 (Opcional)';
+        capInputEl.disabled = true;
+        capInputEl.value = '0';
       }
       if (submitBtnEl) submitBtnEl.textContent = '📦 Migrar Ruta y Agentes';
     } else {
       if (titleEl) titleEl.textContent = 'Crear Nueva Ruta Logística';
       if (bannerEl) bannerEl.style.display = 'none';
+      if (capGroupEl) capGroupEl.style.display = '';
+      if (marginGroupEl) marginGroupEl.style.gridColumn = '';
       if (capLabelEl) capLabelEl.textContent = 'Capital Asignado';
       if (capInputEl) {
+        capInputEl.disabled = false;
         capInputEl.setAttribute('required', 'required');
+        if (capInputEl.value === '0') capInputEl.value = '';
         capInputEl.placeholder = 'Ej. 1.000.000';
       }
       if (submitBtnEl) submitBtnEl.textContent = 'Crear Ruta y Agentes';
@@ -1707,8 +1715,8 @@ const supervisorModule = {
           
           const isMigratedRoute = this.isMigratingRouteMode === true;
           const routeName = document.getElementById('route-name').value.trim();
-          const capitalRaw = document.getElementById('route-capital').value.replace(/\D/g, '');
-          const capitalBase = parseFloat(capitalRaw) || 0;
+          const capitalRaw = isMigratedRoute ? '0' : document.getElementById('route-capital').value.replace(/\D/g, '');
+          const capitalBase = isMigratedRoute ? 0 : (parseFloat(capitalRaw) || 0);
           const incluirDescuentosEl = document.getElementById('route-incluir-descuentos');
           const incluirDescuentosEnCaja = incluirDescuentosEl ? Boolean(incluirDescuentosEl.checked) : true;
           

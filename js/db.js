@@ -3508,11 +3508,10 @@ const db = {
     }
     route.has_extension = false;
 
-    // Migración de Ruta: ventana automática de 24h y capital de referencia fuera de caja operativa
+    // Migración de Ruta: ventana automática de 24h y capital en 0 (sin movimientos en capital_injections ni caja_movimientos)
     const isMigratedRoute = route.es_ruta_migrada === true || route.es_ruta_migrada === 'true';
-    const refCapital = Math.max(0, Number(route.capital_migrado_referencia || (isMigratedRoute ? route.capital : 0) || 0));
     route.es_ruta_migrada = isMigratedRoute;
-    route.capital_migrado_referencia = isMigratedRoute ? refCapital : 0;
+    route.capital_migrado_referencia = 0;
     route.migracion_expira_en = isMigratedRoute
       ? (route.migracion_expira_en || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString())
       : null;
