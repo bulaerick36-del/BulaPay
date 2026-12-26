@@ -19,8 +19,8 @@ const bulaMasterTour = {
     const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
       ? window.BulaPayDB.getCurrentUser()
       : null);
-    const uname = String(u && u.username ? u.username : '').trim().toLowerCase();
-    return uname ? `bula_master_tour_completado_${uname}` : 'bula_master_tour_completado';
+    const uid = String(u?.id ?? u?.username ?? '').trim();
+    return uid ? `bula_master_tour_completado_${uid}` : 'bula_master_tour_completado_anon';
   },
 
   isCompleted(user = null) {
@@ -31,8 +31,7 @@ const bulaMasterTour = {
       if (u && (u.bula_master_tour_completado === true || u.bula_master_tour_completado === 'true')) {
         return true;
       }
-      if (localStorage.getItem(this._getStorageKey(u)) === 'true') return true;
-      if (localStorage.getItem('bula_master_tour_completado') === 'true') return true;
+      return localStorage.getItem(this._getStorageKey(u)) === 'true';
     } catch (_) {}
     return false;
   },
@@ -42,7 +41,6 @@ const bulaMasterTour = {
       ? window.BulaPayDB.getCurrentUser()
       : null;
     try {
-      localStorage.setItem('bula_master_tour_completado', 'true');
       localStorage.setItem(this._getStorageKey(u), 'true');
       if (u && typeof u === 'object') {
         u.bula_master_tour_completado = true;

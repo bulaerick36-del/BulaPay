@@ -244,6 +244,11 @@ const supervisorModule = {
       try { this._syncBroadcastChannel.close(); } catch (_) {}
       this._syncBroadcastChannel = null;
     }
+    this._bulaTourActive = false;
+    this._bulaTourStep = 0;
+    if (typeof this.hideBulaTourUI === 'function') {
+      this.hideBulaTourUI();
+    }
   },
 
   async removeSupervisorRealtimeChannels(supabaseClient = null) {
@@ -526,8 +531,6 @@ const supervisorModule = {
       }
     }, 6 * 1000);
 
-    // Tour Guiado Interactivo (Spotlight Onboarding) con "Bula" para supervisores nuevos con 0 rutas
-    this.maybeStartBulaOnboardingTour().catch(() => {});
     // Tutorial Maestro Interactivo de "Bula" (solo rutas nuevas pendientes; rutas migradas se ofrecen inmediatamente al registrar)
     if (window.bulaMasterTour && typeof window.bulaMasterTour.maybeStart === 'function') {
       window.bulaMasterTour.maybeStart().catch(() => {});
@@ -775,8 +778,8 @@ const supervisorModule = {
 
   _getBulaTourStorageKey(user = null) {
     const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null);
-    const uname = String(u?.username || '').trim().toLowerCase();
-    return uname ? `bula_tour_completado_${uname}` : 'bula_tour_completado';
+    const uid = String(u?.id ?? u?.username ?? '').trim();
+    return uid ? `bula_tour_completado_${uid}` : 'bula_tour_completado_anon';
   },
 
   isBulaTourCompleted(user = null) {
@@ -786,8 +789,7 @@ const supervisorModule = {
         return true;
       }
       const userKey = this._getBulaTourStorageKey(u);
-      if (localStorage.getItem(userKey) === 'true') return true;
-      if (localStorage.getItem('bula_tour_completado') === 'true') return true;
+      return localStorage.getItem(userKey) === 'true';
     } catch (_) {}
     return false;
   },
@@ -795,11 +797,13 @@ const supervisorModule = {
   completeBulaTour() {
     const u = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null;
     try {
-      localStorage.setItem('bula_tour_completado', 'true');
       const userKey = this._getBulaTourStorageKey(u);
       localStorage.setItem(userKey, 'true');
       if (u && typeof u === 'object') {
         u.bula_tour_completado = true;
+        if (window.BulaPayDB && typeof window.BulaPayDB.setCurrentUser === 'function') {
+          window.BulaPayDB.setCurrentUser(u);
+        }
       }
     } catch (_) {}
 
@@ -892,15 +896,27 @@ const supervisorModule = {
     }
   },
 
-  async maybeStartBulaOnboardingTour() {
-    const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
+  async maybeStartBulaOnboardingTour(preloadedRoutes = null, userParam = null) {
+    const currentUser = userParam || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
       ? window.BulaPayDB.getCurrentUser()
-      : null;
-    if (!currentUser || !currentUser.username) return;
-    if (this.isBulaTourCompleted(currentUser)) return;
+      : null);
+    if (!currentUser || (!currentUser.id && !currentUser.username)) return;
 
-    const ownedRoutes = await this.getSupervisorOwnedRoutes(currentUser, false).catch(() => []);
-    if (Array.isArray(ownedRoutes) && ownedRoutes.length > 0) return;
+    const routes = Array.isArray(preloadedRoutes)
+      ? preloadedRoutes
+      : await this.getSupervisorOwnedRoutes(currentUser, false).catch(() => []);
+    const userKey = this._getBulaTourStorageKey(currentUser);
+    const completadoFlag = localStorage.getItem('bula_tour_completado_' + currentUser?.id) ?? localStorage.getItem(userKey);
+
+    console.log('[BulaSupervisorTour]', {
+      userId: currentUser?.id,
+      rutas: routes.length,
+      completado: completadoFlag
+    });
+
+    if (this._bulaTourActive) return;
+    if (this.isBulaTourCompleted(currentUser)) return;
+    if (routes.length !== 0) return;
 
     const btnCreate = document.getElementById('btn-route-tab-create');
     if (!btnCreate) return;
@@ -6945,6 +6961,7 @@ const supervisorModule = {
 
     const routes = this.dedupeRoutesById(await window.BulaPayDB.getRoutes());
     this.updateRouteCreationLimitUI(routes).catch(() => {});
+    this.maybeStartBulaOnboardingTour(routes, currentUser).catch(() => {});
     const allUsers = await window.BulaPayDB.getUsers();
     const activeRouteIdSet = new Set((routes || []).map(r => String(r.id || '').trim()).filter(Boolean));
     const seenActiveAgents = new Set();
