@@ -3668,34 +3668,40 @@ const db = {
   getIndependentMigrationState(userObj = null, nowDate = new Date()) {
     const u = userObj || this.getCurrentUser();
     if (!u || !this.isIndependentAgentUser(u)) {
-      return { es_ruta_migrada: false, migracion_expira_en: null, isActive: false, remainingMs: 0 };
+      return { es_ruta_migrada: false, migracion_iniciada_en: null, migracion_expira_en: null, isActive: false, remainingMs: 0 };
     }
     let esMigrada = u.es_ruta_migrada === true || u.es_ruta_migrada === 'true';
     let expiraEn = u.migracion_expira_en || null;
+    let iniciadaEn = u.migracion_iniciada_en || null;
 
-    if (!esMigrada || !expiraEn) {
+    if (!esMigrada || !expiraEn || !iniciadaEn) {
       try {
         const raw = localStorage.getItem(this._getIndepMigrationStorageKey(u));
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && (parsed.es_ruta_migrada === true || parsed.es_ruta_migrada === 'true') && parsed.migracion_expira_en) {
             esMigrada = true;
-            expiraEn = parsed.migracion_expira_en;
+            if (!expiraEn) expiraEn = parsed.migracion_expira_en;
+            if (!iniciadaEn && parsed.migracion_iniciada_en) iniciadaEn = parsed.migracion_iniciada_en;
           }
         }
       } catch (_) {}
     }
 
     if (!esMigrada || !expiraEn) {
-      return { es_ruta_migrada: false, migracion_expira_en: null, isActive: false, remainingMs: 0 };
+      return { es_ruta_migrada: false, migracion_iniciada_en: null, migracion_expira_en: null, isActive: false, remainingMs: 0 };
     }
     const expMs = new Date(expiraEn).getTime();
+    if (!iniciadaEn && !isNaN(expMs)) {
+      iniciadaEn = new Date(expMs - 24 * 60 * 60 * 1000).toISOString();
+    }
     const nowMs = (nowDate instanceof Date ? nowDate : new Date(nowDate)).getTime();
     const remainingMs = !isNaN(expMs) ? Math.max(0, expMs - nowMs) : 0;
     return {
       id: `indep_${String(u.username || '').trim().toLowerCase()}`,
       name: 'Mi Negocio (Independiente)',
       es_ruta_migrada: true,
+      migracion_iniciada_en: iniciadaEn,
       migracion_expira_en: expiraEn,
       isActive: remainingMs > 0,
       remainingMs
@@ -3705,15 +3711,19 @@ const db = {
   async activateIndependentMigrationWindow(userObj = null) {
     const u = userObj || this.getCurrentUser();
     if (!u || !u.username) throw new Error('Sesión de usuario no válida.');
-    const expiresIso = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const nowMs = Date.now();
+    const startedIso = new Date(nowMs).toISOString();
+    const expiresIso = new Date(nowMs + 24 * 60 * 60 * 1000).toISOString();
 
     // Persistir localmente de inmediato para respuesta instantánea
     try {
       localStorage.setItem(this._getIndepMigrationStorageKey(u), JSON.stringify({
         es_ruta_migrada: true,
+        migracion_iniciada_en: startedIso,
         migracion_expira_en: expiresIso
       }));
       u.es_ruta_migrada = true;
+      u.migracion_iniciada_en = startedIso;
       u.migracion_expira_en = expiresIso;
       if (typeof this.setCurrentUser === 'function') {
         this.setCurrentUser(u);
@@ -3743,6 +3753,7 @@ const db = {
   isMigratedPayment(p, routeOrMap = null) {
     if (!p) return false;
     if (p.es_pago_migrado === true || p.es_pago_migrado === 'true') return true;
+    if (p.es_pago_migrado === false || p.es_pago_migrado === 'false') return false;
     const pId = String(p.id || '').trim().toLowerCase();
     if (pId.startsWith('pay_mig_')) return true;
     const st = String(p.status || '').trim().toLowerCase();
@@ -3764,7 +3775,7 @@ const db = {
         const recMs = this._getRecordTimestampMs(p);
         if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
       }
-      // Soporte para Agente Independiente en ventana de 24h de migración
+      // Soporte para Agente Independiente SOLO dentro de la ventana [inicio, expira] de 24h (sin afectar pagos previos)
       const curUser = this.getCurrentUser();
       if (curUser && this.isIndependentAgentUser(curUser)) {
         const indepMig = this.getIndependentMigrationState(curUser);
@@ -3773,8 +3784,11 @@ const db = {
           const curUname = String(curUser.username || '').trim().toLowerCase();
           if (!recOwner || recOwner === curUname) {
             const expMs = new Date(indepMig.migracion_expira_en).getTime();
+            const startMs = indepMig.migracion_iniciada_en
+              ? new Date(indepMig.migracion_iniciada_en).getTime()
+              : (expMs - 24 * 60 * 60 * 1000);
             const recMs = this._getRecordTimestampMs(p);
-            if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+            if (!isNaN(expMs) && !isNaN(startMs) && recMs >= startMs && recMs <= expMs) return true;
           }
         }
       }
@@ -3785,13 +3799,15 @@ const db = {
   isMigratedCredit(c, routeOrMap = null) {
     if (!c) return false;
     if (c.es_credito_migrado === true || c.es_credito_migrado === 'true') return true;
+    if (c.es_credito_migrado === false || c.es_credito_migrado === 'false') return false;
     const r = this._resolveRouteForMigrationCheck(c, routeOrMap);
     if (r && (r.es_ruta_migrada === true || r.es_ruta_migrada === 'true') && r.migracion_expira_en) {
       const expMs = new Date(r.migracion_expira_en).getTime();
       const recMs = this._getRecordTimestampMs(c);
       if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
     }
-    // Soporte para Agente Independiente en ventana de 24h de migración
+    // Soporte para Agente Independiente SOLO dentro de la ventana [inicio, expira] de 24h
+    // (evita reclasificar créditos normales anteriores y sumar erróneamente su monto a Capital en Caja)
     const curUser = this.getCurrentUser();
     if (curUser && this.isIndependentAgentUser(curUser)) {
       const indepMig = this.getIndependentMigrationState(curUser);
@@ -3800,8 +3816,11 @@ const db = {
         const curUname = String(curUser.username || '').trim().toLowerCase();
         if (!recOwner || recOwner === curUname) {
           const expMs = new Date(indepMig.migracion_expira_en).getTime();
+          const startMs = indepMig.migracion_iniciada_en
+            ? new Date(indepMig.migracion_iniciada_en).getTime()
+            : (expMs - 24 * 60 * 60 * 1000);
           const recMs = this._getRecordTimestampMs(c);
-          if (!isNaN(expMs) && recMs > 0 && recMs <= expMs) return true;
+          if (!isNaN(expMs) && !isNaN(startMs) && recMs >= startMs && recMs <= expMs) return true;
         }
       }
     }
