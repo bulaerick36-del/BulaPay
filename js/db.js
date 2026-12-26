@@ -7257,23 +7257,152 @@ return {
     return null;
   },
 
+  async resolveValidCartonAgentId(rawAgentId, currentUser, routeId, supabase) {
+    const cleanStr = (v) => (v !== undefined && v !== null ? String(v).trim() : '');
+    const isRouteIdLike = (v) => /^route_/i.test(v);
+
+    const rawCandidates = [
+      cleanStr(rawAgentId),
+      cleanStr(currentUser?.username),
+      cleanStr(currentUser?.id)
+    ].filter(v => v && !isRouteIdLike(v));
+
+    const candidates = Array.from(new Set(rawCandidates));
+    const currentUname = cleanStr(currentUser?.username);
+    const isSameAsSession = !cleanStr(rawAgentId) || cleanStr(rawAgentId).toLowerCase() === currentUname.toLowerCase();
+
+    const syncSessionIfNeeded = (realUsername) => {
+      if (realUsername && currentUser && isSameAsSession && currentUser.username !== realUsername) {
+        try {
+          this.setCurrentUser({ ...currentUser, username: realUsername });
+        } catch (_) {}
+      }
+      if (realUsername && cleanStr(rawAgentId) && cleanStr(rawAgentId) !== realUsername) {
+        console.warn('[BulaPay] agent_id normalizado contra users.username para cartones:', {
+          original: rawAgentId,
+          resolved: realUsername
+        });
+      }
+    };
+
+    if (!supabase) {
+      return candidates[0] || null;
+    }
+
+    let hadNetworkError = false;
+
+    // 1. Coincidencia exacta contra PK real users.username (referenciada por cartones_agent_id_fkey)
+    for (const cand of candidates) {
+      try {
+        const { data, error } = await supabase
+          .from('users')
+          .select('username')
+          .eq('username', cand)
+          .limit(1);
+        if (error) {
+          hadNetworkError = true;
+          continue;
+        }
+        if (data && data.length > 0 && data[0].username) {
+          syncSessionIfNeeded(data[0].username);
+          return data[0].username;
+        }
+      } catch (_) {
+        hadNetworkError = true;
+      }
+    }
+
+    // 2. Coincidencia insensible a mayúsculas/minúsculas (ej. 'leonardo26' -> 'Leonardo26')
+    for (const cand of candidates) {
+      try {
+        const { data, error } = await supabase
+          .from('users')
+          .select('username')
+          .ilike('username', cand)
+          .limit(1);
+        if (error) {
+          hadNetworkError = true;
+          continue;
+        }
+        if (data && data.length > 0 && data[0].username) {
+          syncSessionIfNeeded(data[0].username);
+          return data[0].username;
+        }
+      } catch (_) {
+        hadNetworkError = true;
+      }
+    }
+
+    // 3. Recuperación por documento del agente en sesión (si su username fue renombrado en tabla users)
+    const docNum = cleanStr(currentUser?.documentNumber);
+    if (docNum && isSameAsSession) {
+      try {
+        const { data, error } = await supabase
+          .from('users')
+          .select('username')
+          .eq('documentNumber', docNum)
+          .limit(1);
+        if (!error && data && data.length > 0 && data[0].username) {
+          syncSessionIfNeeded(data[0].username);
+          return data[0].username;
+        }
+      } catch (_) {}
+    }
+
+    // 4. Recuperación por routeId asignado en tabla users (si la sesión local conservó un username antiguo)
+    const cleanRoute = cleanStr(routeId || currentUser?.routeId || currentUser?.route_id);
+    if (cleanRoute && isSameAsSession) {
+      try {
+        const { data, error } = await supabase
+          .from('users')
+          .select('username, name, role')
+          .eq('routeId', cleanRoute);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const curNameLow = cleanStr(currentUser?.name).toLowerCase();
+          const matchedByName = curNameLow
+            ? data.find(u => cleanStr(u.name).toLowerCase() === curNameLow)
+            : null;
+          const matchedAgent = matchedByName || (data.length === 1 ? data[0] : data.find(u => {
+            const rl = cleanStr(u.role).toLowerCase();
+            return rl.includes('agente') || rl === 'agent' || rl === 'cobrador';
+          }));
+          if (matchedAgent && matchedAgent.username) {
+            syncSessionIfNeeded(matchedAgent.username);
+            return matchedAgent.username;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (hadNetworkError && candidates.length > 0) {
+      return candidates[0];
+    }
+
+    return null;
+  },
+
   async saveClient(client, options = {}) {
     console.log('[DEBUG DB] saveClient - Preparando inserción de cliente y cartón en Supabase:', client);
     const currentUser = this.getCurrentUser();
     const isIndependentUser = !!(options.isIndependentAgent || this.isIndependentRole(currentUser));
-    
-    // Extraer limpia y de forma segura agent_id, route_id y supervisor_id desde la sesión activa o datos ingresados
-    const agentId = client.agent_id || client.agentId || (currentUser ? (currentUser.id || currentUser.username) : null);
-    
+    const supabase = await initSupabase();
+
     let routeId = client.routeId || client.route_id || (currentUser ? (currentUser.routeId || currentUser.route_id) : null);
     if (!routeId && currentUser && !isIndependentUser) {
       routeId = await this.getActiveRouteIdForUser(currentUser);
     }
 
+    // Resolver y validar agent_id real existente en users.username (requerido por cartones_agent_id_fkey)
+    const rawAgentCandidate = client.agent_id || client.agentId || (currentUser ? (currentUser.username || currentUser.id) : null);
+    const agentId = await this.resolveValidCartonAgentId(rawAgentCandidate, currentUser, routeId, supabase);
+    if (!agentId) {
+      throw new Error('No se pudo validar el agente en sesión (agent_id vacío o inexistente en la tabla users). Por favor cierre sesión e inicie sesión nuevamente.');
+    }
+
     let supervisorId = client.supervisor_id || client.supervisorId || (currentUser ? (currentUser.supervisor || currentUser.supervisor_id) : null);
     if (!supervisorId && currentUser) {
       supervisorId = isIndependentUser
-        ? (currentUser.username || null)
+        ? (agentId || currentUser.username || null)
         : await this.getSupervisorIdForUser(currentUser);
     }
 
@@ -7282,7 +7411,6 @@ return {
     client.route_id = routeId;
     client.supervisor_id = supervisorId;
 
-    const supabase = await initSupabase();
     const nowIso = new Date().toISOString();
     let newCartonUuid = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('carton_' + Date.now() + '_' + Math.floor(Math.random() * 10000));
     const hasValidCartonUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(newCartonUuid || ''));
@@ -7668,17 +7796,23 @@ return {
     const supabase = await initSupabase();
     const currentUser = this.getCurrentUser();
     const isIndependentUser = !!(options.isIndependentAgent || this.isIndependentRole(currentUser));
-    
-    // Extraer limpia y de forma segura agent_id, route_id y supervisor_id
-    const agentId = payload.agent_id || payload.agentId || (currentUser ? (currentUser.id || currentUser.username) : null);
+
     let routeId = payload.routeId || payload.route_id || (currentUser ? (currentUser.routeId || currentUser.route_id) : null);
     if (!routeId && currentUser && !isIndependentUser) {
       routeId = await this.getActiveRouteIdForUser(currentUser);
     }
+
+    // Resolver y validar agent_id real existente en users.username (requerido por cartones_agent_id_fkey)
+    const rawAgentCandidate = payload.agent_id || payload.agentId || (currentUser ? (currentUser.username || currentUser.id) : null);
+    const agentId = await this.resolveValidCartonAgentId(rawAgentCandidate, currentUser, routeId, supabase);
+    if (!agentId) {
+      throw new Error('No se pudo validar el agente en sesión (agent_id vacío o inexistente en la tabla users). Por favor cierre sesión e inicie sesión nuevamente.');
+    }
+
     let supervisorId = payload.supervisor_id || payload.supervisorId || (currentUser ? (currentUser.supervisor || currentUser.supervisor_id) : null);
     if (!supervisorId && currentUser) {
       supervisorId = isIndependentUser
-        ? (currentUser.username || null)
+        ? (agentId || currentUser.username || null)
         : await this.getSupervisorIdForUser(currentUser);
     }
 

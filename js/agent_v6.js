@@ -7211,13 +7211,22 @@ const agentModule = {
         return;
       }
       
-      // Obtener agentId de forma segura desde la sesión activa
+      // Obtener agentId de forma segura desde la sesión activa (users.username es la PK referenciada por cartones_agent_id_fkey)
       const currentUser = window.BulaPayDB.getCurrentUser();
       if (!currentUser) {
         alert('❌ Error de seguridad: No hay sesión activa.');
         return;
       }
-      const agentId = currentUser.username;
+      const agentId = String(currentUser.username || currentUser.id || '').trim();
+      if (!agentId || /^route_/i.test(agentId)) {
+        const msgAgentErr = 'No se encontró un usuario de agente válido en la sesión actual. Por favor cierre sesión e inicie sesión nuevamente.';
+        if (typeof Swal !== 'undefined') {
+          Swal.fire('Sesión de Agente Inválida', msgAgentErr, 'warning');
+        } else {
+          alert(`⚠️ ${msgAgentErr}`);
+        }
+        return;
+      }
       const rawUserRole = String(currentUser.role || '').trim().toLowerCase();
       const isIndependentAgent = Boolean(
         (window.BulaPayDB && typeof window.BulaPayDB.isIndependentRole === 'function' && window.BulaPayDB.isIndependentRole(currentUser)) ||
@@ -7682,7 +7691,7 @@ const agentModule = {
         installmentAmount: Math.round(debt / installments),
         routeId: effectiveRouteId || routeId,
         route_id: effectiveRouteId || routeId,
-        agent_id: currentUser.username || currentUser.id,
+        agent_id: agentId,
         supervisor_id: supervisorId,
         isRenewal: !!this.isRenewalMode,
         is_renewal: !!this.isRenewalMode,
