@@ -2134,8 +2134,9 @@ const agentModule = {
     const remainingMs = (targetRoute && window.BulaPayDB && typeof window.BulaPayDB.getRouteMigrationRemainingMs === 'function')
       ? window.BulaPayDB.getRouteMigrationRemainingMs(targetRoute, new Date())
       : 0;
+    const esModoMigracionActivo = remainingMs > 0;
 
-    if (remainingMs > 0) {
+    if (esModoMigracionActivo) {
       const totalMins = Math.max(1, Math.ceil(remainingMs / 60000));
       const hours = Math.floor(totalMins / 60);
       const mins = totalMins % 60;
@@ -2150,13 +2151,13 @@ const agentModule = {
         }, 60000);
       }
 
-      // Activar Tour Guiado de 8 pasos de "Bula" SOLO para Agente de Ruta en Modo Migración 24h
+      // Activar Tour Guiado de "Bula" usando exactamente la misma condición booleana del banner (esModoMigracionActivo === true)
       const curU = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
         ? window.BulaPayDB.getCurrentUser()
         : null;
       const isIndep = Boolean(window.BulaPayDB && typeof window.BulaPayDB.isIndependentAgentUser === 'function' && window.BulaPayDB.isIndependentAgentUser(curU));
       if (!isIndep) {
-        this.maybeStartBulaAgentTour(targetRoute);
+        this.maybeStartBulaAgentTour(targetRoute, esModoMigracionActivo);
       }
     } else {
       if (bannerEl) bannerEl.style.display = 'none';
@@ -2273,8 +2274,10 @@ const agentModule = {
 
   _getBulaAgentTourStorageKey(user = null) {
     const u = user || (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null);
-    const uname = String(u?.username || '').trim().toLowerCase();
-    return uname ? `bula_tour_agente_completado_${uname}` : 'bula_tour_agente_completado';
+    const uid = (u && u.id !== undefined && u.id !== null && String(u.id).trim() !== '')
+      ? String(u.id).trim()
+      : String(u?.username || '').trim().toLowerCase();
+    return uid ? `bula_tour_migracion_agent_${uid}` : 'bula_tour_migracion_agent_anon';
   },
 
   isBulaAgentTourCompleted(user = null) {
@@ -2285,7 +2288,6 @@ const agentModule = {
       }
       const userKey = this._getBulaAgentTourStorageKey(u);
       if (localStorage.getItem(userKey) === 'true') return true;
-      if (localStorage.getItem('bula_tour_agente_completado') === 'true') return true;
     } catch (_) {}
     return false;
   },
@@ -2293,10 +2295,12 @@ const agentModule = {
   completeBulaAgentTour() {
     const u = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function' ? window.BulaPayDB.getCurrentUser() : null;
     try {
-      localStorage.setItem('bula_tour_agente_completado', 'true');
       localStorage.setItem(this._getBulaAgentTourStorageKey(u), 'true');
       if (u && typeof u === 'object') {
         u.bula_tour_agente_completado = true;
+        if (window.BulaPayDB && typeof window.BulaPayDB.setCurrentUser === 'function') {
+          window.BulaPayDB.setCurrentUser(u);
+        }
       }
     } catch (_) {}
 
@@ -2353,26 +2357,34 @@ const agentModule = {
     }
   },
 
-  maybeStartBulaAgentTour(routeObj = null) {
+  maybeStartBulaAgentTour(routeObj = null, esModoMigracionActivoParam = null) {
     if (this._bulaAgentTourActive || this._bulaAgentTourScheduled) return;
     const currentUser = window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function'
       ? window.BulaPayDB.getCurrentUser()
       : null;
-    if (!currentUser || !currentUser.username) return;
-
-    const roleLower = String(currentUser.role || '').trim().toLowerCase();
-    const isRouteAgent = roleLower === 'agente de ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador';
-    if (!isRouteAgent) return;
-    if (this.isBulaAgentTourCompleted(currentUser)) return;
+    if (!currentUser || (!currentUser.id && !currentUser.username)) return;
 
     const routeToCheck = routeObj || this._activeMigrationRoute;
-    const isInMigration = Boolean(
-      routeToCheck &&
-      window.BulaPayDB &&
-      typeof window.BulaPayDB.isRouteInMigrationWindow === 'function' &&
-      window.BulaPayDB.isRouteInMigrationWindow(routeToCheck, new Date())
-    );
-    if (!isInMigration) return;
+    const esModoMigracionActivo = esModoMigracionActivoParam !== null
+      ? Boolean(esModoMigracionActivoParam)
+      : Boolean(
+          routeToCheck &&
+          window.BulaPayDB &&
+          typeof window.BulaPayDB.getRouteMigrationRemainingMs === 'function' &&
+          window.BulaPayDB.getRouteMigrationRemainingMs(routeToCheck, new Date()) > 0
+        );
+
+    console.log('[BulaAgentMigrationTour]', {
+      userId: currentUser?.id,
+      esModoMigracionActivo,
+      flag: localStorage.getItem('bula_tour_migracion_agent_' + currentUser?.id)
+    });
+
+    const roleLower = String(currentUser.role || '').trim().toLowerCase();
+    const isRouteAgent = roleLower === 'agente de ruta' || roleLower === 'agente_ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador';
+    if (!isRouteAgent) return;
+    if (!esModoMigracionActivo) return;
+    if (this.isBulaAgentTourCompleted(currentUser)) return;
 
     this._bulaAgentTourScheduled = true;
     setTimeout(() => {
