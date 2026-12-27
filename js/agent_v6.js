@@ -378,8 +378,27 @@ const agentModule = {
     await this.applyRouteInitialDiscountsVisibility(true);
     await this.populateAgentSelector();
 
-    // Para Agente Independiente: sincronizar banner de migración 24h (si aplica) y activar Tour Guiado de "Bula"
-    if (roleKey === 'agente_independiente') {
+    // Para Agente / Cobrador Independiente: sincronizar banner de migración 24h (si aplica) y activar Tour Guiado de "Bula"
+    const normalizedRole = String(currentUser?.role || currentUser?.rol || '').trim().toLowerCase();
+    const isIndependent = Boolean(
+      roleKey === 'agente_independiente' ||
+      (window.BulaPayDB && typeof window.BulaPayDB.isIndependentAgentUser === 'function' && window.BulaPayDB.isIndependentAgentUser(currentUser)) ||
+      normalizedRole === 'agente independiente' ||
+      normalizedRole === 'agente_independiente' ||
+      normalizedRole === 'cobrador independiente' ||
+      normalizedRole === 'cobrador_independiente' ||
+      normalizedRole === 'independent' ||
+      normalizedRole === 'independiente'
+    );
+    const indepTourFlag = localStorage.getItem('bula_tour_indep_completado_' + currentUser?.id);
+    console.log('[BulaIndepTour]', {
+      userId: currentUser?.id,
+      rol: currentUser?.role,
+      isIndependent,
+      flag: indepTourFlag
+    });
+
+    if (isIndependent) {
       try {
         if (window.BulaPayDB && typeof window.BulaPayDB.getIndependentMigrationState === 'function') {
           const indepMig = window.BulaPayDB.getIndependentMigrationState(currentUser);
@@ -388,7 +407,7 @@ const agentModule = {
           }
         }
       } catch (_) {}
-      if (window.bulaIndepTour && typeof window.bulaIndepTour.maybeStart === 'function') {
+      if (indepTourFlag !== 'true' && window.bulaIndepTour && typeof window.bulaIndepTour.maybeStart === 'function') {
         window.bulaIndepTour.maybeStart(currentUser);
       }
     }

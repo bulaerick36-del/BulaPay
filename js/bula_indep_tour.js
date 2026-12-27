@@ -2,7 +2,7 @@
 // TOUR GUIADO INTERACTIVO DE "BULA" PARA AGENTE INDEPENDIENTE (#agent)
 // ==========================================================================
 // - Exclusivo para role === 'Agente Independiente' (NO afecta Agente de Ruta ni #supervisor).
-// - Bandera de completado: bula_tour_indep_completado (localStorage + Supabase users).
+// - Bandera de completado: bula_tour_indep_completado_${currentUser.id} (localStorage por usuario + Supabase users).
 // - Globito arrastrable (mouse + touch), botón rápido ⬆️/⬇️, auto-scroll y "Omitir tutorial".
 // - Camino A: Nueva Ruta / Desde Cero -> Mi Negocio + Modo Práctica Sandbox (1234567890).
 // - Camino B: Migrar mi Ruta / Mis Datos (24h) -> Patrimonio ("Migrar mis datos") -> M1..M4.
@@ -12,6 +12,7 @@ const bulaIndepTour = {
   scheduled: false,
   currentStep: null,
   selectedPath: null, // 'A' | 'B'
+  _activeUserId: null,
   _migratedSampleCedula: '',
   _highlightedEls: [],
   _repositionHandler: null,
@@ -30,27 +31,37 @@ const bulaIndepTour = {
   _isIndependentUser(user = null) {
     const u = user || this._getCurrentUser();
     if (!u) return false;
-    if (window.BulaPayDB && typeof window.BulaPayDB.isIndependentAgentUser === 'function') {
-      return window.BulaPayDB.isIndependentAgentUser(u);
+    if (window.BulaPayDB && typeof window.BulaPayDB.isIndependentAgentUser === 'function' && window.BulaPayDB.isIndependentAgentUser(u)) {
+      return true;
     }
     const r = String(u.role || u.rol || '').trim().toLowerCase();
-    return r === 'agente independiente' || r === 'agente_independiente';
+    return (
+      r === 'agente independiente' ||
+      r === 'agente_independiente' ||
+      r === 'cobrador independiente' ||
+      r === 'cobrador_independiente' ||
+      r === 'independent' ||
+      r === 'independiente'
+    );
   },
 
   _getStorageKey(user = null) {
     const u = user || this._getCurrentUser();
-    const uname = String(u && u.username ? u.username : '').trim().toLowerCase();
-    return uname ? `bula_tour_indep_completado_${uname}` : 'bula_tour_indep_completado';
+    const uid = (u && u.id != null && String(u.id).trim() !== '')
+      ? String(u.id).trim()
+      : String(u && u.username ? u.username : '').trim().toLowerCase();
+    return uid ? `bula_tour_indep_completado_${uid}` : null;
   },
 
   isCompleted(user = null) {
     try {
       const u = user || this._getCurrentUser();
-      if (u && (u.bula_tour_indep_completado === true || u.bula_tour_indep_completado === 'true')) {
+      if (!u) return false;
+      if (u.bula_tour_indep_completado === true || u.bula_tour_indep_completado === 'true') {
         return true;
       }
-      if (localStorage.getItem(this._getStorageKey(u)) === 'true') return true;
-      if (localStorage.getItem('bula_tour_indep_completado') === 'true') return true;
+      const key = this._getStorageKey(u);
+      if (key && localStorage.getItem(key) === 'true') return true;
     } catch (_) {}
     return false;
   },
@@ -58,8 +69,8 @@ const bulaIndepTour = {
   markCompleted() {
     const u = this._getCurrentUser();
     try {
-      localStorage.setItem('bula_tour_indep_completado', 'true');
-      localStorage.setItem(this._getStorageKey(u), 'true');
+      const key = this._getStorageKey(u);
+      if (key) localStorage.setItem(key, 'true');
       if (u && typeof u === 'object') {
         u.bula_tour_indep_completado = true;
         if (window.BulaPayDB && typeof window.BulaPayDB.setCurrentUser === 'function') {
@@ -72,12 +83,17 @@ const bulaIndepTour = {
     this.scheduled = false;
     this.currentStep = null;
     this.selectedPath = null;
+    this._activeUserId = null;
     this.hideUI();
 
-    if (u && u.username && window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function') {
+    if (u && (u.id || u.username) && window.BulaPayDB && typeof window.BulaPayDB.initSupabase === 'function') {
       window.BulaPayDB.initSupabase().then(async (supabase) => {
         if (!supabase) return;
-        await supabase.from('users').update({ bula_tour_indep_completado: true }).eq('username', u.username);
+        if (u.id) {
+          await supabase.from('users').update({ bula_tour_indep_completado: true }).eq('id', u.id);
+        } else if (u.username) {
+          await supabase.from('users').update({ bula_tour_indep_completado: true }).eq('username', u.username);
+        }
       }).catch(() => {});
     }
   },
@@ -98,9 +114,23 @@ const bulaIndepTour = {
 
   maybeStart(userObj = null) {
     const u = userObj || this._getCurrentUser();
-    if (!this._isIndependentUser(u)) return;
+    const isIndependent = this._isIndependentUser(u);
+    const uid = u && u.id != null ? String(u.id).trim() : '';
+    const flag = uid ? localStorage.getItem(`bula_tour_indep_completado_${uid}`) : (this._getStorageKey(u) ? localStorage.getItem(this._getStorageKey(u)) : null);
+
+    if (!isIndependent) return;
+
+    // Si cambió el usuario en la misma sesión SPA sin recargar, limpiar estado anterior del tour
+    if (this._activeUserId && uid && this._activeUserId !== uid) {
+      this.active = false;
+      this.scheduled = false;
+      this.currentStep = null;
+      this.selectedPath = null;
+      this.hideUI();
+    }
+
     if (this.active || this.scheduled) return;
-    if (this.isCompleted(u)) return;
+    if (flag === 'true' || this.isCompleted(u)) return;
 
     this.scheduled = true;
     setTimeout(() => {
@@ -109,6 +139,7 @@ const bulaIndepTour = {
       if (viewAgent && !viewAgent.classList.contains('active')) return;
       const freshU = this._getCurrentUser() || u;
       if (!this._isIndependentUser(freshU) || this.isCompleted(freshU)) return;
+      this._activeUserId = freshU && freshU.id != null ? String(freshU.id).trim() : (freshU?.username || null);
       this.active = true;
       this.goToStep('1');
     }, 520);
