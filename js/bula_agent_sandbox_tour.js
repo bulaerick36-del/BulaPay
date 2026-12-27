@@ -1274,7 +1274,7 @@ const bulaAgentSandboxTour = {
       this._renderStep({
         stepId: '5.1',
         pill: 'Paso 6 de 8',
-        htmlMessage: 'Ahora pincha arriba en <strong>Cierre de Caja Diario</strong>. Aquí puedes ver la lista de clientes que tienes registrados y buscarlos rápido. Y abajo, en el botón <strong>Arqueo de Caja</strong>, puedes ver exactamente cuánto efectivo tienes que entregarle hoy al supervisor.',
+        htmlMessage: 'Ahora pincha arriba en <strong>Seguimiento Diario</strong>. Aquí puedes ver la lista de clientes que tienes registrados y buscarlos rápido. Y abajo, en el botón <strong>Arqueo de Caja</strong>, puedes ver exactamente cuánto efectivo tienes que entregarle hoy al supervisor.',
         targets: [btnTracking],
         primaryTarget: btnTracking,
         useBackdrop: true,

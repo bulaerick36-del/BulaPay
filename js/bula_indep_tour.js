@@ -867,7 +867,7 @@ const bulaIndepTour = {
       this._renderStep({
         stepId: 'M2',
         pill: 'Migración · M2 de 4',
-        htmlMessage: `¡Cliente registrado! Ahora pincha <strong>Cobrar Cuota</strong>${this._migratedSampleCedula ? ` y busca la cédula <strong>${this._migratedSampleCedula}</strong>` : ' y busca la cédula de tu cliente'} (si no la recuerdas, puedes verla arriba en <strong>Cierre de Caja Diario</strong>).`,
+        htmlMessage: `¡Cliente registrado! Ahora pincha <strong>Cobrar Cuota</strong>${this._migratedSampleCedula ? ` y busca la cédula <strong>${this._migratedSampleCedula}</strong>` : ' y busca la cédula de tu cliente'} (si no la recuerdas, puedes verla arriba en <strong>Seguimiento Diario</strong>).`,
         targets: [tabCollect],
         primaryTarget: tabCollect,
         useBackdrop: false,
@@ -881,7 +881,7 @@ const bulaIndepTour = {
       this._renderStep({
         stepId: 'M2.search',
         pill: 'Migración · M2 de 4',
-        htmlMessage: `Escribe o pega la cédula${this._migratedSampleCedula ? ` (<strong>${this._migratedSampleCedula}</strong>)` : ''} y dale a <strong>Buscar 🔍</strong>. Si la olvidas, puedes verla en <strong>Cierre de Caja Diario</strong>.`,
+        htmlMessage: `Escribe o pega la cédula${this._migratedSampleCedula ? ` (<strong>${this._migratedSampleCedula}</strong>)` : ''} y dale a <strong>Buscar 🔍</strong>. Si la olvidas, puedes verla en <strong>Seguimiento Diario</strong>.`,
         targets: [searchBox],
         primaryTarget: searchBox,
         useBackdrop: false,

@@ -2750,7 +2750,7 @@ const agentModule = {
         ],
         searchBox,
         'Paso 4 de 9',
-        'Escribe el número de cédula del cliente. Si no lo recuerdas, pincha arriba en <strong>Cierre de Caja Diario</strong>: allí verás los clientes de tu ruta, presiona el nombre del cliente, copia su número, pégalo aquí y dale a <strong>Buscar</strong>.'
+        'Escribe el número de cédula del cliente. Si no lo recuerdas, pincha arriba en <strong>Seguimiento Diario</strong>: allí verás los clientes de tu ruta, presiona el nombre del cliente, copia su número, pégalo aquí y dale a <strong>Buscar</strong>.'
       );
       return;
     }
