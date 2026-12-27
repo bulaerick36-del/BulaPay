@@ -8200,6 +8200,15 @@ body:has(#drawer-main-menu.active) {
   }
 }
 
+/* Consistencia y apilamiento seguro de "Cierre de Caja Diario" por encima de cualquier Spotlight en #agent */
+#agent-route-tracking-modal {
+  z-index: 10520 !important;
+}
+
+#agent-cash-report-modal {
+  z-index: 10550 !important;
+}
+
 /* Paso 2 de 7 (Modo Práctica): elevar "TICKET DE COBRO" sobre el Spotlight (z-index > 10400) y debajo de Bula (110000) */
 #cobro-invoice-modal.bula-sandbox-invoice-above {
   position: fixed !important;

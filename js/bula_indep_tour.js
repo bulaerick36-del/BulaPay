@@ -17,6 +17,9 @@ const bulaIndepTour = {
   _repositionHandler: null,
   _dragOffset: null,
   _manualDock: null, // 'top' | 'bottom' | null
+  _pausedForModal: false,
+  _modalObserver: null,
+  _resumeTimer: null,
 
   _getCurrentUser() {
     return (window.BulaPayDB && typeof window.BulaPayDB.getCurrentUser === 'function')
@@ -164,6 +167,121 @@ const bulaIndepTour = {
     this._highlightedEls = [];
   },
 
+  _isModalVisible(modalId) {
+    const el = document.getElementById(modalId);
+    if (!el) return false;
+    const inlineDisp = el.style && el.style.display;
+    if (inlineDisp === 'none') return false;
+    try {
+      return window.getComputedStyle(el).display !== 'none';
+    } catch (_) {
+      return Boolean(inlineDisp && inlineDisp !== 'none');
+    }
+  },
+
+  _isWorkspaceStep(stepId) {
+    const s = String(stepId || '');
+    return s === '1' || s.startsWith('M');
+  },
+
+  _getBlockingModalIdsForStep(stepId) {
+    const baseModals = [
+      'agent-route-tracking-modal',
+      'agent-cash-report-modal',
+      'cobro-invoice-modal',
+      'gps-instructions-modal',
+      'cobro-success-liquidation-modal'
+    ];
+    if (this._isWorkspaceStep(stepId)) {
+      return baseModals.concat([
+        'private-agent-panel-modal',
+        'agent-cash-management-modal',
+        'private-panel-cash-modal',
+        'private-panel-blacklist-modal',
+        'modal-inject-capital'
+      ]);
+    }
+    return baseModals;
+  },
+
+  _hasBlockingModalOpen(stepId = this.currentStep) {
+    const ids = this._getBlockingModalIdsForStep(stepId);
+    return ids.some(id => this._isModalVisible(id));
+  },
+
+  _disconnectModalObserver() {
+    if (this._modalObserver) {
+      try { this._modalObserver.disconnect(); } catch (_) {}
+      this._modalObserver = null;
+    }
+    if (this._resumeTimer) {
+      clearTimeout(this._resumeTimer);
+      this._resumeTimer = null;
+    }
+  },
+
+  _bindModalObserver() {
+    if (this._modalObserver || typeof MutationObserver === 'undefined') return;
+    const watchedIds = [
+      'agent-route-tracking-modal',
+      'agent-cash-report-modal',
+      'private-agent-panel-modal',
+      'agent-cash-management-modal',
+      'private-panel-cash-modal',
+      'private-panel-blacklist-modal',
+      'modal-inject-capital',
+      'cobro-invoice-modal',
+      'gps-instructions-modal',
+      'cobro-success-liquidation-modal'
+    ];
+    this._modalObserver = new MutationObserver(() => {
+      if (!this.active) return;
+      this._syncModalPause();
+    });
+    watchedIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        this._modalObserver.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+      }
+    });
+  },
+
+  _pauseUIForModal() {
+    if (this._resumeTimer) {
+      clearTimeout(this._resumeTimer);
+      this._resumeTimer = null;
+    }
+    this._pausedForModal = true;
+    this._clearHighlights();
+    const backdrop = document.getElementById('bula-indep-backdrop');
+    const box = document.getElementById('bula-indep-bubble');
+    if (backdrop) backdrop.style.display = 'none';
+    if (box) box.style.display = 'none';
+  },
+
+  _syncModalPause() {
+    if (!this.active || !this.currentStep) return;
+    if (this._hasBlockingModalOpen(this.currentStep)) {
+      if (!this._pausedForModal || this._highlightedEls.length > 0) {
+        this._pauseUIForModal();
+      }
+      return;
+    }
+    if (this._pausedForModal) {
+      const stepAtClose = this.currentStep;
+      if (this._resumeTimer) clearTimeout(this._resumeTimer);
+      this._resumeTimer = setTimeout(() => {
+        this._resumeTimer = null;
+        if (!this.active || !this._pausedForModal) return;
+        if (this._hasBlockingModalOpen(this.currentStep)) return;
+        this._pausedForModal = false;
+        if (this.currentStep === stepAtClose) {
+          this.goToStep(this.currentStep);
+        }
+      }, 120);
+    }
+  },
+
   _highlightTargets(targets = []) {
     this._clearHighlights();
     (targets || []).forEach(el => {
@@ -176,11 +294,14 @@ const bulaIndepTour = {
         origOutline: el.style.outline || '',
         origRadius: el.style.borderRadius || ''
       });
+      const insidePrivateModal = Boolean(
+        el.closest && el.closest('#private-agent-panel-modal, #agent-cash-management-modal, #private-panel-cash-modal, #private-panel-blacklist-modal')
+      );
       const computedPos = window.getComputedStyle ? window.getComputedStyle(el).position : 'static';
       if (!computedPos || computedPos === 'static') {
         el.style.position = 'relative';
       }
-      el.style.zIndex = '119500';
+      el.style.zIndex = insidePrivateModal ? '100500' : '10450';
       el.style.boxShadow = '0 0 0 3px #ffffff, 0 0 0 6px #10b981, 0 0 24px rgba(16, 185, 129, 0.65)';
       if (!el.style.borderRadius) el.style.borderRadius = '10px';
     });
@@ -188,6 +309,8 @@ const bulaIndepTour = {
 
   hideUI() {
     this._clearHighlights();
+    this._pausedForModal = false;
+    this._disconnectModalObserver();
     const backdrop = document.getElementById('bula-indep-backdrop');
     const box = document.getElementById('bula-indep-bubble');
     if (backdrop) backdrop.style.display = 'none';
@@ -312,6 +435,13 @@ const bulaIndepTour = {
   _renderStep({ stepId, pill, htmlMessage, targets = [], primaryTarget = null, useBackdrop = false, preferTop = false, buttons = [] }) {
     this.currentStep = stepId;
     const { backdrop, box } = this._ensureUI();
+    this._bindModalObserver();
+
+    if (this._hasBlockingModalOpen(stepId)) {
+      this._pauseUIForModal();
+      return;
+    }
+    this._pausedForModal = false;
 
     if (primaryTarget && typeof primaryTarget.scrollIntoView === 'function') {
       try {
@@ -581,19 +711,93 @@ const bulaIndepTour = {
       return;
     }
 
-    if (stepId === 'B3') {
+    // --- PASO B3 (Recorrido completo paso a paso de "Mi Negocio" igual que Nueva Ruta) ---
+    if (stepId === 'B3' || stepId === 'B3.1') {
       const capEl = document.getElementById('private-panel-capital');
-      const patBtn = document.getElementById('btn-trigger-cash-management-modal');
-      const cierreBtn = document.getElementById('btn-trigger-cash-modal');
-      const blBtn = document.getElementById('btn-trigger-blacklist-modal');
+      const btnAdd = document.getElementById('btn-quick-cash-add');
       this._renderStep({
-        stepId: 'B3',
-        pill: 'Resumen Mi Negocio',
-        htmlMessage: 'Recuerda: durante las 24h de migración, <strong>Capital en Caja</strong> NO se altera con tus créditos ni pagos masivos pasados; solo se actualizan <strong>Cartera en Calle</strong> e <strong>Intereses Activos</strong> con el saldo pendiente. También tienes <strong>Cierre de Caja</strong> y <strong>Lista Negra</strong> abajo.',
-        targets: [capEl, cierreBtn, patBtn, blBtn].filter(Boolean),
-        primaryTarget: capEl,
+        stepId: 'B3.1',
+        pill: 'Mi Negocio · 1/6',
+        htmlMessage: 'Aquí ves tu <strong>Capital en Caja</strong> y el botón <strong>🟢 Agregar a Caja</strong> para inyectar tu efectivo. Recuerda: durante las <strong>24h de migración</strong>, tu Capital en Caja <strong>NO</strong> se altera con tus créditos ni pagos masivos pasados.',
+        targets: [capEl, btnAdd].filter(Boolean),
+        primaryTarget: btnAdd || capEl,
         useBackdrop: false,
         preferTop: false,
+        buttons: [{ label: 'Siguiente →', action: "goToStep('B3.2')" }]
+      });
+      return;
+    }
+
+    if (stepId === 'B3.2') {
+      const carteraEl = document.getElementById('private-panel-cartera')?.parentElement || document.getElementById('private-panel-cartera');
+      this._renderStep({
+        stepId: 'B3.2',
+        pill: 'Mi Negocio · 2/6',
+        htmlMessage: 'En <strong>Cartera en Calle</strong> ves el capital prestado que tienes activo en poder de tus clientes (se actualizará automáticamente con el saldo pendiente que migres).',
+        targets: [carteraEl],
+        primaryTarget: carteraEl,
+        useBackdrop: false,
+        preferTop: false,
+        buttons: [{ label: 'Siguiente →', action: "goToStep('B3.3')" }]
+      });
+      return;
+    }
+
+    if (stepId === 'B3.3') {
+      const gananciaEl = document.getElementById('private-panel-ganancia')?.parentElement || document.getElementById('private-panel-ganancia');
+      this._renderStep({
+        stepId: 'B3.3',
+        pill: 'Mi Negocio · 3/6',
+        htmlMessage: 'En <strong>Intereses Activos</strong> ves tu posible ganancia proyectada de todos tus cartones vigentes.',
+        targets: [gananciaEl],
+        primaryTarget: gananciaEl,
+        useBackdrop: false,
+        preferTop: false,
+        buttons: [{ label: 'Siguiente →', action: "goToStep('B3.4')" }]
+      });
+      return;
+    }
+
+    if (stepId === 'B3.4') {
+      const cierreBtn = document.getElementById('btn-trigger-cash-modal');
+      this._renderStep({
+        stepId: 'B3.4',
+        pill: 'Mi Negocio · 4/6',
+        htmlMessage: 'En <strong>📊 Cierre de Caja</strong> revisas el movimiento del día: cobros, préstamos y tu efectivo en bolsillo.',
+        targets: [cierreBtn],
+        primaryTarget: cierreBtn,
+        useBackdrop: false,
+        preferTop: true,
+        buttons: [{ label: 'Siguiente →', action: "goToStep('B3.5')" }]
+      });
+      return;
+    }
+
+    if (stepId === 'B3.5') {
+      const patBtn = document.getElementById('btn-trigger-cash-management-modal');
+      this._renderStep({
+        stepId: 'B3.5',
+        pill: 'Mi Negocio · 5/6',
+        htmlMessage: 'En <strong>🏛️ Patrimonio</strong> ves el consolidado real de tu negocio: <strong>Caja + Cartera + Intereses</strong>.',
+        targets: [patBtn],
+        primaryTarget: patBtn,
+        useBackdrop: false,
+        preferTop: true,
+        buttons: [{ label: 'Siguiente →', action: "goToStep('B3.6')" }]
+      });
+      return;
+    }
+
+    if (stepId === 'B3.6') {
+      const blBtn = document.getElementById('btn-trigger-blacklist-modal');
+      this._renderStep({
+        stepId: 'B3.6',
+        pill: 'Mi Negocio · 6/6',
+        htmlMessage: 'Y en <strong>🚨 Lista Negra</strong> llevas el registro de clientes morosos para proteger tu capital. ¡Ahora sí, vamos a migrar tu primer cliente!',
+        targets: [blBtn],
+        primaryTarget: blBtn,
+        useBackdrop: false,
+        preferTop: true,
         buttons: [{ label: 'Migrar mi primer cliente →', action: 'startMigrationFirstClientFlow()', full: true }]
       });
       return;
@@ -831,8 +1035,18 @@ const bulaIndepTour = {
     if (this.currentStep === 'B1' || this.currentStep === 'B2') {
       const patModal = document.getElementById('agent-cash-management-modal');
       if (patModal) patModal.style.display = 'none';
-      setTimeout(() => this.active && this.goToStep('B3'), 180);
+      setTimeout(() => this.active && this.goToStep('B3.1'), 180);
     }
+  },
+
+  onBlockingModalOpened() {
+    if (!this.active) return;
+    this._syncModalPause();
+  },
+
+  onBlockingModalClosed() {
+    if (!this.active) return;
+    this._syncModalPause();
   },
 
   onTabSwitched(tab) {

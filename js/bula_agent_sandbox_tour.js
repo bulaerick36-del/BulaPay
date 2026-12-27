@@ -17,6 +17,9 @@ const bulaAgentSandboxTour = {
   _expiryTimer: null,
   _repositionHandler: null,
   _highlightedEls: [],
+  _pausedForModal: false,
+  _modalObserver: null,
+  _resumeTimer: null,
 
   isSandboxCedula(rawCedula) {
     const clean = String(rawCedula == null ? '' : rawCedula).replace(/[\s-]/g, '').trim();
@@ -70,6 +73,8 @@ const bulaAgentSandboxTour = {
     this.active = false;
     this.scheduled = false;
     this.currentStep = null;
+    this._pausedForModal = false;
+    this._disconnectModalObserver();
     this.hideUI();
     this._resetSandboxViewsInAgentPanel();
 
@@ -708,6 +713,112 @@ const bulaAgentSandboxTour = {
     if (invoiceModal) invoiceModal.classList.remove('bula-sandbox-invoice-above');
   },
 
+  _isModalVisible(modalId) {
+    const el = document.getElementById(modalId);
+    if (!el) return false;
+    const inlineDisp = el.style && el.style.display;
+    if (inlineDisp === 'none') return false;
+    try {
+      return window.getComputedStyle(el).display !== 'none';
+    } catch (_) {
+      return Boolean(inlineDisp && inlineDisp !== 'none');
+    }
+  },
+
+  _getBlockingModalIdsForStep(stepId) {
+    const s = String(stepId || '');
+    const ids = [
+      'agent-cash-report-modal',
+      'private-agent-panel-modal',
+      'agent-cash-management-modal',
+      'private-panel-cash-modal',
+      'private-panel-blacklist-modal',
+      'modal-inject-capital',
+      'gps-instructions-modal',
+      'cobro-success-liquidation-modal'
+    ];
+    if (s !== '5.2') {
+      ids.unshift('agent-route-tracking-modal');
+    }
+    if (s !== '2.4') {
+      ids.push('cobro-invoice-modal');
+    }
+    return ids;
+  },
+
+  _hasBlockingModalOpen(stepId = this.currentStep) {
+    return this._getBlockingModalIdsForStep(stepId).some(id => this._isModalVisible(id));
+  },
+
+  _disconnectModalObserver() {
+    if (this._modalObserver) {
+      try { this._modalObserver.disconnect(); } catch (_) {}
+      this._modalObserver = null;
+    }
+    if (this._resumeTimer) {
+      clearTimeout(this._resumeTimer);
+      this._resumeTimer = null;
+    }
+  },
+
+  _bindModalObserver() {
+    if (this._modalObserver || typeof MutationObserver === 'undefined') return;
+    const watchedIds = [
+      'agent-route-tracking-modal',
+      'agent-cash-report-modal',
+      'private-agent-panel-modal',
+      'agent-cash-management-modal',
+      'private-panel-cash-modal',
+      'private-panel-blacklist-modal',
+      'modal-inject-capital',
+      'cobro-invoice-modal',
+      'gps-instructions-modal',
+      'cobro-success-liquidation-modal'
+    ];
+    this._modalObserver = new MutationObserver(() => {
+      if (!this.active) return;
+      this._syncModalPause();
+    });
+    watchedIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        this._modalObserver.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+      }
+    });
+  },
+
+  _pauseUIForModal() {
+    if (this._resumeTimer) {
+      clearTimeout(this._resumeTimer);
+      this._resumeTimer = null;
+    }
+    this._pausedForModal = true;
+    this.hideUI();
+  },
+
+  _syncModalPause() {
+    if (!this.active || !this.currentStep) return;
+    if (this._hasBlockingModalOpen(this.currentStep)) {
+      if (!this._pausedForModal || (this._highlightedEls && this._highlightedEls.length > 0)) {
+        this._pauseUIForModal();
+      }
+      return;
+    }
+    if (this._pausedForModal) {
+      const stepAtClose = this.currentStep;
+      if (this._resumeTimer) clearTimeout(this._resumeTimer);
+      this._resumeTimer = setTimeout(() => {
+        this._resumeTimer = null;
+        if (!this.active || !this._pausedForModal) return;
+        if (this._hasBlockingModalOpen(this.currentStep)) return;
+        this._pausedForModal = false;
+        if (this.currentStep === stepAtClose) {
+          this.goToStep(this.currentStep);
+        }
+      }, 120);
+    }
+  },
+
   hideUI() {
     const backdrop = document.getElementById('bula-sandbox-tour-backdrop');
     const widget = document.getElementById('bula-sandbox-tour-widget');
@@ -809,6 +920,12 @@ const bulaAgentSandboxTour = {
 
   _renderStep({ stepId, pill, htmlMessage, targets = [], primaryTarget = null, useBackdrop = false, softHighlight = false, inModal = false, preferTop = false, preferBottom = false, centered = false, hidePointer = false, primaryBtn = null }) {
     this.currentStep = stepId;
+    this._bindModalObserver();
+    if (this._hasBlockingModalOpen(stepId)) {
+      this._pauseUIForModal();
+      return;
+    }
+    this._pausedForModal = false;
     this.hideUI();
 
     const { backdrop, widget } = this._ensureDom();
@@ -1290,7 +1407,28 @@ const bulaAgentSandboxTour = {
     if (!this.active) return;
     if (this.currentStep === '5.1') {
       setTimeout(() => this.active && this.currentStep === '5.1' && this.goToStep('5.2'), 200);
+      return;
     }
+    this._syncModalPause();
+  },
+
+  onRouteTrackingClosed() {
+    if (!this.active) return;
+    if (this.currentStep === '5.2') {
+      setTimeout(() => this.active && this.currentStep === '5.2' && this.goToStep('5.1'), 120);
+      return;
+    }
+    this._syncModalPause();
+  },
+
+  onBlockingModalOpened() {
+    if (!this.active) return;
+    this._syncModalPause();
+  },
+
+  onBlockingModalClosed() {
+    if (!this.active) return;
+    this._syncModalPause();
   }
 };
 

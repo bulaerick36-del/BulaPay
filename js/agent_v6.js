@@ -1034,6 +1034,12 @@ const agentModule = {
       btnCloseReport.addEventListener('click', () => {
         const modal = document.getElementById('agent-cash-report-modal');
         if (modal) modal.style.display = 'none';
+        if (window.bulaIndepTour && typeof window.bulaIndepTour.onBlockingModalClosed === 'function') {
+          window.bulaIndepTour.onBlockingModalClosed('agent-cash-report-modal');
+        }
+        if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onBlockingModalClosed === 'function') {
+          window.bulaAgentSandboxTour.onBlockingModalClosed('agent-cash-report-modal');
+        }
       });
     }
 
@@ -9103,6 +9109,9 @@ const agentModule = {
 
     content.innerHTML = '<p style="text-align: center; color: var(--text-muted); font-size: 0.8rem; padding: 1rem;">Cargando clientes...</p>';
     modal.style.display = 'flex';
+    if (window.bulaIndepTour && typeof window.bulaIndepTour.onBlockingModalOpened === 'function') {
+      window.bulaIndepTour.onBlockingModalOpened('agent-route-tracking-modal');
+    }
     if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onRouteTrackingOpened === 'function') {
       window.bulaAgentSandboxTour.onRouteTrackingOpened();
     }
@@ -9318,6 +9327,12 @@ const agentModule = {
   closeRouteTrackingModal() {
     const modal = document.getElementById('agent-route-tracking-modal');
     if (modal) modal.style.display = 'none';
+    if (window.bulaIndepTour && typeof window.bulaIndepTour.onBlockingModalClosed === 'function') {
+      window.bulaIndepTour.onBlockingModalClosed('agent-route-tracking-modal');
+    }
+    if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onRouteTrackingClosed === 'function') {
+      window.bulaAgentSandboxTour.onRouteTrackingClosed();
+    }
     if (this._bulaAgentTourPausedForTracking) {
       this._bulaAgentTourPausedForTracking = false;
       if (this._bulaAgentTourActive && this._bulaAgentTourStep === 4) {
@@ -9424,6 +9439,12 @@ const agentModule = {
       const reportModal = document.getElementById('agent-cash-report-modal');
       if (reportModal) {
         reportModal.style.display = 'flex';
+        if (window.bulaIndepTour && typeof window.bulaIndepTour.onBlockingModalOpened === 'function') {
+          window.bulaIndepTour.onBlockingModalOpened('agent-cash-report-modal');
+        }
+        if (window.bulaAgentSandboxTour && typeof window.bulaAgentSandboxTour.onBlockingModalOpened === 'function') {
+          window.bulaAgentSandboxTour.onBlockingModalOpened('agent-cash-report-modal');
+        }
       }
     } catch (e) {
       console.error("Error al generar Cierre de Caja Diario para Agente:", e);
