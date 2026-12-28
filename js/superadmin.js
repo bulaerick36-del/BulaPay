@@ -279,6 +279,7 @@ const superadminModule = {
               </button>
               <button type="button" onclick="superadminModule.openChangeSuperadminPwdModal()" style="padding: 0.55rem 1rem; font-size: 0.85rem; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: #f8fafc; font-weight: 600; border-radius: 8px; cursor: pointer;">🔑 Cambiar Clave</button>
               <button type="button" onclick="superadminModule.logout()" style="padding: 0.55rem 1rem; font-size: 0.85rem; background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; font-weight: 700; border-radius: 8px; cursor: pointer;">🚪 Salir</button>
+              <button type="button" id="sa-btn-videos-ayuda" onclick="superadminModule.openAyudaVideosModal(event)" style="padding: 0.55rem 0.95rem; font-size: 0.84rem; background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%); border: none; color: #ffffff; font-weight: 800; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);" title="Administrar videos tutoriales de Facebook para el Centro de Ayuda">🎬 Videos Ayuda</button>
             </div>
           </div>
 
@@ -5563,6 +5564,210 @@ const superadminModule = {
     } catch(err) {
       console.error("Error al ejecutar renovación manual:", err);
       alert("Ocurrió un error inesperado al procesar la renovación.");
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // GESTOR DE VIDEOS DE AYUDA (FACEBOOK) EN #SUPERADMIN -> 🎬 VIDEOS AYUDA
+  // ---------------------------------------------------------------------------
+  _ayudaVideosRoleTabs: [
+    { key: 'supervisor', label: '👔 Supervisor' },
+    { key: 'agente_ruta', label: '🛵 Agente de Ruta' },
+    { key: 'agente_independiente', label: '💼 Agente Independiente' }
+  ],
+
+  async openAyudaVideosModal(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+
+    let modalEl = document.getElementById('modal-sa-ayuda-videos');
+    if (!modalEl) {
+      modalEl = document.createElement('div');
+      modalEl.id = 'modal-sa-ayuda-videos';
+      modalEl.style.cssText = 'display: flex; position: fixed; inset: 0; z-index: 1000010; background: rgba(11, 19, 43, 0.9); align-items: center; justify-content: center; padding: 1rem; backdrop-filter: blur(6px);';
+      document.body.appendChild(modalEl);
+    } else {
+      modalEl.style.display = 'flex';
+    }
+
+    modalEl.innerHTML = `
+      <div style="max-width: 780px; width: 100%; max-height: 92vh; background: #0f172a; border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 18px; padding: 1.4rem; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.8); color: #ffffff; display: flex; flex-direction: column;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.9rem; margin-bottom: 1rem; gap: 0.75rem;">
+          <div>
+            <h3 style="margin: 0; font-size: 1.18rem; font-weight: 900; color: #ffffff; display: flex; align-items: center; gap: 0.5rem;">
+              <span>🎬</span> Gestor de Videos Cortos de Ayuda (Facebook)
+            </h3>
+            <p style="margin: 0.2rem 0 0 0; font-size: 0.8rem; color: #94a3b8;">
+              Pega los enlaces de Facebook para cada tema y presiona <strong>💾 Guardar Enlaces</strong> para actualizarlos al instante en Supabase.
+            </p>
+          </div>
+          <button type="button" onclick="superadminModule.closeAyudaVideosModal()" style="background: rgba(255,255,255,0.1); border: none; color: #cbd5e1; width: 34px; height: 34px; border-radius: 50%; font-size: 1.05rem; cursor: pointer; flex-shrink: 0;">✕</button>
+        </div>
+        <div id="sa-ayuda-videos-body" style="flex: 1; overflow-y: auto; padding-right: 0.2rem; text-align: center; color: #94a3b8; padding: 2rem 0;">
+          ⏳ Cargando videos desde Supabase (ayuda_videos)...
+        </div>
+      </div>
+    `;
+
+    this._ayudaActiveTab = this._ayudaActiveTab || 'supervisor';
+    try {
+      const rows = (window.BulaPayDB && typeof window.BulaPayDB.getAyudaVideos === 'function')
+        ? await window.BulaPayDB.getAyudaVideos()
+        : [];
+      this._ayudaVideosItems = Array.isArray(rows) ? rows : [];
+      this._ayudaVideosDraft = {};
+      this._ayudaVideosItems.forEach(r => {
+        if (r && r.clave) this._ayudaVideosDraft[r.clave] = String(r.facebook_url || '');
+      });
+      this.renderAyudaVideosModalBody();
+    } catch (err) {
+      console.error('Error cargando videos de ayuda:', err);
+      const body = document.getElementById('sa-ayuda-videos-body');
+      if (body) {
+        body.innerHTML = `<p style="color: #fca5a5;">❌ No se pudieron cargar los registros: ${this._escapeSupportHtml(err && err.message ? err.message : err)}</p>`;
+      }
+    }
+  },
+
+  closeAyudaVideosModal() {
+    const modalEl = document.getElementById('modal-sa-ayuda-videos');
+    if (modalEl) modalEl.remove();
+  },
+
+  switchAyudaVideosTab(roleKey) {
+    this._ayudaActiveTab = roleKey;
+    this.renderAyudaVideosModalBody();
+  },
+
+  handleAyudaVideoUrlInput(clave, rawVal) {
+    if (!this._ayudaVideosDraft) this._ayudaVideosDraft = {};
+    this._ayudaVideosDraft[clave] = String(rawVal == null ? '' : rawVal);
+  },
+
+  renderAyudaVideosModalBody() {
+    const body = document.getElementById('sa-ayuda-videos-body');
+    if (!body) return;
+
+    const activeRol = this._ayudaActiveTab || 'supervisor';
+    const items = (this._ayudaVideosItems || [])
+      .filter(it => it.rol === activeRol)
+      .sort((a, b) => Number(a.orden) - Number(b.orden));
+
+    const tabsHtml = this._ayudaVideosRoleTabs.map(t => {
+      const isActive = t.key === activeRol;
+      const count = (this._ayudaVideosItems || []).filter(i => i.rol === t.key).length;
+      return `
+        <button type="button"
+                id="sa-ayuda-tab-${t.key}"
+                onclick="superadminModule.switchAyudaVideosTab('${t.key}')"
+                style="padding: 0.55rem 0.9rem; font-size: 0.82rem; font-weight: 800; border-radius: 8px; cursor: pointer; white-space: nowrap; border: 1px solid ${isActive ? 'rgba(56, 189, 248, 0.6)' : 'rgba(255,255,255,0.12)'}; background: ${isActive ? 'rgba(56, 189, 248, 0.2)' : 'rgba(30, 41, 59, 0.7)'}; color: ${isActive ? '#38bdf8' : '#cbd5e1'};">
+          ${t.label} <span style="opacity: 0.75; font-size: 0.74rem;">(${count})</span>
+        </button>
+      `;
+    }).join('');
+
+    const rowsHtml = items.map(item => {
+      const safeClave = this._escapeSupportHtml(item.clave);
+      const safeTitle = this._escapeSupportHtml(item.titulo);
+      const currentVal = (this._ayudaVideosDraft && item.clave in this._ayudaVideosDraft)
+        ? this._ayudaVideosDraft[item.clave]
+        : String(item.facebook_url || '');
+      const safeVal = this._escapeSupportHtml(currentVal);
+      const hasUrl = /^https?:\/\//i.test(currentVal.trim());
+
+      return `
+        <div style="background: rgba(30, 41, 59, 0.65); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 0.75rem 0.9rem; display: flex; flex-direction: column; gap: 0.45rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <span style="font-size: 0.86rem; font-weight: 800; color: #f8fafc;">
+              <span style="color: #38bdf8;">${Number(item.orden)}.</span> ${safeTitle}
+            </span>
+            <span style="font-size: 0.7rem; font-weight: 700; color: ${hasUrl ? '#34d399' : '#94a3b8'};">
+              ${hasUrl ? '✅ Enlace configurado' : '⏳ Sin enlace'}
+            </span>
+          </div>
+          <input type="url"
+                 class="sa-ayuda-url-input"
+                 data-clave="${safeClave}"
+                 value="${safeVal}"
+                 oninput="superadminModule.handleAyudaVideoUrlInput('${safeClave}', this.value)"
+                 placeholder="https://www.facebook.com/watch/?v=... o https://fb.watch/..."
+                 style="width: 100%; padding: 0.52rem 0.7rem; background: #0b132b; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #ffffff; font-size: 0.82rem; outline: none; box-sizing: border-box;">
+        </div>
+      `;
+    }).join('');
+
+    body.style.textAlign = 'left';
+    body.style.padding = '0';
+    body.innerHTML = `
+      <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem;">
+        ${tabsHtml}
+      </div>
+      <div id="sa-ayuda-videos-list" style="display: flex; flex-direction: column; gap: 0.6rem; max-height: 52vh; overflow-y: auto; padding-right: 0.25rem;">
+        ${rowsHtml}
+      </div>
+      <div style="margin-top: 1rem; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 0.9rem; display: flex; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap;">
+        <button type="button" onclick="superadminModule.closeAyudaVideosModal()" style="padding: 0.65rem 1.1rem; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">
+          Cerrar
+        </button>
+        <button type="button" id="btn-guardar-enlaces-ayuda" onclick="superadminModule.saveAyudaVideosLinks()" style="padding: 0.65rem 1.3rem; background: linear-gradient(135deg, #10b981 0%, #059669 100%); border: none; color: #ffffff; border-radius: 8px; font-weight: 800; font-size: 0.88rem; cursor: pointer; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);">
+          💾 Guardar Enlaces
+        </button>
+      </div>
+    `;
+  },
+
+  async saveAyudaVideosLinks() {
+    const saveBtn = document.getElementById('btn-guardar-enlaces-ayuda');
+    const draft = this._ayudaVideosDraft || {};
+    const allItems = Array.isArray(this._ayudaVideosItems) ? this._ayudaVideosItems : [];
+
+    // Validar enlaces no vacíos antes de guardar
+    for (const item of allItems) {
+      const rawUrl = String((item.clave in draft) ? draft[item.clave] : (item.facebook_url || '')).trim();
+      if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
+        alert(`⚠️ El enlace de "${item.titulo}" debe comenzar por https:// o http://`);
+        return;
+      }
+    }
+
+    const payload = allItems.map(item => ({
+      rol: item.rol,
+      clave: item.clave,
+      titulo: item.titulo,
+      orden: item.orden,
+      facebook_url: String((item.clave in draft) ? draft[item.clave] : (item.facebook_url || '')).trim()
+    }));
+
+    try {
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = '⏳ Guardando enlaces...';
+      }
+
+      if (!window.BulaPayDB || typeof window.BulaPayDB.saveAyudaVideos !== 'function') {
+        throw new Error('Servicio BulaPayDB.saveAyudaVideos no disponible.');
+      }
+
+      const curUser = (typeof window.BulaPayDB.getCurrentUser === 'function') ? window.BulaPayDB.getCurrentUser() : null;
+      const adminId = (curUser && (curUser.documentNumber || curUser.username)) || this.DEFAULT_SUPERADMIN_ID || '1121338578';
+
+      await window.BulaPayDB.saveAyudaVideos(payload, adminId);
+
+      // Reflejar valores guardados en memoria
+      allItems.forEach(item => {
+        if (item.clave in draft) item.facebook_url = String(draft[item.clave] || '').trim();
+      });
+      this.renderAyudaVideosModalBody();
+
+      alert('✅ ¡Enlaces de videos guardados correctamente en Supabase!');
+    } catch (err) {
+      console.error('Error guardando enlaces de ayuda:', err);
+      alert('❌ No se pudieron guardar los enlaces: ' + (err && err.message ? err.message : err));
+    } finally {
+      const btnNow = document.getElementById('btn-guardar-enlaces-ayuda');
+      if (btnNow) {
+        btnNow.disabled = false;
+        btnNow.textContent = '💾 Guardar Enlaces';
+      }
     }
   }
 };

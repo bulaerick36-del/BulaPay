@@ -845,6 +845,9 @@ const authModule = {
     if (window.adsModule && typeof window.adsModule.updateComunicadosBadge === 'function') {
       window.adsModule.updateComunicadosBadge();
     }
+    if (window.helpModule && typeof window.helpModule.syncHeaderButton === 'function') {
+      window.helpModule.syncHeaderButton(null, user);
+    }
   },
 
   async isUserAccountSuspended(user) {

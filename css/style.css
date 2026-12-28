@@ -3353,8 +3353,79 @@ header span[id*="vigencia"] {
   display: none !important;
 }
 
+/* Botón compacto Centro de Ayuda en el Header (Supervisor y Agentes) */
+.btn-header-ayuda {
+  display: none !important;
+}
+
+.btn-header-ayuda.is-visible {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 9999px;
+  font-weight: 800;
+  font-size: 0.8rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
+  flex-shrink: 0;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.btn-header-ayuda.is-visible:active {
+  transform: scale(0.96);
+  filter: brightness(0.96);
+}
+
 /* Reorganización compacta del header y sub-encabezado del Panel Supervisor en móvil (<= 768px) */
 @media (max-width: 768px) {
+  body.ayuda-header-active header .nav-container,
+  body.ayuda-header-active .nav-container {
+    padding: 10px 12px !important;
+    gap: 6px !important;
+  }
+
+  body.ayuda-header-active .header-left,
+  body.ayuda-header-active .header-left-group {
+    gap: 8px !important;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  body.ayuda-header-active .header-main-logo {
+    width: 92px !important;
+    max-width: 100px !important;
+    max-height: 34px !important;
+  }
+
+  body.ayuda-header-active .header-right,
+  body.ayuda-header-active .header-right-actions {
+    gap: 8px !important;
+    flex-shrink: 0;
+  }
+
+  body.ayuda-header-active .btn-comunicados-nav,
+  body.ayuda-header-active #btn-contactanos,
+  body.ayuda-header-active .btn-contactanos,
+  body.ayuda-header-active .btn-contact-card {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+  }
+
+  .btn-header-ayuda.is-visible {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 0.74rem;
+    gap: 4px;
+  }
   .btn-header-pagar-sup.is-visible {
     display: inline-flex !important;
     align-items: center;
@@ -3531,10 +3602,37 @@ header span[id*="vigencia"] {
     gap: 6px !important;
   }
 
-  body.supervisor-header-active .btn-header-pagar-sup.is-visible {
-    height: 32px;
-    padding: 0 9px;
-    font-size: 0.72rem;
+  body.supervisor-header-active .btn-header-pagar-sup.is-visible,
+  body.ayuda-header-active .btn-header-ayuda.is-visible {
+    height: 31px;
+    padding: 0 8px;
+    font-size: 0.7rem;
+    gap: 3px;
+  }
+
+  body.ayuda-header-active header .nav-container,
+  body.ayuda-header-active .nav-container {
+    padding: 8px 10px !important;
+  }
+
+  body.ayuda-header-active .header-main-logo {
+    width: 76px !important;
+    max-width: 82px !important;
+    max-height: 30px !important;
+  }
+
+  body.ayuda-header-active .header-right,
+  body.ayuda-header-active .header-right-actions {
+    gap: 5px !important;
+  }
+
+  body.ayuda-header-active .btn-comunicados-nav,
+  body.ayuda-header-active #btn-contactanos,
+  body.ayuda-header-active .btn-contactanos,
+  body.ayuda-header-active .btn-contact-card {
+    width: 33px !important;
+    height: 33px !important;
+    min-width: 33px !important;
   }
 
   body.supervisor-header-active .btn-comunicados-nav,

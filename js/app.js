@@ -187,6 +187,9 @@ const app = {
         if (window.superadminModule) {
           await window.superadminModule.openSuperadminPanel();
         }
+        if (window.helpModule && typeof window.helpModule.syncHeaderButton === 'function') {
+          window.helpModule.syncHeaderButton('superadmin', user);
+        }
         return;
       }
 
@@ -315,6 +318,10 @@ const app = {
       targetSection.style.display = 'block';
       targetSection.style.visibility = 'visible';
       targetSection.style.opacity = '1';
+
+      if (window.helpModule && typeof window.helpModule.syncHeaderButton === 'function') {
+        window.helpModule.syncHeaderButton(route, user);
+      }
 
       // Inicializar el módulo JS correspondiente en bloque try-catch seguro
       try {

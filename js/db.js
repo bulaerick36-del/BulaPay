@@ -15753,6 +15753,170 @@ return {
       throw new Error(`No se pudo rechazar la solicitud: ${error.message}`);
     }
     return { ok: true, redemptionId };
+  },
+
+  // ==========================================
+  // CENTRO DE AYUDA CON VIDEOS CORTOS (SUPABASE: public.ayuda_videos)
+  // ==========================================
+  AYUDA_VIDEOS_CATALOG: [
+    // Supervisor (10)
+    { rol: 'supervisor', clave: 'sup_crear_rutas', titulo: 'Cómo crear rutas', orden: 1, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_recorrido_bulapay', titulo: 'Recorrido por BulaPay (Supervisor)', orden: 2, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_cierre_caja', titulo: 'Cierre de caja', orden: 3, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_agentes_activos', titulo: 'Agentes activos', orden: 4, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_capital_inyectado', titulo: 'Capital inyectado', orden: 5, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_lista_negra', titulo: 'Lista negra', orden: 6, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_mapa_tiempo_real', titulo: 'Mapa en tiempo real', orden: 7, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_gestionar_rutas', titulo: 'Gestionar rutas', orden: 8, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_pagos_descuentos', titulo: 'Pagos y descuentos', orden: 9, facebook_url: '' },
+    { rol: 'supervisor', clave: 'sup_horarios_rutas', titulo: 'Configuración de horarios de apertura de rutas', orden: 10, facebook_url: '' },
+
+    // Agente de Ruta (7)
+    { rol: 'agente_ruta', clave: 'ruta_cobrar_cuota', titulo: 'Cobrar cuota', orden: 1, facebook_url: '' },
+    { rol: 'agente_ruta', clave: 'ruta_registrar_pago', titulo: 'Registrar pago', orden: 2, facebook_url: '' },
+    { rol: 'agente_ruta', clave: 'ruta_pago_masivo', titulo: 'Pago masivo', orden: 3, facebook_url: '' },
+    { rol: 'agente_ruta', clave: 'ruta_carton_renovado', titulo: 'Cartón renovado', orden: 4, facebook_url: '' },
+    { rol: 'agente_ruta', clave: 'ruta_liquidar_lista_negra', titulo: 'Cartón liquidar y lista negra', orden: 5, facebook_url: '' },
+    { rol: 'agente_ruta', clave: 'ruta_cierre_seguimiento', titulo: 'Cierre de caja / Seguimiento diario', orden: 6, facebook_url: '' },
+    { rol: 'agente_ruta', clave: 'ruta_recorrido_bulapay', titulo: 'Recorrido por BulaPay (Agente de Ruta)', orden: 7, facebook_url: '' },
+
+    // Agente Independiente (13)
+    { rol: 'agente_independiente', clave: 'indep_cobrar_cuota', titulo: 'Cobrar cuota', orden: 1, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_registrar_pago', titulo: 'Registrar pago', orden: 2, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_pago_masivo', titulo: 'Pago masivo', orden: 3, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_carton_renovado', titulo: 'Cartón renovado', orden: 4, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_liquidar_lista_negra', titulo: 'Cartón liquidar y lista negra', orden: 5, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_cierre_seguimiento', titulo: 'Cierre de caja / Seguimiento diario', orden: 6, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_recorrido_bulapay', titulo: 'Recorrido por BulaPay (Independiente)', orden: 7, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_mi_panel_recorrido', titulo: 'Mi panel y recorrido', orden: 8, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_funcionamiento_caja', titulo: 'Funcionamiento de la caja', orden: 9, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_registro_clientes_historial', titulo: 'Registro de clientes e historial', orden: 10, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_patrimonio', titulo: 'Patrimonio', orden: 11, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_lista_negra', titulo: 'Lista negra', orden: 12, facebook_url: '' },
+    { rol: 'agente_independiente', clave: 'indep_pagos_renovacion', titulo: 'Pagos y renovación', orden: 13, facebook_url: '' }
+  ],
+
+  getDefaultAyudaVideosCatalog(rolFilter = null) {
+    const cleanRol = rolFilter ? String(rolFilter).trim() : '';
+    return this.AYUDA_VIDEOS_CATALOG
+      .filter(item => !cleanRol || item.rol === cleanRol)
+      .map(item => ({ ...item }))
+      .sort((a, b) => Number(a.orden) - Number(b.orden));
+  },
+
+  resolveAyudaRoleKey(user = null) {
+    const u = user || this.getCurrentUser();
+    if (!u) return null;
+    if (window.app && window.app.router && typeof window.app.router.getUserRoleKey === 'function') {
+      const k = window.app.router.getUserRoleKey(u);
+      if (k === 'supervisor' || k === 'agente_ruta' || k === 'agente_independiente') return k;
+      return null;
+    }
+    const roleLower = String(u.role || u.rol || '').trim().toLowerCase();
+    if (roleLower === 'agente independiente' || roleLower === 'agente_independiente' || roleLower === 'independiente') return 'agente_independiente';
+    if (roleLower === 'agente de ruta' || roleLower === 'agente_ruta' || roleLower === 'agent' || roleLower === 'agente' || roleLower === 'cobrador') return 'agente_ruta';
+    if (roleLower === 'usuario supervisor' || roleLower === 'supervisor' || roleLower === 'administrador' || roleLower === 'administrador de rutas' || (roleLower.includes('supervisor') && !roleLower.includes('independiente') && !roleLower.includes('superadmin'))) return 'supervisor';
+    return null;
+  },
+
+  async getAyudaVideos(rolFilter = null) {
+    const cleanRol = rolFilter ? String(rolFilter).trim() : '';
+    const defaults = this.getDefaultAyudaVideosCatalog(cleanRol);
+    const byClave = new Map(defaults.map(item => [item.clave, { ...item }]));
+
+    try {
+      const supabase = await initSupabase();
+      if (supabase) {
+        let query = supabase
+          .from('ayuda_videos')
+          .select('id, rol, clave, titulo, orden, facebook_url, updated_at')
+          .order('orden', { ascending: true });
+        if (cleanRol) {
+          query = query.eq('rol', cleanRol);
+        }
+        const { data, error } = await query;
+        if (!error && Array.isArray(data)) {
+          data.forEach(row => {
+            if (!row || !row.clave) return;
+            const existing = byClave.get(row.clave) || {};
+            byClave.set(row.clave, {
+              id: row.id || existing.id || null,
+              rol: row.rol || existing.rol,
+              clave: row.clave,
+              titulo: row.titulo || existing.titulo || row.clave,
+              orden: Number(row.orden ?? existing.orden ?? 99),
+              facebook_url: String(row.facebook_url || '').trim(),
+              updated_at: row.updated_at || null
+            });
+          });
+        } else if (error) {
+          console.warn('⚠️ [Ayuda] Aviso leyendo ayuda_videos en Supabase:', error.message || error);
+        }
+      }
+    } catch (e) {
+      console.warn('⚠️ [Ayuda] Error consultando ayuda_videos:', e);
+    }
+
+    return Array.from(byClave.values())
+      .filter(item => !cleanRol || item.rol === cleanRol)
+      .sort((a, b) => Number(a.orden) - Number(b.orden));
+  },
+
+  async saveAyudaVideos(items, adminCedula = '1121338578') {
+    const list = Array.isArray(items) ? items : [];
+    if (list.length === 0) return { ok: true, updated: 0 };
+
+    const supabase = await initSupabase();
+    if (!supabase) {
+      throw new Error('No se pudo conectar con Supabase para guardar los enlaces de ayuda.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const sanitized = list.map(item => ({
+      rol: String(item.rol || '').trim(),
+      clave: String(item.clave || '').trim(),
+      titulo: String(item.titulo || '').trim(),
+      orden: Number(item.orden) || 1,
+      facebook_url: String(item.facebook_url || '').trim(),
+      updated_at: nowIso
+    })).filter(it => it.rol && it.clave && it.titulo);
+
+    // 1. Intentar vía RPC SECURITY DEFINER (permite actualizar desde #superadmin con políticas RLS estrictas)
+    try {
+      const { data, error } = await supabase.rpc('admin_upsert_ayuda_videos', {
+        p_admin_cedula: String(adminCedula || '1121338578'),
+        p_items: sanitized
+      });
+      if (!error) {
+        return data || { ok: true, updated: sanitized.length };
+      }
+      const errCode = String(error.code || '').toUpperCase();
+      const errMsg = String(error.message || '').toLowerCase();
+      const isMissingRpc = errCode === 'PGRST202' || errCode === '42883' || errMsg.includes('admin_upsert_ayuda_videos');
+      if (!isMissingRpc) {
+        throw new Error(error.message || 'No se pudieron actualizar los enlaces en ayuda_videos.');
+      }
+    } catch (rpcErr) {
+      const msg = String(rpcErr && rpcErr.message ? rpcErr.message : rpcErr).toLowerCase();
+      if (!msg.includes('admin_upsert_ayuda_videos') && !msg.includes('pgrst202') && !msg.includes('42883')) {
+        throw rpcErr;
+      }
+    }
+
+    // 2. Fallback directo si existe política de escritura autenticada en ayuda_videos
+    const { error: upsertErr } = await supabase
+      .from('ayuda_videos')
+      .upsert(sanitized, { onConflict: 'clave' });
+
+    if (upsertErr) {
+      const msg = String(upsertErr.message || '');
+      if (String(upsertErr.code || '') === 'PGRST205' || msg.includes('ayuda_videos')) {
+        throw new Error('La tabla public.ayuda_videos aún no ha sido creada en Supabase. Ejecuta el script supabase_ayuda_videos.sql en el SQL Editor.');
+      }
+      throw new Error(`Error al guardar enlaces en ayuda_videos: ${msg}`);
+    }
+
+    return { ok: true, updated: sanitized.length };
   }
 };
 

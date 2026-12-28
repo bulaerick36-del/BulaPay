@@ -41,7 +41,7 @@
   <link rel="shortcut icon" href="favicon.ico?v=9010">
 
   <!-- Estilos Globales -->
-  <link rel="stylesheet" href="css/style.css?v=9045">
+  <link rel="stylesheet" href="css/style.css?v=9046">
 
   <!-- SweetAlert2 CDN + Sistema Global de Modales Personalizados BulaPay -->
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
@@ -442,8 +442,14 @@
         </a>
       </div>
 
-      <!-- Bloque Derecho: Pagar (Supervisor móvil) + Campanita + Contacto -->
+      <!-- Bloque Derecho: Ayuda + Pagar (Supervisor móvil) + Campanita + Contacto -->
       <div class="header-right" style="display: flex; align-items: center; gap: 20px;">
+        <!-- Botón compacto Ayuda (Supervisor: entre logo y Pagar; Agente: entre logo y campanita) -->
+        <button type="button" id="btn-header-ayuda" class="btn-header-ayuda" onclick="if(window.helpModule) window.helpModule.openHelpModal();" title="Centro de Ayuda BulaPay · Videos (30-60 seg)" aria-label="Centro de Ayuda">
+          <span aria-hidden="true">❓</span>
+          <span>Ayuda</span>
+        </button>
+
         <!-- Botón compacto Pagar Suscripción (visible solo en móvil dentro del Panel Supervisor) -->
         <button type="button" id="btn-header-supervisor-pagar" class="btn-header-pagar-sup" onclick="event.stopPropagation(); if(window.showCuentasRecaudoModal){ window.showCuentasRecaudoModal(); } else if(window.BulaPayDB && typeof window.BulaPayDB.showCuentasRecaudoModal === 'function'){ window.BulaPayDB.showCuentasRecaudoModal(); }" title="Pagar Suscripción BulaPay" aria-label="Pagar Suscripción BulaPay">
           <span aria-hidden="true">💵</span>
@@ -2478,9 +2484,9 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="js/checkout.js?v=11057"></script>
-  <script src="js/db.js?v=11099"></script>
+  <script src="js/db.js?v=11100"></script>
   <script src="js/ads.js?v=11088"></script>
-  <script src="js/auth.js?v=11085"></script>
+  <script src="js/auth.js?v=11086"></script>
   <script src="js/supervisor.js?v=11102"></script>
   <script src="js/bula_master_tour.js?v=11096"></script>
   <script src="js/agent_v6.js?v=11099"></script>
@@ -2488,9 +2494,10 @@
   <script src="js/bula_indep_tour.js?v=11098"></script>
   <script src="js/agent_ruta.js?v=11053"></script>
   <script src="js/customer.js?v=11060"></script>
-  <script src="js/superadmin.js?v=11088"></script>
+  <script src="js/superadmin.js?v=11089"></script>
+  <script src="js/help.js?v=11001"></script>
   <!-- Controlador Principal -->
-  <script src="js/app.js?v=11081"></script>
+  <script src="js/app.js?v=11082"></script>
 
   <!-- MODAL DE RECIBO DIGITAL (GLOBAL / COMPARTIDO) -->
   <div class="receipt-overlay" id="receipt-modal">

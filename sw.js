@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bulapay-cache-v142';
+const CACHE_NAME = 'bulapay-cache-v143';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS_TO_CACHE = [
   './js/db.js',
   './js/auth.js',
   './js/agent_v6.js',
+  './js/help.js',
   './assets/icon-192.png',
   './assets/icon-512.png',
   './assets/logo.png',

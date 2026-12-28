@@ -1607,3 +1607,39 @@ ALTER TABLE users
   ADD COLUMN IF NOT EXISTS es_ruta_migrada BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS migracion_expira_en TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS bula_tour_indep_completado BOOLEAN NOT NULL DEFAULT false;
+
+-- =============================================================================
+-- Sistema de Ayuda con Videos Cortos (Facebook) Administrables: ayuda_videos
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS public.ayuda_videos (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  rol TEXT NOT NULL CHECK (rol IN ('supervisor', 'agente_ruta', 'agente_independiente')),
+  clave TEXT UNIQUE NOT NULL,
+  titulo TEXT NOT NULL,
+  orden INTEGER NOT NULL,
+  facebook_url TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ayuda_videos_rol_orden
+  ON public.ayuda_videos (rol, orden);
+
+ALTER TABLE public.ayuda_videos ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "ayuda_videos_select_public" ON public.ayuda_videos;
+DROP POLICY IF EXISTS "ayuda_videos_admin_insert" ON public.ayuda_videos;
+DROP POLICY IF EXISTS "ayuda_videos_admin_update" ON public.ayuda_videos;
+DROP POLICY IF EXISTS "ayuda_videos_admin_delete" ON public.ayuda_videos;
+
+CREATE POLICY "ayuda_videos_select_public"
+  ON public.ayuda_videos FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "ayuda_videos_admin_insert"
+  ON public.ayuda_videos FOR INSERT TO authenticated WITH CHECK (true);
+CREATE POLICY "ayuda_videos_admin_update"
+  ON public.ayuda_videos FOR UPDATE TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "ayuda_videos_admin_delete"
+  ON public.ayuda_videos FOR DELETE TO authenticated USING (true);
+
+REVOKE ALL ON TABLE public.ayuda_videos FROM anon;
+GRANT SELECT ON TABLE public.ayuda_videos TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.ayuda_videos TO authenticated;
