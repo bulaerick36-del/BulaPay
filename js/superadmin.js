@@ -5747,8 +5747,9 @@ const superadminModule = {
         throw new Error('Servicio BulaPayDB.saveAyudaVideos no disponible.');
       }
 
-      const curUser = (typeof window.BulaPayDB.getCurrentUser === 'function') ? window.BulaPayDB.getCurrentUser() : null;
-      const adminId = (curUser && (curUser.documentNumber || curUser.username)) || this.DEFAULT_SUPERADMIN_ID || '1121338578';
+      const adminId = this.isLoggedIn()
+        ? (this.DEFAULT_SUPERADMIN_ID || '1121338578')
+        : (((window.BulaPayDB.getCurrentUser && window.BulaPayDB.getCurrentUser()) || {}).documentNumber || this.DEFAULT_SUPERADMIN_ID || '1121338578');
 
       await window.BulaPayDB.saveAyudaVideos(payload, adminId);
 
